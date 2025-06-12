@@ -1,0 +1,13 @@
+# Flutter ve Dart dosyalarını ignore etmek için
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.idea/
+.vscode/
+*.iml
+
+routeappyeni/lib/api_provider.dart
+.env
