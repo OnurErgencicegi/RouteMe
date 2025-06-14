@@ -44,6 +44,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         });
       }
     } catch (e) {
+      debugPrint("❌ Hata oluştu: $e");
       setState(() {
         _userName = 'Error: $e';
       });
@@ -59,6 +60,11 @@ class _ProfileScreenState extends State<ProfileScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _fetchProfileData();
+    if (_userhasbeencountryids != null) {
+      debugPrint("🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯🎯");
+
+      debugPrint(_userhasbeencountryids);
+    }
   }
 
   @override
@@ -67,7 +73,6 @@ class _ProfileScreenState extends State<ProfileScreen>
     super.dispose();
   }
 
-  
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
