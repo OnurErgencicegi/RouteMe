@@ -5,10 +5,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:routeappyeni/create_route/location_selector.dart';
 import 'package:routeappyeni/create_route/getCoordsFromGlobalCityId.dart';
 import 'package:routeappyeni/create_route/locations_permissions.dart';
-import 'package:routeappyeni/create_route/must_include_places_widget.dart';
 import 'package:routeappyeni/globals.dart';
 import 'custom_app_bar.dart';
-import 'create_route_inputs.dart';
 import 'send_request_to_api.dart';
 
 class CreateRouteScreen extends StatefulWidget {
@@ -23,6 +21,8 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   bool _showEndLocationSelector = false;
 
   final String _travelMode = 'walking';
+  int? startCoordId;
+  int? destinationCoordId;
   int lastClicked = 0;
   int _selectedInputMethod = 2;
   int _selectedDestinationInputMethod = 0;
@@ -191,6 +191,8 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
           .toList(),
       destinationLat: destinationLat,
       destinationLng: destinationLng,
+      startCoordId: startCoordId,
+      destinationCoordId: destinationCoordId,
     );
 
     if (coords != null) {
@@ -335,15 +337,36 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                                 place['latitude'].toString();
                             _longitudeController.text =
                                 place['longitude'].toString();
+                            startCoordId = int.tryParse(place['id'].toString());
                           });
                         }
                       },
                     ),
                   ],
-
                   const SizedBox(height: 12),
+
+                  // BURAYA location_count için textfield eklendi
+                  Text(
+                    "How many locations would you like to visit?",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: TextField(
+                      controller: _locationCountController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+
                   LocationSelectorWidget(
-                    label: "My route must include places:",
+                    label: "My routes must include places:",
                     multiSelect: true,
                     onSelectionChanged: (selectedPlaces) {
                       setState(() {
@@ -493,6 +516,10 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                                   place['latitude'].toString();
                               destinationLngController.text =
                                   place['longitude'].toString();
+                              destinationCoordId =
+                                  int.tryParse(place['id'].toString());
+                              debugPrint(
+                                  "✅ destinationCoordId set edildi: $destinationCoordId");
                             });
                           }
                         },

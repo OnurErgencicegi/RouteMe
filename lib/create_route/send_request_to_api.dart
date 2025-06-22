@@ -15,8 +15,10 @@ Future<List<LatLng>?> sendRouteRequestToApi({
   required int locationCount,
   required String mode,
   required List<int> mustIncludeIds,
-  double? destinationLat, // 🔽 Yeni parametreler
+  double? destinationLat,
   double? destinationLng,
+  int? startCoordId, // 🔹 Eklendi
+  int? destinationCoordId, // 🔹 Eklendi
 }) async {
   const FlutterSecureStorage secureStorage = FlutterSecureStorage();
   String? token = await secureStorage.read(key: 'token');
@@ -41,6 +43,15 @@ Future<List<LatLng>?> sendRouteRequestToApi({
   if (destinationLat != null && destinationLng != null) {
     requestBody["destination_lat"] = destinationLat;
     requestBody["destination_lng"] = destinationLng;
+  }
+
+  // ✅ Koordinat ID'leri varsa body'ye ekle
+  if (startCoordId != null) {
+    requestBody["start_coord_id"] = startCoordId;
+  }
+
+  if (destinationCoordId != null) {
+    requestBody["destination_coord_id"] = destinationCoordId;
   }
 
   try {

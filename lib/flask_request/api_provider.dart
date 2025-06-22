@@ -35,7 +35,7 @@ class ApiProvider {
     return await _secureStorage.read(key: 'supabaseAnonKey');
   }
 
-  final String baseUrl = 'http://172.20.10.3:5000';
+  final String baseUrl = 'http://192.168.1.26:5000';
 
   Future<String> getToken() async {
     String? accessToken = await _secureStorage.read(key: 'token');
