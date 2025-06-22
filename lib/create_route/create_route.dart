@@ -1,46 +1,34 @@
-import 'package:cached_network_image/cached_network_image.dart';
+// ... importlar aynı
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
-import 'dart:convert';
 import 'package:flutter/cupertino.dart';
-import 'package:geolocator/geolocator.dart';
+import 'package:routeappyeni/create_route/end_location_selector.dart';
 import 'package:routeappyeni/create_route/getCoordsFromGlobalCityId.dart';
+import 'package:routeappyeni/create_route/locations_permissions.dart';
+import 'package:routeappyeni/create_route/must_include_places_widget.dart';
 import 'package:routeappyeni/globals.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import '../flask_request/api_provider.dart';
 import 'custom_app_bar.dart';
+import 'create_route_inputs.dart';
+import 'send_request_to_api.dart';
 
 class CreateRouteScreen extends StatefulWidget {
   const CreateRouteScreen({super.key});
-
   @override
   State<CreateRouteScreen> createState() => _CreateRouteScreenState();
 }
 
 class _CreateRouteScreenState extends State<CreateRouteScreen> {
-  CameraPosition get initialCameraPosition {
-    final coords = getCoordsFromGlobalCityId(globalCityId);
-    return CameraPosition(
-      target: coords,
-      zoom: 11.5,
-    );
-  }
-
   final Set<Marker> _markers = {};
+  GoogleMapController? _mapController;
+  bool _showEndLocationSelector = false;
 
-  String _travelMode = 'walking';
-  final String baseUrl = ApiProvider().baseUrl;
-  int _selectedInputMethod = 2; // 2: Mevcut konum varsayılan
-  //
-  //
-  final TextEditingController _controller = TextEditingController();
+  final String _travelMode = 'walking';
+  int lastClicked = 0;
+  int _selectedInputMethod = 2;
+  int _selectedDestinationInputMethod = 0;
+  bool _isDestinationSelectionEnabled = false;
+
   List<Map<String, dynamic>> _mustIncludePlaces = [];
-  List<Map<String, dynamic>> _suggestions = [];
-  bool _showSuggestions = false;
-
-//
 
   final TextEditingController _locationCountController =
       TextEditingController(text: '8');
@@ -48,211 +36,160 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       TextEditingController(text: '');
   final TextEditingController _longitudeController =
       TextEditingController(text: '');
+  final TextEditingController destinationLatController =
+      TextEditingController(text: '');
+  final TextEditingController destinationLngController =
+      TextEditingController(text: '');
 
   bool _isButtonDisabled = false;
+
+  CameraPosition get initialCameraPosition {
+    final coords = getCoordsFromGlobalCityId(globalCityId);
+    return CameraPosition(target: coords, zoom: 11.5);
+  }
 
   @override
   void initState() {
     super.initState();
-    _determinePosition(); // Mevcut konumu başta al
+    _determineAndSetPosition();
   }
 
-  Future<void> _determinePosition() async {
-    bool serviceEnabled;
-    LocationPermission permission;
-
-    serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Konum servisleri açık değil.')),
-      );
-      return;
-    }
-
-    permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-      if (permission == LocationPermission.denied) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Konum izni reddedildi.')),
-        );
-        return;
-      }
-    }
-
-    if (permission == LocationPermission.deniedForever) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Konum izni kalıcı olarak reddedildi.')),
-      );
-      return;
-    }
-
-    final Position position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high);
-
-    setState(() {
-      _latitudeController.text = position.latitude.toString();
-      _longitudeController.text = position.longitude.toString();
-
-      _mapController?.animateCamera(CameraUpdate.newLatLng(
-        LatLng(position.latitude, position.longitude),
-      ));
-    });
-  }
-
-  void _fetchSuggestions(String query) async {
-    if (globalCityId == null) {
-      // cityId boşsa herhangi bir istek yapma
+  Future<void> _determineAndSetPosition() async {
+    final position = await determinePosition(context);
+    if (position != null) {
       setState(() {
-        _suggestions = [];
-        _showSuggestions = false;
+        _latitudeController.text = position.latitude.toString();
+        _longitudeController.text = position.longitude.toString();
+        _mapController?.animateCamera(
+          CameraUpdate.newLatLng(
+            LatLng(position.latitude, position.longitude),
+          ),
+        );
       });
-      return;
     }
-
-    final response = await Supabase.instance.client
-        .from('coords')
-        .select('id, name, imageUrl, city_id')
-        .ilike('name', '%$query%')
-        .eq('city_id', globalCityId!); // Şehir ID filtresi
-
-    setState(() {
-      _suggestions = List<Map<String, dynamic>>.from(response);
-      _showSuggestions = true;
-    });
   }
 
   void _handleMapTap(LatLng tappedPoint) {
     setState(() {
-      _markers.clear();
-      _markers.add(
-        Marker(
-          markerId: const MarkerId('selected-location'),
-          position: tappedPoint,
-        ),
-      );
-      _latitudeController.text = tappedPoint.latitude.toString();
-      _longitudeController.text = tappedPoint.longitude.toString();
+      if (lastClicked == 1) {
+        // 🔴 Kırmızı pin → başlangıç
+        _markers.removeWhere((m) => m.markerId.value == 'start');
+        _markers.add(
+          Marker(
+            markerId: const MarkerId('start'),
+            position: tappedPoint,
+            icon:
+                BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
+          ),
+        );
+        _latitudeController.text = tappedPoint.latitude.toString();
+        _longitudeController.text = tappedPoint.longitude.toString();
+        debugPrint("📍 Başlangıç noktası seçildi (kırmızı): $tappedPoint");
+      } else if (lastClicked == 2) {
+        // 🔵 Mavi pin → bitiş
+        _markers.removeWhere((m) => m.markerId.value == 'destination');
+        _markers.add(
+          Marker(
+            markerId: const MarkerId('destination'),
+            position: tappedPoint,
+            icon: BitmapDescriptor.defaultMarkerWithHue(
+                BitmapDescriptor.hueAzure),
+          ),
+        );
+        destinationLatController.text = tappedPoint.latitude.toString();
+        destinationLngController.text = tappedPoint.longitude.toString();
+        debugPrint("📍 Varış noktası seçildi (mavi): $tappedPoint");
+      } else {
+        debugPrint("ℹ️ lastClicked = 0, hiçbir pin modu aktif değil.");
+      }
+    });
+  }
+
+  void _clearStartLocation() {
+    setState(() {
+      _latitudeController.clear();
+      _longitudeController.clear();
+      lastClicked = 1;
+      _markers.removeWhere((m) => m.markerId.value == 'start');
+    });
+  }
+
+  void _clearDestinationLocation() {
+    setState(() {
+      destinationLatController.clear();
+      destinationLngController.clear();
+      lastClicked = 2;
+      _markers.removeWhere((m) => m.markerId.value == 'destination');
     });
   }
 
   Future<void> _sendRequestToApi() async {
-    setState(() {
-      _isButtonDisabled = true;
-    });
+    setState(() => _isButtonDisabled = true);
 
     if (_selectedInputMethod == 2) {
-      await _determinePosition();
+      await _determineAndSetPosition();
     }
 
-    if (_selectedInputMethod == 0) {
-      if (_latitudeController.text.isEmpty ||
-          _longitudeController.text.isEmpty ||
-          (_latitudeController.text == '0.0' &&
-              _longitudeController.text == '0.0')) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content:
-                  Text("Bir adres girmediniz veya adres tespit edilemedi!")),
-        );
-        setState(() {
-          _isButtonDisabled = false;
-        });
-        return;
-      }
-    } else if (_selectedInputMethod == 1) {
-      if (_markers.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text("Haritadan bir başlangıç noktası seçmelisiniz!")),
-        );
-        setState(() {
-          _isButtonDisabled = false;
-        });
-        return;
-      }
-    } else if (_selectedInputMethod == 2) {
-      if (_latitudeController.text.isEmpty ||
-          _longitudeController.text.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text("Mevcut konum alınamadı. İzinleri kontrol edin.")),
-        );
-        setState(() {
-          _isButtonDisabled = false;
-        });
-        return;
-      }
+    if (_selectedInputMethod == 0 &&
+        (_latitudeController.text.isEmpty ||
+            _longitudeController.text.isEmpty ||
+            (_latitudeController.text == '0.0' &&
+                _longitudeController.text == '0.0'))) {
+      _showMessage("Bir adres girmediniz veya adres tespit edilemedi!");
+      return _enableButton();
     }
 
-    const FlutterSecureStorage secureStorage = FlutterSecureStorage();
-    String? token = await secureStorage.read(key: 'token');
-
-    if (token == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("No token found!")),
-      );
-      setState(() {
-        _isButtonDisabled = false;
-      });
-      return;
+    if (_selectedInputMethod == 1 && _markers.isEmpty) {
+      _showMessage("Haritadan bir başlangıç noktası seçmelisiniz!");
+      return _enableButton();
     }
 
-    final Map<String, dynamic> requestBody = {
-      "city_id": globalCityId, // globalCityId değişkenini kullanıyoruz
-      "latitude": double.tryParse(_latitudeController.text) ?? 0.0,
-      "longitude": double.tryParse(_longitudeController.text) ?? 0.0,
-      "location_count": int.tryParse(_locationCountController.text) ?? 0,
-      "mode": _travelMode,
-      "must_include_ids": _mustIncludePlaces
+    if (_selectedInputMethod == 2 &&
+        (_latitudeController.text.isEmpty ||
+            _longitudeController.text.isEmpty)) {
+      _showMessage("Mevcut konum alınamadı. İzinleri kontrol edin.");
+      return _enableButton();
+    }
+
+    // 🔽 destination verilerini nullable olarak al
+    final double? destinationLat = destinationLatController.text.isNotEmpty
+        ? double.tryParse(destinationLatController.text)
+        : null;
+    final double? destinationLng = destinationLngController.text.isNotEmpty
+        ? double.tryParse(destinationLngController.text)
+        : null;
+
+    final coords = await sendRouteRequestToApi(
+      context: context,
+      cityId: globalCityId ?? 1,
+      latitude: double.tryParse(_latitudeController.text) ?? 0.0,
+      longitude: double.tryParse(_longitudeController.text) ?? 0.0,
+      locationCount: int.tryParse(_locationCountController.text) ?? 0,
+      mode: _travelMode,
+      mustIncludeIds: _mustIncludePlaces
           .map((place) => int.tryParse(place['id'].toString()) ?? 0)
           .toList(),
-    };
+      destinationLat: destinationLat,
+      destinationLng: destinationLng,
+    );
 
-    try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/calculate_route'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-        body: json.encode(requestBody),
-      );
-
-      if (response.statusCode == 200) {
-        final responseData = json.decode(response.body);
-
-        if (responseData.containsKey("route")) {
-          List<dynamic> routeData = responseData["route"];
-
-          List<LatLng> coordinates = [];
-          for (var point in routeData) {
-            coordinates.add(LatLng(point["lat"], point["lng"]));
-          }
-
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text("Rota başarıyla oluşturuldu!")),
-          );
-        } else {
-          throw Exception("API'den geçerli rota verisi alınamadı.");
-        }
-      } else {
-        throw Exception("API'den geçerli yanıt alınamadı.");
-      }
-    } catch (e) {
-      print("Hata: $e");
+    if (coords != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text("Bir hata oluştu. Lütfen tekrar deneyin.")),
+        const SnackBar(content: Text("Rota başarıyla oluşturuldu!")),
       );
-    } finally {
-      setState(() {
-        _isButtonDisabled = false;
-      });
     }
+
+    _enableButton();
   }
 
-  GoogleMapController? _mapController;
+  void _enableButton() {
+    setState(() => _isButtonDisabled = false);
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -260,7 +197,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       appBar: CustomAppBar(
         onCityChanged: () {
           final newTarget = getCoordsFromGlobalCityId(globalCityId);
-
           _mapController?.animateCamera(
             CameraUpdate.newCameraPosition(
               CameraPosition(target: newTarget, zoom: 12),
@@ -271,248 +207,255 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       body: Column(
         children: [
           SizedBox(
-              height: MediaQuery.of(context).size.height * 0.30,
-              child: GoogleMap(
-                onTap: _handleMapTap,
-                markers: _markers,
-                onMapCreated: (controller) {
-                  _mapController = controller;
-                },
-                initialCameraPosition: CameraPosition(
-                  target: getCoordsFromGlobalCityId(globalCityId),
-                  zoom: 12,
-                ),
-                // diğer parametreler
-              )),
-          Padding(
-            padding: const EdgeInsets.all(8.0),
-            child: CupertinoSegmentedControl<int>(
-              children: const {
-                0: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Enter an adress'),
-                ),
-                1: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('pin on the map'),
-                ),
-                2: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 8),
-                  child: Text('Current location'),
-                ),
-              },
-              groupValue: _selectedInputMethod,
-              onValueChanged: (int value) {
-                setState(() {
-                  debugPrint("Selected value: $value");
-                  _selectedInputMethod = value;
-                  if (value == 2) {
-                    _determinePosition();
-                  }
-                });
-              },
+            height: MediaQuery.of(context).size.height * 0.30,
+            child: GoogleMap(
+              onTap: _handleMapTap,
+              markers: _markers,
+              onMapCreated: (controller) => _mapController = controller,
+              initialCameraPosition: initialCameraPosition,
             ),
           ),
-          Flexible(
+          Expanded(
             child: SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  children: [
-                    if (_selectedInputMethod == 0) ...[
-                      TextField(
-                        controller: _latitudeController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Latitude',
-                          border: OutlineInputBorder(),
-                        ),
+              padding: const EdgeInsets.all(16.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1) Pin temizleme fonksiyonu zaten var, kontrol et
+
+                  CupertinoSegmentedControl<int>(
+                    children: const {
+                      0: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Text('Select a Location'),
                       ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _longitudeController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Longitude',
-                          border: OutlineInputBorder(),
-                        ),
+                      1: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Text('Pin on the map'),
                       ),
-                    ],
-                    if (_selectedInputMethod == 1) ...[
-                      const Text(
-                        "Select a location on the map.",
-                        style: TextStyle(fontSize: 16),
+                      2: Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Text('Current location'),
                       ),
-                    ],
-                    if (_selectedInputMethod == 2) ...[
-                      const Text(
-                        "Current location will be used.",
-                        style: TextStyle(fontSize: 16),
+                    },
+                    groupValue: _selectedInputMethod,
+                    onValueChanged: (int value) {
+                      setState(() {
+                        _selectedInputMethod = value;
+
+                        if (value == 1) {
+                          // Pin on map seçildi → lastClicked kırmızı
+                          lastClicked = 1;
+
+                          _markers
+                              .removeWhere((m) => m.markerId.value == 'start');
+                          _latitudeController.clear();
+                          _longitudeController.clear();
+                        } else {
+                          // Pin on map değil → lastClicked yok
+                          lastClicked = 0;
+
+                          if (value == 2) {
+                            _markers.removeWhere(
+                                (m) => m.markerId.value == 'start');
+                            _latitudeController.clear();
+                            _longitudeController.clear();
+                            _determineAndSetPosition();
+                          }
+                        }
+                      });
+                    },
+                  ),
+
+// 3) Kutucuğu, pin seçili ve Pin on the map seçilmişse göster
+
+                  if (_latitudeController.text.isNotEmpty &&
+                      _longitudeController.text.isNotEmpty &&
+                      _markers.any((m) => m.markerId.value == 'start') &&
+                      _selectedInputMethod == 1) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade50,
+                        border: Border.all(color: Colors.red),
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: _locationCountController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'how many places you want to visit? (0-20)',
-                        border: OutlineInputBorder(),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: const [
+                              Icon(Icons.location_on, color: Colors.red),
+                              SizedBox(width: 8),
+                              Text("Başlangıç konumu seçildi"),
+                            ],
+                          ),
+                          GestureDetector(
+                            onTap: _clearStartLocation,
+                            child: const Icon(Icons.close, color: Colors.red),
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    /////////////////////////////////////////////////////////////////////////////////////////////////////
+                  ],
 
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        "My route must include this place:",
-                        style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.normal),
+                  const SizedBox(height: 16),
+                  CreateRouteInputs(
+                    latitudeController: _latitudeController,
+                    longitudeController: _longitudeController,
+                    locationCountController: _locationCountController,
+                    selectedInputMethod: _selectedInputMethod,
+                  ),
+                  const SizedBox(height: 12),
+                  MustIncludePlacesWidget(
+                    onListChanged: (updatedList) {
+                      debugPrint("Güncel yerler: $updatedList");
+                      _mustIncludePlaces = updatedList;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      Switch(
+                        value: _isDestinationSelectionEnabled,
+                        onChanged: (bool value) {
+                          if (value == true && _selectedInputMethod == 1) {
+                            if (_latitudeController.text.isEmpty ||
+                                _longitudeController.text.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text(
+                                        "Öncelikle haritadan başlangıç noktasını seçmelisiniz!")),
+                              );
+                              return;
+                            }
+                          }
+
+                          setState(() {
+                            _isDestinationSelectionEnabled = value;
+
+                            if (value == true) {
+                              // ✅ Toggle açıldı → mavi pin modu
+                              lastClicked = 2;
+                            } else {
+                              // ✅ Toggle kapandı → temizle ve mod sıfırla
+                              _clearDestinationLocation();
+                              lastClicked = 0;
+                            }
+                          });
+                        },
                       ),
+                      const Text("Varış noktası seç"),
+                    ],
+                  ),
+                  if (_isDestinationSelectionEnabled) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      "Destination Input Method",
+                      style: TextStyle(fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(height: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          controller: _controller,
-                          decoration: const InputDecoration(
-                            labelText: 'choose a place',
-                            border: OutlineInputBorder(),
-                          ),
-                          // Kullanıcı yazdıkça filtreleme için
-                          onChanged: (value) {
-                            _fetchSuggestions(value);
-                          },
-                          // Inputa tıklanınca öneri listesi açılsın
-                          onTap: () {
-                            _fetchSuggestions(_controller.text);
-                          },
+                    CupertinoSegmentedControl<int>(
+                      children: const {
+                        0: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text("Choose from map"),
                         ),
-                        if (_showSuggestions)
-                          Container(
-                            height: 200,
-                            decoration: BoxDecoration(
-                              border: Border.all(color: Colors.grey.shade300),
-                              borderRadius: BorderRadius.circular(8),
-                              color: Colors.white,
-                            ),
-                            child: ListView.builder(
-                              itemCount: _suggestions.length,
-                              itemBuilder: (context, index) {
-                                final place = _suggestions[index];
-                                return ListTile(
-                                  leading: CachedNetworkImage(
-                                    imageUrl: place['imageUrl'],
-                                    width: 40,
-                                    height: 40,
-                                    fit: BoxFit.cover,
-                                  ),
-                                  title: Text(place['name']),
-                                  onTap: () {
-                                    setState(() {
-                                      // Eğer bu yer zaten eklenmemişse
-                                      if (!_mustIncludePlaces
-                                          .any((p) => p['id'] == place['id'])) {
-                                        _mustIncludePlaces =
-                                            List.from(_mustIncludePlaces)
-                                              ..add({
-                                                'id': place['id'], // ID burada!
-                                                'name': place['name'],
-                                                'imageUrl': place['imageUrl'],
-                                              });
+                        1: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text("Select a location"),
+                        ),
+                      },
+                      groupValue: _selectedDestinationInputMethod,
+                      onValueChanged: (int value) {
+                        setState(() {
+                          _selectedDestinationInputMethod = value;
+                          destinationLatController.clear();
+                          destinationLngController.clear();
+                          _showEndLocationSelector = (value == 1);
 
-                                        // Listenin sıralanması
-                                        _mustIncludePlaces.sort((a, b) =>
-                                            a['name'].compareTo(b['name']));
-                                      }
-
-                                      _controller.clear();
-                                      _showSuggestions = false;
-                                    });
-
-                                    // Listenin tamamını yazdırma
-                                    print("updated list:");
-                                    _mustIncludePlaces.forEach((place) {
-                                      print(
-                                          "ID: ${place['id']}, Name: ${place['name']}");
-                                    });
-
-                                    // Kullanıcıya Snackbar ile eklenen öğeyi bildirme
-                                    ScaffoldMessenger.of(context)
-                                        .showSnackBar(SnackBar(
-                                      content: Text(
-                                          "${place['name']} added succesfuly!"),
-                                      duration: Duration(seconds: 2),
-                                    ));
-                                  },
-                                );
-                              },
-                            ),
-                          ),
-                      ],
+                          if (value == 0) {
+                            // Pin on map seçildi → lastClicked mavi
+                            lastClicked = 2;
+                          } else {
+                            lastClicked = 0;
+                            _clearDestinationLocation();
+                          }
+                        });
+                      },
                     ),
 
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        minHeight: 0,
-                        maxHeight: 300, // veya daha büyük bir değer
+// Burada gösterim
+                    if (_selectedDestinationInputMethod == 0 &&
+                        destinationLatController.text.isNotEmpty &&
+                        destinationLngController.text.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.blue.shade50,
+                          border: Border.all(color: Colors.blue),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              children: const [
+                                Icon(Icons.flag, color: Colors.blue),
+                                SizedBox(width: 8),
+                                Text("Varış konumu seçildi"),
+                              ],
+                            ),
+                            GestureDetector(
+                              onTap: _clearDestinationLocation,
+                              child:
+                                  const Icon(Icons.close, color: Colors.blue),
+                            ),
+                          ],
+                        ),
                       ),
-                      child: SingleChildScrollView(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: _mustIncludePlaces.map((place) {
-                            return Container(
-                              width: 250,
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey),
-                                borderRadius: BorderRadius.circular(10),
-                                color: Colors.white,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: CachedNetworkImage(
-                                      imageUrl: place['imageUrl'],
-                                      width: 40,
-                                      height: 40,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(place['name']),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.close),
-                                    onPressed: () {
-                                      setState(() {
-                                        // Yeni bir referansla silme işlemi
-                                        _mustIncludePlaces =
-                                            List.from(_mustIncludePlaces)
-                                              ..remove(place);
-                                      });
-                                    },
-                                  ),
-                                ],
+                    ],
+
+                    if (_showEndLocationSelector) ...[
+                      const SizedBox(height: 16),
+                      EndLocationSelectorWidget(
+                        onLocationSelected: (location) {
+                          setState(() {
+                            destinationLatController.text =
+                                location['latitude'].toString();
+                            destinationLngController.text =
+                                location['longitude'].toString();
+
+                            // Haritaya marker ekle
+                            _markers.removeWhere(
+                                (m) => m.markerId.value == 'destination');
+                            _markers.add(
+                              Marker(
+                                markerId: const MarkerId('destination'),
+                                position: LatLng(location['latitude'],
+                                    location['longitude']),
+                                icon: BitmapDescriptor.defaultMarkerWithHue(
+                                    BitmapDescriptor.hueAzure),
                               ),
                             );
-                          }).toList(),
-                        ),
+                            debugPrint(
+                                "📍 EndLocationSelector'dan varış noktası seçildi: $location");
+                          });
+                        },
                       ),
-                    ),
-
-                    ///////////////////////////////////////////////////////////////////////////////////////////////////////////
-                    const SizedBox(height: 20),
-                    ElevatedButton(
-                        onPressed: _isButtonDisabled ? null : _sendRequestToApi,
-                        child: const Text("create route")),
+                    ],
                   ],
-                ),
+                  const SizedBox(height: 20),
+                  ElevatedButton(
+                    onPressed: _isButtonDisabled ? null : _sendRequestToApi,
+                    child: const Text("Create Route"),
+                  ),
+                ],
               ),
             ),
           ),

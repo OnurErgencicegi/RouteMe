@@ -1,0 +1,77 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:routeappyeni/flask_request/api_provider.dart';
+
+final String baseUrl = ApiProvider().baseUrl;
+
+Future<List<LatLng>?> sendRouteRequestToApi({
+  required BuildContext context,
+  required int cityId,
+  required double latitude,
+  required double longitude,
+  required int locationCount,
+  required String mode,
+  required List<int> mustIncludeIds,
+  double? destinationLat, // 🔽 Yeni parametreler
+  double? destinationLng,
+}) async {
+  const FlutterSecureStorage secureStorage = FlutterSecureStorage();
+  String? token = await secureStorage.read(key: 'token');
+
+  if (token == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("No token found!")),
+    );
+    return null;
+  }
+
+  final Map<String, dynamic> requestBody = {
+    "city_id": cityId,
+    "latitude": latitude,
+    "longitude": longitude,
+    "location_count": locationCount,
+    "mode": mode,
+    "must_include_ids": mustIncludeIds,
+  };
+
+  // 🔽 Varış noktası varsa body'ye ekle
+  if (destinationLat != null && destinationLng != null) {
+    requestBody["destination_lat"] = destinationLat;
+    requestBody["destination_lng"] = destinationLng;
+  }
+
+  try {
+    final response = await http.post(
+      Uri.parse('$baseUrl/calculate_route'),
+      headers: {
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      },
+      body: json.encode(requestBody),
+    );
+
+    if (response.statusCode == 200) {
+      final responseData = json.decode(response.body);
+
+      if (responseData.containsKey("route")) {
+        List<dynamic> routeData = responseData["route"];
+        return routeData
+            .map<LatLng>((point) => LatLng(point["lat"], point["lng"]))
+            .toList();
+      } else {
+        throw Exception("API'den geçerli rota verisi alınamadı.");
+      }
+    } else {
+      throw Exception("API'den geçerli yanıt alınamadı.");
+    }
+  } catch (e) {
+    print("Hata: $e");
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Bir hata oluştu. Lütfen tekrar deneyin.")),
+    );
+    return null;
+  }
+}
