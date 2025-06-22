@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:flutter/cupertino.dart';
-import 'package:routeappyeni/create_route/end_location_selector.dart';
+import 'package:routeappyeni/create_route/location_selector.dart';
 import 'package:routeappyeni/create_route/getCoordsFromGlobalCityId.dart';
 import 'package:routeappyeni/create_route/locations_permissions.dart';
 import 'package:routeappyeni/create_route/must_include_places_widget.dart';
@@ -52,6 +52,15 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   void initState() {
     super.initState();
     _determineAndSetPosition();
+    _latitudeController.addListener(() {
+      addMarkerFromControllers(isDestination: false);
+    });
+    _longitudeController.addListener(() {
+      addMarkerFromControllers(isDestination: false);
+    });
+    destinationLatController.addListener(() {
+      addMarkerFromControllers(isDestination: true);
+    });
   }
 
   Future<void> _determineAndSetPosition() async {
@@ -69,38 +78,49 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     }
   }
 
+  void addMarkerFromControllers({required bool isDestination}) {
+    final lat = isDestination
+        ? double.tryParse(destinationLatController.text)
+        : double.tryParse(_latitudeController.text);
+    final lng = isDestination
+        ? double.tryParse(destinationLngController.text)
+        : double.tryParse(_longitudeController.text);
+
+    if (lat != null && lng != null) {
+      final markerId = isDestination ? 'destination' : 'start';
+      final markerColor =
+          isDestination ? BitmapDescriptor.hueAzure : BitmapDescriptor.hueRed;
+
+      setState(() {
+        _markers.removeWhere((m) => m.markerId.value == markerId);
+        _markers.add(
+          Marker(
+            markerId: MarkerId(markerId),
+            position: LatLng(lat, lng),
+            icon: BitmapDescriptor.defaultMarkerWithHue(markerColor),
+          ),
+        );
+      });
+
+      debugPrint(
+          "📍 Marker oluşturuldu: $markerId (${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)})");
+    } else {
+      debugPrint("⚠️ Marker verisi eksik: lat=$lat, lng=$lng");
+    }
+  }
+
   void _handleMapTap(LatLng tappedPoint) {
+    debugPrint("🗺️ Harita tıklandı: $tappedPoint");
+
+    // İstersen bu noktada başka bir şey tetikleyebilirsin (örneğin bir callback)
+    // ya da sadece lat/lng controller'lara yazılmasını sağlayabilirsin:
     setState(() {
       if (lastClicked == 1) {
-        // 🔴 Kırmızı pin → başlangıç
-        _markers.removeWhere((m) => m.markerId.value == 'start');
-        _markers.add(
-          Marker(
-            markerId: const MarkerId('start'),
-            position: tappedPoint,
-            icon:
-                BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
-          ),
-        );
         _latitudeController.text = tappedPoint.latitude.toString();
         _longitudeController.text = tappedPoint.longitude.toString();
-        debugPrint("📍 Başlangıç noktası seçildi (kırmızı): $tappedPoint");
       } else if (lastClicked == 2) {
-        // 🔵 Mavi pin → bitiş
-        _markers.removeWhere((m) => m.markerId.value == 'destination');
-        _markers.add(
-          Marker(
-            markerId: const MarkerId('destination'),
-            position: tappedPoint,
-            icon: BitmapDescriptor.defaultMarkerWithHue(
-                BitmapDescriptor.hueAzure),
-          ),
-        );
         destinationLatController.text = tappedPoint.latitude.toString();
         destinationLngController.text = tappedPoint.longitude.toString();
-        debugPrint("📍 Varış noktası seçildi (mavi): $tappedPoint");
-      } else {
-        debugPrint("ℹ️ lastClicked = 0, hiçbir pin modu aktif değil.");
       }
     });
   }
@@ -302,19 +322,36 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                   ],
 
                   const SizedBox(height: 16),
-                  CreateRouteInputs(
-                    latitudeController: _latitudeController,
-                    longitudeController: _longitudeController,
-                    locationCountController: _locationCountController,
-                    selectedInputMethod: _selectedInputMethod,
-                  ),
+                  if (_selectedInputMethod == 0) ...[
+                    LocationSelectorWidget(
+                      label: "Select start location:",
+                      multiSelect: false,
+                      onSelectionChanged: (selectedPlaces) {
+                        if (selectedPlaces.isNotEmpty) {
+                          final place = selectedPlaces.first;
+                          // place içinden lat, lng, name vs. al
+                          setState(() {
+                            _latitudeController.text =
+                                place['latitude'].toString();
+                            _longitudeController.text =
+                                place['longitude'].toString();
+                          });
+                        }
+                      },
+                    ),
+                  ],
+
                   const SizedBox(height: 12),
-                  MustIncludePlacesWidget(
-                    onListChanged: (updatedList) {
-                      debugPrint("Güncel yerler: $updatedList");
-                      _mustIncludePlaces = updatedList;
+                  LocationSelectorWidget(
+                    label: "My route must include places:",
+                    multiSelect: true,
+                    onSelectionChanged: (selectedPlaces) {
+                      setState(() {
+                        _mustIncludePlaces = selectedPlaces;
+                      });
                     },
                   ),
+
                   const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.start,
@@ -368,19 +405,42 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                           padding: EdgeInsets.symmetric(horizontal: 12),
                           child: Text("Select a location"),
                         ),
+                        2: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 12),
+                          child: Text("Current location"),
+                        ),
                       },
                       groupValue: _selectedDestinationInputMethod,
                       onValueChanged: (int value) {
                         setState(() {
                           _selectedDestinationInputMethod = value;
-                          destinationLatController.clear();
-                          destinationLngController.clear();
                           _showEndLocationSelector = (value == 1);
 
                           if (value == 0) {
-                            // Pin on map seçildi → lastClicked mavi
+                            // Pin on map seçildi → Önce controller temizle
+                            destinationLatController.clear();
+                            destinationLngController.clear();
+
+                            lastClicked = 2;
+                          } else if (value == 2) {
+                            // Mevcut konum seçildi → konumu al ve controllerlara ata
+                            determinePosition(context).then((position) {
+                              if (position != null) {
+                                setState(() {
+                                  destinationLatController.text =
+                                      position.latitude.toString();
+                                  destinationLngController.text =
+                                      position.longitude.toString();
+
+                                  debugPrint(
+                                      "📍 Varış noktası mevcut konum olarak ayarlandı: $position");
+                                });
+                              }
+                            });
+
                             lastClicked = 2;
                           } else {
+                            // Diğerlerinde temizle
                             lastClicked = 0;
                             _clearDestinationLocation();
                           }
@@ -422,30 +482,19 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                     ],
 
                     if (_showEndLocationSelector) ...[
-                      const SizedBox(height: 16),
-                      EndLocationSelectorWidget(
-                        onLocationSelected: (location) {
-                          setState(() {
-                            destinationLatController.text =
-                                location['latitude'].toString();
-                            destinationLngController.text =
-                                location['longitude'].toString();
-
-                            // Haritaya marker ekle
-                            _markers.removeWhere(
-                                (m) => m.markerId.value == 'destination');
-                            _markers.add(
-                              Marker(
-                                markerId: const MarkerId('destination'),
-                                position: LatLng(location['latitude'],
-                                    location['longitude']),
-                                icon: BitmapDescriptor.defaultMarkerWithHue(
-                                    BitmapDescriptor.hueAzure),
-                              ),
-                            );
-                            debugPrint(
-                                "📍 EndLocationSelector'dan varış noktası seçildi: $location");
-                          });
+                      LocationSelectorWidget(
+                        label: "Select destination location:",
+                        multiSelect: false,
+                        onSelectionChanged: (selectedPlaces) {
+                          if (selectedPlaces.isNotEmpty) {
+                            final place = selectedPlaces.first;
+                            setState(() {
+                              destinationLatController.text =
+                                  place['latitude'].toString();
+                              destinationLngController.text =
+                                  place['longitude'].toString();
+                            });
+                          }
                         },
                       ),
                     ],
