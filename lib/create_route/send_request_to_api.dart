@@ -63,6 +63,7 @@ Future<List<LatLng>?> sendRouteRequestToApi({
       },
       body: json.encode(requestBody),
     );
+    debugPrint("🚀 API'ye gönderilen body: ${json.encode(requestBody)}");
 
     if (response.statusCode == 200) {
       final responseData = json.decode(response.body);

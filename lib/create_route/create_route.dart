@@ -249,7 +249,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                     children: const {
                       0: Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Text('Select a Location'),
+                        child: Text('Enter a location'),
                       ),
                       1: Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),
@@ -257,7 +257,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                       ),
                       2: Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Text('Current location'),
+                        child: Text('Use current location'),
                       ),
                     },
                     groupValue: _selectedInputMethod,
@@ -421,25 +421,25 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                     CupertinoSegmentedControl<int>(
                       children: const {
                         0: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: Text("Choose from map"),
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          child: Text("Enter a location"),
                         ),
                         1: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: Text("Select a location"),
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          child: Text("Pin on the map"),
                         ),
                         2: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 12),
-                          child: Text("Current location"),
+                          padding: EdgeInsets.symmetric(horizontal: 8),
+                          child: Text("Use Current location"),
                         ),
                       },
                       groupValue: _selectedDestinationInputMethod,
                       onValueChanged: (int value) {
                         setState(() {
                           _selectedDestinationInputMethod = value;
-                          _showEndLocationSelector = (value == 1);
+                          _showEndLocationSelector = (value == 0);
 
-                          if (value == 0) {
+                          if (value == 1) {
                             // Pin on map seçildi → Önce controller temizle
                             destinationLatController.clear();
                             destinationLngController.clear();
