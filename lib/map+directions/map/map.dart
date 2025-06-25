@@ -3,7 +3,6 @@ import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:routeappyeni/flask_request/api_service.dart';
-import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
@@ -15,7 +14,10 @@ import 'package:routeappyeni/route_lister.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/map/load_route.dart';
+import 'package:routeappyeni/map+directions/map/category/category_search_overlay.dart';
+
 import '../slider.dart';
+import 'package:routeappyeni/map+directions/map/city_seach_bar.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({
@@ -202,23 +204,21 @@ class _MapScreenState extends State<MapScreen> {
 
   final Map<int, List<Map<String, dynamic>>> _cityCoordsCache = {};
 
-
 //...
 
-Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
-  // MarkerHelper içindeki createMarkers fonksiyonunu çağırıyoruz
-  return MarkerHelper.createMarkers(
-    locations,
-    _cachedLocations,
-    (loc) {
-      _selectedLocation = loc;
-      _isSliderVisible = true;
-      debugPrint("✅ _selectedLocation set, slider açıldı");
-    },
-    setState,
-  );
-}
-
+  Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
+    // MarkerHelper içindeki createMarkers fonksiyonunu çağırıyoruz
+    return MarkerHelper.createMarkers(
+      locations,
+      _cachedLocations,
+      (loc) {
+        _selectedLocation = loc;
+        _isSliderVisible = true;
+        debugPrint("✅ _selectedLocation set, slider açıldı");
+      },
+      setState,
+    );
+  }
 
   Future<void> _toggleTravelMode() async {
     setState(() {
@@ -272,96 +272,48 @@ Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
     }
   }
 
-  String? _searchError;
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: _isRouteVisible
-            ? const Text('View Route')
-            : StatefulBuilder(
-                builder: (context, setInnerState) {
-                  TextEditingController();
-                  return Autocomplete<String>(
-                    optionsBuilder: (TextEditingValue textEditingValue) {
-                      if (textEditingValue.text.isEmpty) {
-                        return const Iterable<String>.empty();
-                      }
-                      return cityNameToId.keys.where((String option) {
-                        return option
-                            .toLowerCase()
-                            .contains(textEditingValue.text.toLowerCase());
-                      });
-                    },
-                    onSelected: (String selection) {
-                      final selected = selection.toLowerCase();
-                      if (cityNameToId.containsKey(selected)) {
-                        setState(() {
-                          _isLoading = true;
+        toolbarHeight: 120, // veya ihtiyaca göre artır
 
-                          _searchError = null;
-                          globalCityId = cityNameToId[selected]!;
-                          _isPinsLoaded = false;
-                          fetchcoords.fetchCoords(
-                            mapController: _googleMapController,
-                            isPinsLoaded: _isPinsLoaded,
-                            cityCoordsCache: _cityCoordsCache,
-                            getToken: _apiProvider.getToken,
-                            createMarkers: _createMarkers,
-                            onMarkersFetched: (markers, locations) {
-                              setState(() {
-                                _markers.addAll(markers);
-                                _cachedMarkers = markers;
-                                _cachedLocations = locations;
-                              });
-                            },
-                            markPinsLoaded: () {
-                              setState(() {
-                                _isPinsLoaded = true;
-                                _isLoading = false;
-                              });
-                            },
-                          );
-                        });
-                      } else {
-                        setState(() {
-                          _searchError = 'Öyle bir şehir yok';
-                        });
-                      }
-                    },
-                    fieldViewBuilder:
-                        (context, controller, focusNode, onEditingComplete) {
-                      return TextField(
-                        controller: controller,
-                        focusNode: focusNode,
-                        onChanged: (value) {
-                          final input = value.trim().toLowerCase();
-                          if (cityNameToId.containsKey(input)) {
-                            setState(() {
-                              _searchError = null;
-                              globalCityId = cityNameToId[input]!;
-                            });
-                          }
-                        },
-                        onEditingComplete: onEditingComplete,
-                        decoration: InputDecoration(
-                          hintText: 'which city you want to explore?',
-                          fillColor: Colors.white,
-                          filled: true,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          errorText: _searchError,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 8),
-                          suffixIcon: const Icon(Icons.search),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CitySearchBar(
+              onCitySelected: (selectedCityId) {
+                setState(() {
+                  _isLoading = true;
+                  _isPinsLoaded = false;
+                });
+
+                fetchcoords.fetchCoords(
+                  mapController: _googleMapController,
+                  isPinsLoaded: _isPinsLoaded,
+                  cityCoordsCache: _cityCoordsCache,
+                  getToken: _apiProvider.getToken,
+                  createMarkers: _createMarkers,
+                  onMarkersFetched: (markers, locations) {
+                    setState(() {
+                      _markers.addAll(markers);
+                      _cachedMarkers = markers;
+                      _cachedLocations = locations;
+                    });
+                  },
+                  markPinsLoaded: () {
+                    setState(() {
+                      _isPinsLoaded = true;
+                      _isLoading = false;
+                    });
+                  },
+                );
+              },
+            ),
+            SizedBox(height: 8),
+            CategorySearchOverlay(), // BURAYA EKLEDİK
+          ],
+        ),
       ),
       body: Stack(
         children: [
