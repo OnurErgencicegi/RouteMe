@@ -6,17 +6,15 @@ import 'package:routeappyeni/flask_request/api_service.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
-import 'dart:convert';
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
-import 'package:http/http.dart' as http;
-import 'package:routeappyeni/map+directions/directions_service/route_polylines.dart';
 import 'package:routeappyeni/map+directions/map/fetch_coords.dart'
     as fetchcoords;
+import 'package:routeappyeni/map+directions/map/marker_helper.dart';
 import 'package:routeappyeni/map+directions/map/share_activity.dart';
 import 'package:routeappyeni/route_lister.dart';
-import 'package:routeappyeni/map+directions/directions_service/route_bounders.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/map+directions/map/load_route.dart';
 import '../slider.dart';
 
 class MapScreen extends StatefulWidget {
@@ -66,9 +64,8 @@ class _MapScreenState extends State<MapScreen> {
   void dispose() {
     _googleMapController?.dispose();
     _isSliderVisible = false;
-    _cachedMarkers.clear(); // 🔥 Marker cache'i sil
-    _isPinsLoaded = false; // 🔁 Marker yüklenme durumu sıfırla
-
+    _cachedMarkers.clear();
+    _isPinsLoaded = false;
     super.dispose();
   }
 
@@ -84,7 +81,29 @@ class _MapScreenState extends State<MapScreen> {
     cityId = await _getCityIdFromCurrentLocation();
 
     if (widget.routeId != null) {
-      await _loadRoute();
+      await loadRoute(
+        routeId: widget.routeId!,
+        isWalking: _isWalking,
+        googleMapController: _googleMapController,
+        apiProvider: _apiProvider,
+        onRouteLoaded: (routeCoords, orderedCoords, polylines, markers) {
+          setState(() {
+            _polylines.clear();
+            _markers.clear();
+            _polylines.addAll(polylines);
+            _markers.addAll(markers);
+            _orderedCoords = orderedCoords;
+            routeCoordinates = routeCoords;
+            _isRouteVisible = true;
+            _isLoading = false;
+          });
+        },
+        onError: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Rota yüklenirken hata oluştu")),
+          );
+        },
+      );
     } else {
       debugPrint("✅ fetch_coords() çağrıldı");
 
@@ -128,7 +147,7 @@ class _MapScreenState extends State<MapScreen> {
     if (permissionGranted) {
       _rangeListener = CoordRangeListener(
         markers: _markers,
-        context: context, // burada context veriyoruz
+        context: context,
         onUserNearCoordinate: (coordId, ctx) async {
           await apiProvider.markVisited(coordId: coordId);
         },
@@ -167,7 +186,7 @@ class _MapScreenState extends State<MapScreen> {
         final cityName = placemarks.first.locality?.toLowerCase() ?? '';
         final matchedEntry = cityNameToId.entries.firstWhere(
           (entry) => cityName.contains(entry.key),
-          orElse: () => const MapEntry('istanbul', 1), // default fallback
+          orElse: () => const MapEntry('istanbul', 1),
         );
         debugPrint("🌍 Şehir bulundu: $cityName -> id: ${matchedEntry.value}");
         return matchedEntry.value;
@@ -177,138 +196,29 @@ class _MapScreenState extends State<MapScreen> {
       }
     } catch (e) {
       debugPrint("❌ Şehir belirlenemedi: $e");
-      return 1; // default Istanbul
+      return 1;
     }
   }
 
-// cityId -> koordinatlar map'i (önbellek)
   final Map<int, List<Map<String, dynamic>>> _cityCoordsCache = {};
 
-  Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
-    // Her zaman _cachedLocations'ı güncel tut ve markerları sadece oradan üret
-    if (locations.isNotEmpty) {
-      _cachedLocations = List<Map<String, dynamic>>.from(locations);
-      debugPrint(
-          "✅ _cachedLocations güncellendi, ${_cachedLocations.length} adet konum");
-    } else if (_cachedLocations.isEmpty) {
-      debugPrint(
-          "⚠️ Hem locations hem _cachedLocations boş, marker oluşturulamadı");
-      return {};
-    } else {
-      debugPrint(
-          "ℹ️ Yeni location gelmedi, mevcut _cachedLocations kullanılacak");
-    }
 
-    return _cachedLocations.map((loc) {
-      final dynamic rawTypeId = loc['type_id'];
-      final int typeId = (rawTypeId is int) ? rawTypeId : 1;
+//...
 
-      return Marker(
-        markerId: MarkerId(
-            '_${loc['id']}_${loc['name']}_${loc['latitude']}_${loc['longitude']}'),
-        position: LatLng(loc['latitude'], loc['longitude']),
-        icon: CustomMarkers.getIconByTypeId(typeId),
-        anchor: const Offset(0.5, 1.0),
-        onTap: () {
-          debugPrint("🟡 Marker tapped: id=${loc['id']}, name=${loc['name']}");
+Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
+  // MarkerHelper içindeki createMarkers fonksiyonunu çağırıyoruz
+  return MarkerHelper.createMarkers(
+    locations,
+    _cachedLocations,
+    (loc) {
+      _selectedLocation = loc;
+      _isSliderVisible = true;
+      debugPrint("✅ _selectedLocation set, slider açıldı");
+    },
+    setState,
+  );
+}
 
-          setState(() {
-            _selectedLocation = loc;
-            _isSliderVisible = true;
-
-            debugPrint("✅ _selectedLocation set, slider açıldı");
-          });
-        },
-        infoWindow: InfoWindow.noText,
-      );
-    }).toSet();
-  }
-
-// _cachedLocations için sınıf düzeyinde liste tanımla:
-
-  Future<void> _loadRoute() async {
-    if (widget.routeId == null) return;
-
-    try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Lütfen konum servislerini açın')),
-        );
-        return;
-      }
-
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Konum izni gerekli')),
-          );
-          return;
-        }
-      }
-
-      if (permission == LocationPermission.deniedForever) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Konum izni kalıcı olarak reddedildi')),
-        );
-        return;
-      }
-
-      Position position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-      );
-
-      String token = await _apiProvider.getToken();
-      Uri uri = _apiProvider.getPlayRouteUri(
-        routeId: widget.routeId!,
-        currentLat: position.latitude,
-        currentLng: position.longitude,
-      );
-
-      final response =
-          await http.get(uri, headers: {'Authorization': 'Bearer $token'});
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        List<Map<String, dynamic>> orderedCoords =
-            List<Map<String, dynamic>>.from(data['ordered_coords']);
-        orderedCoords.sort((a, b) => a['order'].compareTo(b['order']));
-
-        List<LatLng> newRouteCoordinates = orderedCoords
-            .map((coord) => LatLng(coord['latitude'], coord['longitude']))
-            .toList();
-        final newPolylines = await RoutePolylines.createPolylines(
-            newRouteCoordinates, _isWalking ? "walking" : "driving");
-        final newMarkers =
-            RoutePolylines.createMarkers(newRouteCoordinates, orderedCoords);
-
-        setState(() {
-          _polylines.clear();
-          _markers.clear();
-          _polylines.addAll(newPolylines);
-          _markers.addAll(newMarkers);
-          _orderedCoords = orderedCoords;
-          routeCoordinates = newRouteCoordinates;
-          _isRouteVisible = true;
-          _isLoading = false;
-        });
-
-        if (_googleMapController != null) {
-          LatLngBounds bounds =
-              RouteBounders.getRouteBounds(newRouteCoordinates);
-          _googleMapController
-              ?.animateCamera(CameraUpdate.newLatLngBounds(bounds, 50));
-        }
-      } else {
-        debugPrint("Failed to get route data. Status: ${response.statusCode}");
-      }
-    } catch (e, stackTrace) {
-      debugPrint("Error loading route: $e");
-      debugPrint("Stack Trace: $stackTrace");
-    }
-  }
 
   Future<void> _toggleTravelMode() async {
     setState(() {
@@ -316,7 +226,29 @@ class _MapScreenState extends State<MapScreen> {
     });
 
     if (_isRouteVisible && _orderedCoords.isNotEmpty) {
-      await _loadRoute();
+      await loadRoute(
+        routeId: widget.routeId!,
+        isWalking: _isWalking,
+        googleMapController: _googleMapController,
+        apiProvider: _apiProvider,
+        onRouteLoaded: (routeCoords, orderedCoords, polylines, markers) {
+          setState(() {
+            _polylines.clear();
+            _markers.clear();
+            _polylines.addAll(polylines);
+            _markers.addAll(markers);
+            _orderedCoords = orderedCoords;
+            routeCoordinates = routeCoords;
+            _isRouteVisible = true;
+            _isLoading = false;
+          });
+        },
+        onError: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Rota yüklenirken hata oluştu")),
+          );
+        },
+      );
     }
   }
 
@@ -329,7 +261,6 @@ class _MapScreenState extends State<MapScreen> {
         _rangeListener.activeMarkers.contains(selectedId)) {
       debugPrint("✅ Bu lokasyon aktif markerlar içinde!");
 
-      // ShareActivityScreen'e geçiş
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -370,10 +301,8 @@ class _MapScreenState extends State<MapScreen> {
                           _isLoading = true;
 
                           _searchError = null;
-                          globalCityId = cityNameToId[
-                              selected]!; //  global değişken güncelleniyor
-                          _isPinsLoaded =
-                              false; // Yeni şehir için pinleri yeniden yükle
+                          globalCityId = cityNameToId[selected]!;
+                          _isPinsLoaded = false;
                           fetchcoords.fetchCoords(
                             mapController: _googleMapController,
                             isPinsLoaded: _isPinsLoaded,
@@ -516,7 +445,7 @@ class _MapScreenState extends State<MapScreen> {
                     _selectedLocation?['description'] ?? "Test description",
                 imageUrl: _selectedLocation!['imageUrl'] ??
                     'lib/assets/defaultIcon.png',
-                onShareActivity: _onShareActivityPressed, // Burası çok önemli!
+                onShareActivity: _onShareActivityPressed,
               ),
             ),
         ],
