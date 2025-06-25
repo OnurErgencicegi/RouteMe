@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/map+directions/map/category/types.dart';
 
 final String baseUrl = ApiProvider().baseUrl;
 
@@ -15,19 +16,31 @@ Future<List<LatLng>?> sendRouteRequestToApi({
   required int locationCount,
   required String mode,
   required List<int> mustIncludeIds,
+  // removed categoryIds param, çünkü artık içten okunacak
   double? destinationLat,
   double? destinationLng,
-  int? startCoordId, // 🔹 Eklendi
-  int? destinationCoordId, // 🔹 Eklendi
+  int? startCoordId,
+  int? destinationCoordId,
 }) async {
   const FlutterSecureStorage secureStorage = FlutterSecureStorage();
-  String? token = await secureStorage.read(key: 'token');
 
+  // Token okuma
+  String? token = await secureStorage.read(key: 'token');
   if (token == null) {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text("No token found!")),
     );
     return null;
+  }
+
+  // Kategorileri Storage'dan oku
+  List<int> categoryIds = [];
+  for (var category in categories) {
+    // categories global bir liste olmalı
+    String? val = await secureStorage.read(key: 'category_${category.id}');
+    if (val == 'true') {
+      categoryIds.add(category.id);
+    }
   }
 
   final Map<String, dynamic> requestBody = {
@@ -37,15 +50,14 @@ Future<List<LatLng>?> sendRouteRequestToApi({
     "location_count": locationCount,
     "mode": mode,
     "must_include_ids": mustIncludeIds,
+    "category_ids": categoryIds, // storage'dan okunan kategori ids
   };
 
-  // 🔽 Varış noktası varsa body'ye ekle
   if (destinationLat != null && destinationLng != null) {
     requestBody["destination_lat"] = destinationLat;
     requestBody["destination_lng"] = destinationLng;
   }
 
-  // ✅ Koordinat ID'leri varsa body'ye ekle
   if (startCoordId != null) {
     requestBody["start_coord_id"] = startCoordId;
   }
@@ -67,7 +79,6 @@ Future<List<LatLng>?> sendRouteRequestToApi({
 
     if (response.statusCode == 200) {
       final responseData = json.decode(response.body);
-
       if (responseData.containsKey("route")) {
         List<dynamic> routeData = responseData["route"];
         return routeData

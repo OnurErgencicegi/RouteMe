@@ -1,13 +1,29 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
+import 'package:routeappyeni/map+directions/map/category/types.dart'; // categories için
 
 final apiProvider = ApiProvider();
 final baseUrl = apiProvider.baseUrl;
+
+// ✅ Helper: Sadece selected (true) kategorileri getir
+Future<List<int>> getSelectedCategoryIds() async {
+  final FlutterSecureStorage storage = const FlutterSecureStorage();
+  List<int> selectedIds = [];
+
+  for (final category in categories) {
+    final value = await storage.read(key: 'category_${category.id}');
+    final isSelected = value == null ? true : value == 'true';
+    if (isSelected) selectedIds.add(category.id);
+  }
+
+  return selectedIds;
+}
 
 Future<void> fetchCoords({
   required GoogleMapController? mapController,
@@ -57,7 +73,7 @@ Future<void> fetchCoords({
   debugPrint("✅ isPinsLoaded durumu: $isPinsLoaded");
   if (isPinsLoaded) return;
 
-  // 📦 Cache kontrolü - cache var ve boş değilse kullan
+  // 📦 Cache kontrolü
   if (cachedCityIds.contains(cityId) &&
       cityCoordsCache.containsKey(cityId) &&
       cityCoordsCache[cityId]!.isNotEmpty) {
@@ -71,7 +87,14 @@ Future<void> fetchCoords({
     debugPrint("⚠️ Cache boş veya yok, yeni veri çekilecek.");
   }
 
-  // 🌐 Yeni veri çek
+  // ✅ Seçili kategorileri al
+  final selectedCategoryIds = await getSelectedCategoryIds();
+  if (selectedCategoryIds.isEmpty) {
+    debugPrint("🚫 Hiçbir kategori seçilmemiş. fetchCoords iptal edildi.");
+    return;
+  }
+
+  final categoryParam = selectedCategoryIds.join(',');
   int offset = 0;
   bool hasMore = true;
   final token = await getToken();
@@ -82,7 +105,7 @@ Future<void> fetchCoords({
   while (hasMore) {
     try {
       final uri = Uri.parse(
-        '$baseUrl/fetch_coords?city_id=$cityId&offset=$offset&limit=$limit',
+        '$baseUrl/fetch_coords?city_id=$cityId&offset=$offset&limit=$limit&category_ids=$categoryParam',
       );
 
       final response = await http.get(uri, headers: {
@@ -116,24 +139,18 @@ Future<void> fetchCoords({
         debugPrint("🚫 404 - Koordinat verisi bulunamadı.");
         hasMore = false;
       } else {
-        // 404 dışındaki hatalarda tekrar dene
         debugPrint("❌ HTTP hata: ${response.statusCode} - Tekrar denenecek.");
-        // hasMore true bırak ve devam ettir retry gibi
       }
     } catch (e, stackTrace) {
       debugPrint("❌ Ağ/Genel hata: $e - Tekrar denenecek.");
       debugPrint("📌 Stack trace: $stackTrace");
-      // hasMore true bırak retry için, dilersen count ile limit koyabilirsin
     }
 
-    // Kısa bekleme, sonra tekrar deneme/istek
     await Future.delayed(const Duration(milliseconds: 300));
   }
 
   if (tempMarkers.isNotEmpty) {
     onMarkersFetched(tempMarkers.toSet(), fetchedLocations);
-
-    // Sadece verisi olan şehirler cache'e eklensin
     cityCoordsCache[cityId] = fetchedLocations;
     cachedCityIds.add(cityId);
     markPinsLoaded();

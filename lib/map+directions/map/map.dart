@@ -276,42 +276,81 @@ class _MapScreenState extends State<MapScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: 120, // veya ihtiyaca göre artır
-
+        toolbarHeight:
+            _isRouteVisible ? 50 : 120, // ihtiyaca göre artırılabilir
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          onPressed: () {
+            Navigator.of(context).pop();
+          },
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            CitySearchBar(
-              onCitySelected: (selectedCityId) {
-                setState(() {
-                  _isLoading = true;
-                  _isPinsLoaded = false;
-                });
+            if (!_isRouteVisible)
+              CitySearchBar(
+                onCitySelected: (selectedCityId) {
+                  setState(() {
+                    _isLoading = true;
+                    _isPinsLoaded = false;
+                  });
 
-                fetchcoords.fetchCoords(
-                  mapController: _googleMapController,
-                  isPinsLoaded: _isPinsLoaded,
-                  cityCoordsCache: _cityCoordsCache,
-                  getToken: _apiProvider.getToken,
-                  createMarkers: _createMarkers,
-                  onMarkersFetched: (markers, locations) {
-                    setState(() {
-                      _markers.addAll(markers);
-                      _cachedMarkers = markers;
-                      _cachedLocations = locations;
-                    });
-                  },
-                  markPinsLoaded: () {
-                    setState(() {
-                      _isPinsLoaded = true;
-                      _isLoading = false;
-                    });
-                  },
-                );
-              },
-            ),
-            SizedBox(height: 8),
-            CategorySearchOverlay(), // BURAYA EKLEDİK
+                  fetchcoords.fetchCoords(
+                    mapController: _googleMapController,
+                    isPinsLoaded: _isPinsLoaded,
+                    cityCoordsCache: _cityCoordsCache,
+                    getToken: _apiProvider.getToken,
+                    createMarkers: _createMarkers,
+                    onMarkersFetched: (markers, locations) {
+                      setState(() {
+                        _markers.addAll(markers);
+                        _cachedMarkers = markers;
+                        _cachedLocations = locations;
+                      });
+                    },
+                    markPinsLoaded: () {
+                      setState(() {
+                        _isPinsLoaded = true;
+                        _isLoading = false;
+                      });
+                    },
+                  );
+                },
+              ),
+            if (!_isRouteVisible) const SizedBox(height: 8),
+            if (!_isRouteVisible)
+              CategorySearchOverlay(
+                onSelectionConfirmed: () async {
+                  setState(() {
+                    _markers.clear();
+                    _cachedMarkers.clear();
+                    _cachedLocations.clear();
+                    _isPinsLoaded = false;
+                    _isLoading = true;
+                  });
+
+                  await fetchcoords.fetchCoords(
+                    mapController: _googleMapController,
+                    isPinsLoaded: _isPinsLoaded,
+                    cityCoordsCache: _cityCoordsCache,
+                    getToken: _apiProvider.getToken,
+                    createMarkers: _createMarkers,
+                    onMarkersFetched: (markers, locations) {
+                      setState(() {
+                        _markers.addAll(markers);
+                        _cachedMarkers = markers;
+                        _cachedLocations = locations;
+                      });
+                    },
+                    markPinsLoaded: () {
+                      setState(() {
+                        _isLoading = false;
+                        _isPinsLoaded = true;
+                      });
+                    },
+                  );
+                },
+              ),
           ],
         ),
       ),

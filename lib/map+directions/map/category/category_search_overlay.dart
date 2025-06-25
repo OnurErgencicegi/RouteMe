@@ -3,7 +3,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:routeappyeni/map+directions/map/category/types.dart'; // categoryTypes ve categories
 
 class CategorySearchOverlay extends StatefulWidget {
-  const CategorySearchOverlay({Key? key}) : super(key: key);
+  final VoidCallback onSelectionConfirmed;
+
+  const CategorySearchOverlay({Key? key, required this.onSelectionConfirmed})
+      : super(key: key);
 
   @override
   _CategorySearchOverlayState createState() => _CategorySearchOverlayState();
@@ -12,14 +15,11 @@ class CategorySearchOverlay extends StatefulWidget {
 class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
-  // category id -> seçili mi
   Map<int, bool> _selectedCategories = {};
 
   late OverlayEntry _overlayEntry;
   bool _isOverlayVisible = false;
   final LayerLink _layerLink = LayerLink();
-
-  // Açılan üst kategori tiplerinin id'leri (birden fazla açılabilir)
   final Set<int> _expandedCategoryTypeIds = {};
 
   bool _isLoading = true;
@@ -34,12 +34,7 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
     Map<int, bool> selections = {};
     for (var category in categories) {
       String? value = await _storage.read(key: 'category_${category.id}');
-      if (value == null) {
-        // Storage'da yoksa storage'a yazma, sadece UI'da seçili göster
-        selections[category.id] = true;
-      } else {
-        selections[category.id] = value == 'true';
-      }
+      selections[category.id] = value == null ? true : value == 'true';
     }
     setState(() {
       _selectedCategories = selections;
@@ -55,6 +50,23 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
         key: 'category_$categoryId', value: newValue.toString());
   }
 
+  Future<void> _onCategoryTypeChanged(
+      List<Category> relatedCategories, bool newValue) async {
+    setState(() {
+      for (var cat in relatedCategories) {
+        _selectedCategories[cat.id] = newValue;
+      }
+    });
+
+    for (var cat in relatedCategories) {
+      await _storage.write(
+          key: 'category_${cat.id}', value: newValue.toString());
+    }
+  }
+
+  bool _isAllSelected(List<Category> related) =>
+      related.every((cat) => _selectedCategories[cat.id] == true);
+
   OverlayEntry _createOverlayEntry() {
     final size = MediaQuery.of(context).size;
 
@@ -62,11 +74,11 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
       builder: (context) => Positioned(
         width: size.width,
         top: 0,
-        height: size.height * 0.5, // yarım ekran
+        height: size.height * 0.5,
         child: CompositedTransformFollower(
           link: _layerLink,
           showWhenUnlinked: false,
-          offset: const Offset(0, 50), // container yüksekliği kadar boşluk
+          offset: const Offset(0, 50),
           child: Material(
             elevation: 8,
             color: Colors.white,
@@ -87,12 +99,31 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
                                       .where((c) => c.categoryTypeId == type.id)
                                       .toList();
 
+                                  final isTypeSelected =
+                                      _isAllSelected(relatedCategories);
+
                                   return ExpansionTile(
                                     key: Key(type.id.toString()),
-                                    title: Text(
-                                      type.name,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.bold),
+                                    title: Row(
+                                      children: [
+                                        Checkbox(
+                                          value: isTypeSelected,
+                                          onChanged: (val) {
+                                            if (val == null) return;
+                                            setOverlayState(() {
+                                              _onCategoryTypeChanged(
+                                                  relatedCategories, val);
+                                            });
+                                          },
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            type.name,
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.bold),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                     initiallyExpanded: isExpanded,
                                     onExpansionChanged: (expanded) {
@@ -116,7 +147,6 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
                                         value: selected,
                                         onChanged: (val) {
                                           if (val == null) return;
-                                          // overlay içindeki setState ve storage güncelle
                                           setOverlayState(() {
                                             _selectedCategories[category.id] =
                                                 val;
@@ -150,8 +180,10 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
     if (_isOverlayVisible) {
       _overlayEntry.remove();
       _isOverlayVisible = false;
-      _expandedCategoryTypeIds
-          .clear(); // opsiyonel: kapandığında açılanlar sıfırlansın
+      _expandedCategoryTypeIds.clear();
+
+      // Overlay kapandığında callback tetikleniyor
+      widget.onSelectionConfirmed();
     } else {
       _overlayEntry = _createOverlayEntry();
       Overlay.of(context).insert(_overlayEntry);
