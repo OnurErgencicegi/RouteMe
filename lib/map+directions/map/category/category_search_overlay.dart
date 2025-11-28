@@ -164,7 +164,7 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
                           ),
                           TextButton(
                             onPressed: _toggleOverlay,
-                            child: const Text('Kapat'),
+                            child: const Center(child: Text('Kapat')),
                           )
                         ],
                       );
@@ -216,10 +216,13 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(Icons.category, color: Colors.blueGrey),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               const Text('Kategori Seç',
-                  style: TextStyle(color: Colors.blueGrey)),
-              const SizedBox(width: 8),
+                  style: TextStyle(
+                    color: Color.fromARGB(255, 24, 21, 21),
+                    fontSize: 15,
+                  )),
+              const SizedBox(width: 6),
               Icon(
                 _isOverlayVisible ? Icons.arrow_drop_up : Icons.arrow_drop_down,
                 color: Colors.blueGrey,
