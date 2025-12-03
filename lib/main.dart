@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'home.dart';
@@ -10,27 +9,17 @@ import 'explore.dart';
 import 'map+directions/map/map.dart';
 import 'profile/profile.dart';
 import 'login.dart';
-import 'flask_request/api_provider.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:geocoding/geocoding.dart';
-
+import 'package:geocoding/geocoding.dart';  
+  
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final apiProvider = ApiProvider();
 
-  await apiProvider.saveSupabaseCredentials();
-  await apiProvider.setApiKey();
-
-  final supabaseUrl = await apiProvider.getSupabaseUrl();
-  final supabaseAnonKey = await apiProvider.getSupabaseAnonKey();
-
-  if (supabaseUrl == null || supabaseAnonKey == null) {
-    throw Exception('Supabase credentials are missing from secure storage.');
-  }
-
+  // Supabase initialize, credentials sabit olarak buraya yazıldı
   await Supabase.initialize(
-    url: supabaseUrl,
-    anonKey: supabaseAnonKey,
+    url: 'https://xuqybohvvankrdsdppat.supabase.co',
+    anonKey:
+        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh1cXlib2h2dmFua3Jkc2RwcGF0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Mzk2OTQ3ODEsImV4cCI6MjA1NTI3MDc4MX0.nUCy9hXR-MocBduAHAXj_RodpdwJos_sV6uJM1SHOiU', // Gerçek key ile değiştir
   );
 
   globalCityId = await _getCityIdFromCurrentLocation();
@@ -53,15 +42,14 @@ Future<int> _getCityIdFromCurrentLocation() async {
         (entry) => cityName.contains(entry.key),
         orElse: () => const MapEntry('istanbul', 1),
       );
-      debugPrint(
-          "City found: $cityName -> id: \ ${matchedEntry.value}");
+      debugPrint("City found: $cityName -> id: ${matchedEntry.value}");
       return matchedEntry.value;
     } else {
-      debugPrint("⚠️ Placemarks empty, default city_id =1.");
+      debugPrint("⚠️ Placemarks empty, default city_id = 1.");
       return 1;
     }
   } catch (e) {
-    debugPrint("❌ city couldnt seleceted: $e");
+    debugPrint("❌ city couldn't be selected: $e");
     return 1;
   }
 }
@@ -74,7 +62,6 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
   bool? _isLoggedIn;
 
   @override
@@ -84,9 +71,9 @@ class _MyAppState extends State<MyApp> {
   }
 
   Future<void> _checkLoginStatus() async {
-    String? isLoggedIn = await _secureStorage.read(key: 'isLoggedIn');
+    final session = Supabase.instance.client.auth.currentSession;
     setState(() {
-      _isLoggedIn = isLoggedIn == 'true';
+      _isLoggedIn = session != null;
     });
   }
 

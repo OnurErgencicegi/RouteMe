@@ -8,16 +8,20 @@ class CoordRangeListener {
   final Set<Marker> markers;
   final BuildContext context;
   final double triggerDistance;
-  final Future<void> Function(int coordId, BuildContext context)?
-      onUserNearCoordinate;
+  final Future<void> Function(int coordId, BuildContext context)? onUserNearCoordinate;
 
   final Set<int> activeMarkers = {};
   StreamSubscription<Position>? _positionSubscription;
+
+  /// ⏱️ Debounce süresi ayarı
+  final Duration throttleDuration;
+  DateTime _lastTriggerTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   CoordRangeListener({
     required this.markers,
     required this.context,
     this.triggerDistance = 50.0,
+    this.throttleDuration = const Duration(seconds: 3),
     this.onUserNearCoordinate,
   });
 
@@ -31,11 +35,15 @@ class CoordRangeListener {
     final positionStream = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 50,
+        distanceFilter: 50, // Daha sık konum al
       ),
     );
 
     _positionSubscription = positionStream.listen((position) async {
+      final now = DateTime.now();
+      if (now.difference(_lastTriggerTime) < throttleDuration) return;
+      _lastTriggerTime = now;
+
       final newlyEntered = <int>{};
       final stillInside = <int>{};
 
@@ -46,6 +54,9 @@ class CoordRangeListener {
           marker.position.latitude,
           marker.position.longitude,
         );
+
+        // Yalnızca 1000 metre (1 km) içindeki marker’ları değerlendir
+        if (distance > 1000) continue;
 
         final parts = marker.markerId.value.split('_');
         final idStr = parts.length > 1 ? parts[1] : '';
@@ -58,8 +69,7 @@ class CoordRangeListener {
           if (!activeMarkers.contains(coordId)) {
             activeMarkers.add(coordId);
             newlyEntered.add(coordId);
-            debugPrint(
-                "✅ You arrived marker: $coordId | distance: ${distance.toStringAsFixed(1)} m");
+            debugPrint("✅ You arrived marker: $coordId | distance: ${distance.toStringAsFixed(1)} m");
 
             try {
               if (onUserNearCoordinate != null) {

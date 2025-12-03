@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:routeappyeni/flask_request/api_service.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
@@ -35,7 +34,6 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> {
   final ApiProvider _apiProvider = ApiProvider();
-  final ApiService apiService = ApiService();
   late CoordRangeListener _rangeListener;
 
   final Set<Polyline> _polylines = {};

@@ -16,27 +16,29 @@ Future<List<LatLng>?> sendRouteRequestToApi({
   required int locationCount,
   required String mode,
   required List<int> mustIncludeIds,
-  // removed categoryIds param, çünkü artık içten okunacak
   double? destinationLat,
   double? destinationLng,
   int? startCoordId,
   int? destinationCoordId,
 }) async {
-  const FlutterSecureStorage secureStorage = FlutterSecureStorage();
+  final apiProvider = ApiProvider();
 
-  // Token okuma
-  String? token = await secureStorage.read(key: 'token');
-  if (token == null) {
+  // Supabase token’ını al
+  String token;
+  try {
+    token = await apiProvider.getToken();
+  } catch (e) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("No token found!")),
+      const SnackBar(
+          content: Text("Giriş yapılmamış. Lütfen tekrar giriş yapın.")),
     );
     return null;
   }
 
-  // Kategorileri Storage'dan oku
+  // Kategorileri storage'dan oku
+  const FlutterSecureStorage secureStorage = FlutterSecureStorage();
   List<int> categoryIds = [];
   for (var category in categories) {
-    // categories global bir liste olmalı
     String? val = await secureStorage.read(key: 'category_${category.id}');
     if (val == 'true') {
       categoryIds.add(category.id);
@@ -50,7 +52,7 @@ Future<List<LatLng>?> sendRouteRequestToApi({
     "location_count": locationCount,
     "mode": mode,
     "must_include_ids": mustIncludeIds,
-    "category_ids": categoryIds, // storage'dan okunan kategori ids
+    "category_ids": categoryIds,
   };
 
   if (destinationLat != null && destinationLng != null) {
@@ -75,6 +77,7 @@ Future<List<LatLng>?> sendRouteRequestToApi({
       },
       body: json.encode(requestBody),
     );
+
     debugPrint("🚀 API'ye gönderilen body: ${json.encode(requestBody)}");
 
     if (response.statusCode == 200) {
@@ -88,10 +91,10 @@ Future<List<LatLng>?> sendRouteRequestToApi({
         throw Exception("API'den geçerli rota verisi alınamadı.");
       }
     } else {
-      throw Exception("API'den geçerli yanıt alınamadı.");
+      throw Exception("API'den geçerli yanıt alınamadı: ${response.body}");
     }
   } catch (e) {
-    print("Hata: $e");
+    debugPrint("❌ Hata: $e");
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text("Bir hata oluştu. Lütfen tekrar deneyin.")),
     );

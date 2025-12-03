@@ -35,6 +35,9 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
+  hive: ^2.2.3
+  hive_flutter: ^1.1.0
+  path_provider: ^2.1.2
   cupertino_icons: ^1.0.8
   dio: ^5.8.0+1
   flutter_riverpod: ^2.4.0
@@ -89,6 +92,8 @@ flutter:
     - C:\flutterx\routeappyeni\routeappyeni\flutter_01.png
     - assets/iconimages/
     - assets/country_flags/
+    - assets/google_logo.png
+
           
     
 

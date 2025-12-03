@@ -1,2 +1,0 @@
-C:/flutterx/routeappyeni/routeappyeni/android/app/.cxx/RelWithDebInfo/1p4q2m2w/armeabi-v7a/CMakeFiles/edit_cache.dir
-C:/flutterx/routeappyeni/routeappyeni/android/app/.cxx/RelWithDebInfo/1p4q2m2w/armeabi-v7a/CMakeFiles/rebuild_cache.dir
