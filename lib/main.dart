@@ -5,7 +5,7 @@ import 'home.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_route/create_route.dart';
-import 'explore.dart';
+import 'profile/explore/explore.dart';
 import 'map+directions/map/map.dart';
 import 'profile/profile.dart';
 import 'login.dart';
