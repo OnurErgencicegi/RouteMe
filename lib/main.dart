@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
-import 'home.dart';
+import 'social/home.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_route/create_route.dart';
-import 'profile/explore/explore.dart';
+import 'social/explore.dart';
 import 'map+directions/map/map.dart';
 import 'profile/profile.dart';
 import 'login.dart';

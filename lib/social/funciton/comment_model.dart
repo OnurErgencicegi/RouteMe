@@ -5,8 +5,10 @@ class Comment {
   final String pfpImageUrl;
   final String nickName;
   final String createdAt;
+  final String? parentId;
 
   Comment({
+    this.parentId,
     required this.id,
     required this.userId,
     required this.text,
@@ -17,6 +19,7 @@ class Comment {
 
   factory Comment.fromJson(Map<String, dynamic> json) {
     return Comment(
+      parentId: json["parent_id"].toString(),
       id: json['id'].toString(),
       userId: json['user_id'].toString(),
       text: json['text'] ?? '',

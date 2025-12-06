@@ -14,7 +14,7 @@ class ApiProvider {
   factory ApiProvider() => _instance;
   ApiProvider._internal();
 
-  final String baseUrl = 'http://10.30.172.157:5000';
+  final String baseUrl = 'http://172.20.10.2:5000';
 
   final SupabaseAuthService _authService = SupabaseAuthService();
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
