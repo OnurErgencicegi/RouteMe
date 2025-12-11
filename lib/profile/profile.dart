@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../flask_request/api_provider.dart';
 import 'routes_tab.dart';
-import 'package:routeappyeni/logout.dart';
+import 'package:routeappyeni/auth/logout.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
