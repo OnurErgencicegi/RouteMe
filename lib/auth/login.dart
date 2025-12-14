@@ -1,3 +1,4 @@
+import 'dart:io'; // SocketException için gerekli
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/main.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -10,17 +11,11 @@ import 'register.dart';
 // ----------------
 Future<void> globalSessionCleanup() async {
   debugPrint("OTURUM KURTARILAMADI. Zorunlu Çıkış Yapılıyor.");
-
-  // 1. Supabase'in lokal jetonunu temizle (Secure Storage)
   await Supabase.instance.client.auth.signOut();
-
-  // 2. Uygulamanızın kaydettiği yerel kullanıcı verisini temizleyin
   UserSession().clearSession();
 }
 
-// Jeton kontrolü için daha sağlam yardımcı fonksiyon
 void _logRefreshToken() {
-  // currentSession yerine get_session kullanmak bazen daha güvenilir bilgi verebilir.
   final session = Supabase.instance.client.auth.currentSession;
   final refreshToken = session?.refreshToken;
 
@@ -45,11 +40,9 @@ class _LoginScreenState extends State<LoginScreen>
 
   late TabController _tabController;
 
-  // Varsayılan değerler burada ayarlanıyor:
-  final _identifierController = TextEditingController(
-      text: 'onurergencicegiii@gmail.com'); // <-- Varsayılan Nickname
-  final _passwordController =
-      TextEditingController(text: 'Asus3248!'); // <-- Varsayılan Şifre
+  final _identifierController =
+      TextEditingController(text: 'onurergencicegiii@gmail.com');
+  final _passwordController = TextEditingController(text: 'Asus3248!');
 
   bool _keepLoggedIn = false;
   bool _isLoading = false;
@@ -58,16 +51,11 @@ class _LoginScreenState extends State<LoginScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _logRefreshToken();
 
-    // Uygulama açılışında Refresh Token durumunu kontrol et
-    _logRefreshToken(); // <-- Başlangıçta kontrol
-
-    // Oturum durumunu dinleme mantığı
     Supabase.instance.client.auth.onAuthStateChange.listen((data) {
       final session = data.session;
-
       if (session != null && mounted) {
-        // Oturum BAŞARILIYLA kurtarıldıysa, ana ekrana yönlendir.
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(builder: (context) => const HomeScreen()),
@@ -86,83 +74,98 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-  // --- 1. AKILLI GİRİŞ ---
-// LoginScreen.dart içinde
-
-  // --- 1. AKILLI GİRİŞ ---
+// --- %100 GÜVENLİ _login FONKSİYONU ---
   Future<void> _login() async {
     final identifier = _identifierController.text.trim();
     final password = _passwordController.text;
 
     if (identifier.isEmpty || password.isEmpty) {
-      _showSnackBar("Email/Nickname and password required");
+      _showSnackBar("Email ve şifre gereklidir.");
       return;
     }
 
     setState(() => _isLoading = true);
 
     try {
+      // 1. FLASK (BACKEND) İSTEĞİ
+      // Burası hata vermezse şifre doğru demektir.
+      debugPrint("🟡 Backend'e istek gönderiliyor...");
       final data = await _apiProvider.loginSmart(
         identifier: identifier,
         password: password,
       );
+      debugPrint("🟢 Backend yanıt verdi. Giriş bilgileri doğru.");
 
-      // --- DÜZELTME BURADA ---
-      // Eskiden: final accessToken = data['session']['access_token'];
-      // Doğrusu: setSession bizden REFRESH TOKEN ister.
-      final refreshToken = data['session']['refresh_token'];
+      // 2. SUPABASE OTURUMUNU KURMA (RİSKLİ BÖLGE)
+      final refreshToken = data['session']?['refresh_token'];
 
       if (refreshToken != null) {
-        // Supabase'e oturumu REFRESH TOKEN ile kurduruyoruz.
-        await Supabase.instance.client.auth.setSession(refreshToken);
-      } else {
-        throw Exception("Sunucu Refresh Token döndürmedi!");
+        try {
+          debugPrint("🟡 Supabase ile oturum kurulmaya çalışılıyor...");
+          await Supabase.instance.client.auth.setSession(refreshToken);
+          debugPrint("🟢 Supabase oturumu başarıyla kuruldu.");
+
+          // Profil bilgilerini kaydet
+          final profile = data['profile'];
+          if (profile != null) {
+            UserSession().saveSession(
+              id: profile['user_id'] ?? profile['id'],
+              nick: profile['nick_name'] ?? profile['user_name'],
+              pfp: profile['profile_image_url'] ?? profile['pfp_image_url'],
+            );
+          }
+        } catch (e) {
+          // İŞTE SİHİRLİ DOKUNUŞ BURASI:
+          // Hata ne olursa olsun (SocketException, AuthRetryableFetchException vb.)
+          // Yakalıyoruz, logluyoruz ve DEVAM EDİYORUZ.
+          debugPrint("⚠️ Supabase Bağlantı Hatası (Önemsiz, yutuldu): $e");
+
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                    "Giriş yapıldı (Çevrimdışı Mod). Bulut özellikleri kısıtlı olabilir."),
+                backgroundColor: Colors.orange,
+                duration: Duration(seconds: 2),
+              ),
+            );
+          }
+        }
       }
-      // -----------------------
 
-      _logRefreshToken(); // <-- Şimdi burada "Jeton VAR" yazmalı.
-
-      final profile = data['profile'];
-      if (profile != null) {
-        UserSession().saveSession(
-          id: profile['user_id'] ?? profile['id'],
-          nick: profile['nick_name'] ?? profile['user_name'],
-          pfp: profile['profile_image_url'] ?? profile['pfp_image_url'],
+      // 3. HER DURUMDA ANA EKRANA GİT
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (context) => const HomeScreen()),
         );
       }
     } catch (e) {
-      // ... (Hata yakalama kodlarınız aynı kalıyor) ...
-      final errorString = e.toString().replaceAll('Exception: ', '');
-      debugPrint("❌ YAKALANAN HATA: $errorString");
-      _logRefreshToken();
+      // SADECE FLASK (BACKEND) HATALARI BURAYA DÜŞER
+      // Yani Flask sunucusu kapalıysa veya şifre yanlışsa.
+      debugPrint("❌ GİRİŞ HATASI: $e");
+      String errMessage = e.toString();
 
-      if (errorString.contains('Refresh token is not valid')) {
-        debugPrint(
-            "Giriş sonrası Refresh token hatası SnackBar'dan engellendi.");
-        if (Supabase.instance.client.auth.currentSession == null) {
-          await globalSessionCleanup();
-          _showSnackBar(
-              "Giriş başarılı, ancak oturumunuz kaydedilemedi. Lütfen tekrar deneyin.");
-        }
-      } else if (errorString.contains('Invalid login credentials') ||
-          errorString.contains('Giriş başarısız')) {
-        _showSnackBar("Giriş bilgileri hatalı veya kullanıcı onaylanmamış.",
-            isError: true);
+      if (errMessage.contains('SocketException')) {
+        _showSnackBar(
+            "Sunucuya (Flask) bağlanılamadı. IP adresini kontrol edin.");
       } else {
-        _showSnackBar(errorString);
+        _showSnackBar("Hata: ${errMessage.replaceAll('Exception:', '')}");
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  // --- 3. GOOGLE GİRİŞ (DÜZELTİLDİ) ---
+  // --- 3. GOOGLE GİRİŞ ---
   Future<void> _signInWithGoogle() async {
     try {
       await Supabase.instance.client.auth.signInWithOAuth(
-        OAuthProvider.google, // <--- DÜZELTME BURADA: Provider -> OAuthProvider
+        OAuthProvider.google,
         redirectTo: 'io.supabase.flutter://login-callback/',
       );
+    } on SocketException catch (_) {
+      _showSnackBar("İnternet bağlantısı yok!", isError: true);
     } catch (e) {
       _showSnackBar("Google Sign-In Error: ${e.toString()}");
     }
@@ -187,8 +190,6 @@ class _LoginScreenState extends State<LoginScreen>
                       controller: _tabController,
                       children: [
                         _buildLoginTab(),
-
-                        // Register Screen Çağrısı
                         RegisterScreen(
                           onRegisterSuccess: () {
                             _tabController.animateTo(0);

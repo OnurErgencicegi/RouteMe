@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import 'funciton/comment_model.dart';
 import 'funciton/activity_card_module.dart';
+
+
 
 class Explore extends StatefulWidget {
   const Explore({Key? key}) : super(key: key);
@@ -60,6 +63,16 @@ class _ExplorePageState extends State<Explore> {
     }
   }
 
+  // --- YENİ EKLENEN NAVİGASYON FONKSİYONU ---
+  void _navigateToUserProfile(String userId) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => VisitProfileScreen(userId: userId),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -80,9 +93,23 @@ class _ExplorePageState extends State<Explore> {
           return ListView.builder(
             itemCount: activities.length,
             itemBuilder: (context, index) {
+              final activity = activities[index];
               return ActivityCard(
-                activity: activities[index],
+                activity: activity,
                 onLikePressed: () => _toggleLike(index),
+
+                // --- BURASI GÜNCELLENDİ ---
+                // ActivityCard'a tıklama fonksiyonunu gönderiyoruz.
+                // Backend'den gelen veride 'user_id' olması gerekiyor.
+                onUserTap: () {
+                  // Güvenlik için null check ve string dönüşümü
+                  final userId = activity['user_id']?.toString();
+                  if (userId != null) {
+                    _navigateToUserProfile(userId);
+                  } else {
+                    debugPrint("Hata: User ID null geldi.");
+                  }
+                },
               );
             },
           );

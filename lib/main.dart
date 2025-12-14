@@ -12,23 +12,39 @@ import 'auth/login.dart'; // globalSessionCleanup fonksiyonuna erişim sağlar
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
-// --- YENİ EKLENEN IMPORTLAR ---
+// --- MEVCUT IMPORTLAR ---
 import 'package:routeappyeni/auth/user_session.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+
+// ✅ YENİ IMPORT: DotEnv (Keyleri okumak için)
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+
+// ✅ YENİ IMPORT: Secure Storage (Oluşturduğun dosyanın yolu)
+import 'auth/secure_storage.dart';
 // -----------------------------------------------------------
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // ✅ 1. ADIM: .env dosyasını yükle
+  // (Dosyanın projenin ana dizininde, pubspec.yaml ile yan yana olduğundan emin ol)
+  await dotenv.load(fileName: ".env");
+
   try {
-    // Supabase initialize (KRİTİK BÖLÜM: Refresh Token hatası burada yakalanır)
+    // Supabase initialize
+    // ARTIK TOKENLARI GÜVENLİ KUTUDA SAKLIYORUZ VE KEYLERİ .ENV'DEN ÇEKİYORUZ
     await Supabase.initialize(
-      url: 'https://xuqybohvvankrdsdppat.supabase.co',
-      anonKey:
-          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inh1cXlib2h2dmFua3Jkc2RwcGF0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Mzk2OTQ3ODEsImV4cCI6MjA1NTI3MDc4MX0.nUCy9hXR-MocBduAHAXj_RodpdwJos_sV6uJM1SHOiU',
+      // 👇 Keyleri buradan çekiyoruz 👇
+      url: dotenv.env['SUPABASE_URL'] ?? '',
+      anonKey: dotenv.env['SUPABASE_ANON_KEY'] ?? '',
+
+      // 👇 Secure Storage Ayarı 👇
+      authOptions: FlutterAuthClientOptions(
+        localStorage: SecureLocalStorage(),
+      ),
     );
   } catch (e) {
-    // !!! REFRESH TOKEN HATA YAKALAMA VE TEMİZLEME (Main Bloğu) !!!
+    // !!! REFRESH TOKEN HATA YAKALAMA VE TEMİZLEME !!!
     debugPrint("Supabase başlatma sırasında hata yakalandı: $e");
 
     if (e.toString().contains('Refresh token is not valid')) {
@@ -37,7 +53,6 @@ Future<void> main() async {
 
       await globalSessionCleanup(); // LoginScreen'den gelen temizlik
     }
-    // Hata her ne olursa olsun, uygulama çalışmaya devam etmeli
   }
 
   globalCityId = await _getCityIdFromCurrentLocation();
@@ -90,15 +105,13 @@ class _MyAppState extends State<MyApp> {
     _setupAuthListener();
   }
 
-  // --- KRİTİK GÜNCELLEME: TOKEN DİNLEYİCİSİ (Hata Kaynağını Kesme) ---
+  // --- TOKEN DİNLEYİCİSİ ---
   void _setupAuthListener() {
     Supabase.instance.client.auth.onAuthStateChange.listen((data) async {
       final session = data.session;
 
-      // Hatanın tam olarak SnackBar'da göründüğü durum için ek kontrol
+      // Otomatik çıkış durumunda local temizlik
       if (data.event == AuthChangeEvent.signedOut) {
-        // Eğer Supabase içeriden bir hata nedeniyle otomatik çıkış yaparsa (ki SnackBar'ı tetikler),
-        // local veriyi de temizleyelim.
         UserSession().clearSession();
       }
 
@@ -115,7 +128,7 @@ class _MyAppState extends State<MyApp> {
           });
         }
       } else {
-        // Oturum yok veya Token süresi doldu!
+        // Oturum yok
         if (mounted) {
           setState(() {
             _isLoggedIn = false;
@@ -149,7 +162,7 @@ class _MyAppState extends State<MyApp> {
 
   @override
   Widget build(BuildContext context) {
-    // SDK henüz karar vermediyse veya veri çekiyorsa Loading göster
+    // SDK henüz karar vermediyse loading göster
     if (_isLoading) {
       return const MaterialApp(
         debugShowCheckedModeBanner: false,

@@ -5,8 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.onurergencicegi.routeappyeni" 
-    compileSdk = flutter.compileSdkVersion
+    namespace = "com.onurergencicegi.routeappyeni"
+    
+    // 1. DEĞİŞİKLİK: Burayı elle 36 yaptık (Hata mesajı bunu istiyordu)
+    compileSdk = 36 
+    
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -19,9 +22,11 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion = 21
-        applicationId = "com.onurergencicegi.routeappyeni" 
-        minSdk = flutter.minSdkVersion
+        applicationId = "com.onurergencicegi.routeappyeni"
+        
+        // 2. DEĞİŞİKLİK: Sadece 24 yazdık. Altındaki "minSdk = flutter..." satırını SİLDİK.
+        minSdkVersion = 24
+        
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

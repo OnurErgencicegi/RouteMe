@@ -111,7 +111,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
     }
   }
 
-  // --- KRİTİK GÜNCELLEME: TOKEN HATASINI YUTAN DOĞRULAMA ---
+  // --- GÜNCELLENMİŞ VE GÜVENLİ VERIFY FONKSİYONU ---
   Future<void> _verify() async {
     final code = _codeController.text.trim();
     if (code.length < 6) return;
@@ -126,27 +126,38 @@ class _VerifyScreenState extends State<VerifyScreen> {
           nickname: widget.nickname,
           birthDate: widget.birthDate);
 
-      // Backend hata vermediyse işlem BAŞARILIDIR.
-      // Supabase DB'de kullanıcı artık "verified".
-
       final profile = data['profile'];
+      final sessionData = data['session']; // Session verisini al
 
-      // 2. TOKEN YÜKLEME DENEMESİ (TRY-CATCH İÇİNDE)
-      // Burası "Refresh token is not valid" hatası verse bile
-      // akışı bozmamak için try-catch'e alıyoruz.
+      // 2. SDK OTURUMUNU KURMA (GÜVENLİ YÖNTEM)
       try {
-        final refreshToken = data['session']['refresh_token'];
-        if (refreshToken != null) {
+        if (sessionData != null && sessionData['refresh_token'] != null) {
+          final refreshToken = sessionData['refresh_token'];
+
+          // Secure Storage devreye giriyor:
           await Supabase.instance.client.auth.setSession(refreshToken);
-          debugPrint("✅ SDK Session kuruldu.");
+          debugPrint("✅ SDK Session Secure Storage'a kuruldu.");
+        } else {
+          // Token yoksa hata fırlat ki catch bloğuna düşsün
+          throw Exception("Backend geçerli token döndürmedi.");
         }
       } catch (e) {
-        // HATA BURADA YAKALANIYOR VE YUTULUYOR
-        // Kullanıcıya hata göstermiyoruz çünkü Backend zaten onayladı.
-        debugPrint("⚠️ SDK Session Hatası (Önemsiz): $e");
+        // HATA YUTMUYORUZ! Kullanıcıyı uyarıyoruz.
+        debugPrint("🛑 SDK Session Hatası: $e");
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text(
+                  "Doğrulama yapıldı ancak oturum açılamadı. Lütfen giriş yapın."),
+              backgroundColor: Colors.orange));
+
+          // İşlemi burada kesip kullanıcıyı Login ekranına yönlendirebilirsin
+          // veya sadece pop yapabilirsin.
+          Navigator.pop(context);
+          return;
+        }
       }
 
-      // 3. LOCAL SESSION KAYDET
+      // 3. LOCAL SESSION (Kozmetik veriler)
       if (profile != null) {
         UserSession().saveSession(
           id: profile['user_id'] ?? profile['id'],
@@ -155,18 +166,17 @@ class _VerifyScreenState extends State<VerifyScreen> {
         );
       }
 
-      // 4. BAŞARI MESAJI VE YÖNLENDİRME
+      // 4. BAŞARI
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text("Doğrulama Başarılı!"),
+            content: Text("Doğrulama ve Giriş Başarılı!"),
             backgroundColor: Colors.green));
 
         Navigator.pop(context);
         widget.onVerificationSuccess();
       }
     } catch (e) {
-      // Sadece Backend'den (Python) gelen kritik hataları göster
-      // Örn: "Kod Yanlış", "Sunucu Hatası"
+      // Backend hataları (Örn: Yanlış kod)
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content:
