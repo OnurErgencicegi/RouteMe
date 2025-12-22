@@ -7,7 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_route/create_route.dart';
 import 'social/explore.dart';
 import 'map+directions/map/map.dart';
-import 'profile/profile.dart';
+import 'profile/profile/profile.dart';
 import 'auth/login.dart'; // globalSessionCleanup fonksiyonuna erişim sağlar
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';

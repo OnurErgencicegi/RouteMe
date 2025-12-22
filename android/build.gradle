@@ -2,6 +2,19 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        
+        // MAPBOX AYARLARI BURAYA EKLENDİ
+        maven {
+            url 'https://api.mapbox.com/downloads/v2/releases/maven'
+            authentication {
+                basic(BasicAuthentication)
+            }
+            credentials {
+                username = "mapbox"
+                // Şifren buraya gömüldü, garanti çalışacak
+                password = "sk.eyJ1Ijoib251cmVyZzA3IiwiYSI6ImNtamVmZXEzdjBldm4zZHF4aHV0aDBrd2kifQ.CKC3avGM2OiWIOMLzGDWDA"
+            }
+        }
     }
 }
 
@@ -14,4 +27,3 @@ subprojects {
 tasks.register("clean", Delete) {
     delete rootProject.buildDir
 }
-

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../map+directions/map/map.dart';
+import '../../map+directions/map/map.dart';
 
 Widget buildRoutesTab(
   BuildContext context,
