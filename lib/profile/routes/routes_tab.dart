@@ -5,123 +5,201 @@ Widget buildRoutesTab(
   BuildContext context,
   List<Map<String, dynamic>> routes,
 ) {
-  final screenWidth = MediaQuery.of(context).size.width;
+  // Logic ve Veri Hazırlığı
+  // (Mantık kısmını değiştirmedik, sadece UI süsledik)
 
   return Scaffold(
-    backgroundColor: Colors.white,
+    // Arka planı hafif gri/beyaz yaparak kartların öne çıkmasını sağlıyoruz
+    backgroundColor: const Color(0xFFF5F7FA),
     body: SingleChildScrollView(
+      physics: const BouncingScrollPhysics(), // Daha doğal kaydırma hissi
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 30, horizontal: 20),
+        padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Başlık
-            const Text(
-              "Routes:",
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-                color: Colors.deepPurple,
-              ),
-            ),
-            const SizedBox(height: 20),
-            // Liste
-            Container(
-              width: screenWidth * 0.85,
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.85),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.deepPurple, width: 2),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.deepPurple.withOpacity(0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 4),
-                  )
+            // --- BAŞLIK ALANI ---
+            Padding(
+              padding: const EdgeInsets.only(left: 8.0, bottom: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Discover",
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.grey.shade600,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  const Text(
+                    "Your Routes",
+                    style: TextStyle(
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black87,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
                 ],
               ),
-              child: ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                separatorBuilder: (_, __) => const Divider(),
-                itemCount: routes.length,
-                itemBuilder: (context, index) {
-                  final route = routes[index];
+            ),
 
-                  // GÜVENLİ ID ALMA İŞLEMİ
-                  // ID'nin null olup olmadığını ve türünü kontrol ediyoruz
-                  final rawId = route['route_id'];
+            // --- ROTA LİSTESİ ---
+            // Eski "Kutu" yapısı yerine modern kart listesi
+            ListView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: routes.length,
+              itemBuilder: (context, index) {
+                final route = routes[index];
 
-                  return InkWell(
-                    // GestureDetector yerine InkWell kullanmak daha iyi tepki verir
-                    onTap: () {
-                      debugPrint("🔘 Rota Tıklandı! İndex: $index");
-                      debugPrint(
-                          "🆔 Gelen Route ID: $rawId (Türü: ${rawId.runtimeType})");
+                // --- MANTIK KISMI (AYNEN KORUNDU) ---
+                final rawId = route['route_id'];
+                final routeName = route['route_name'] ?? 'Unnamed Route';
 
-                      if (rawId == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                              content: Text("Hata: Rota ID'si bulunamadı!")),
-                        );
-                        return;
-                      }
+                void handleNavigation() {
+                  debugPrint("🔘 Rota Tıklandı! Ham ID: $rawId");
 
-                      // ID'yi güvenli bir şekilde int'e çeviriyoruz
-                      int? safeRouteId;
-                      try {
-                        safeRouteId = int.parse(rawId.toString());
-                      } catch (e) {
-                        debugPrint("❌ ID Dönüştürme Hatası: $e");
-                      }
+                  if (rawId == null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text("Hata: Rota ID'si bulunamadı!")),
+                    );
+                    return;
+                  }
 
-                      if (safeRouteId != null) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => MapScreen(
-                              routeId:
-                                  safeRouteId!, // Dönüştürülmüş ID'yi gönderiyoruz
-                            ),
-                          ),
-                        );
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                              content: Text("Hata: Geçersiz Rota ID formatı!")),
-                        );
-                      }
-                    },
-                    child: Container(
-                      margin: const EdgeInsets.symmetric(vertical: 6),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        color: Colors.deepPurple.withOpacity(0.1),
-                      ),
-                      child: ListTile(
-                        leading:
-                            const Icon(Icons.route, color: Colors.deepPurple),
-                        title: Text(
-                          route['route_name'] ?? 'Unnamed Route',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                  int? safeRouteId;
+                  try {
+                    safeRouteId = int.parse(rawId.toString());
+                  } catch (e) {
+                    debugPrint("❌ ID Dönüştürme Hatası: $e");
+                  }
+
+                  if (safeRouteId != null) {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => MapScreen(
+                          routeId: safeRouteId!,
                         ),
-                        // ListTile'ın kendi onTap'i bazen dışarıyı engelleyebilir,
-                        // o yüzden buradaki onTap'i null bırakıyoruz veya InkWell'e güveniyoruz.
-                        trailing: IconButton(
-                          icon:
-                              const Icon(Icons.play_arrow, color: Colors.green),
-                          onPressed: () {
-                            // İkon butonuna basınca da aynı işlemi yapsın
-                            // (Yukarıdaki kodun aynısını buraya fonksiyon olarak da verebilirsin)
-                            debugPrint("▶️ Play butonuna basıldı");
-                            // ... (Aynı yönlendirme mantığı buraya da eklenebilir)
-                          },
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text("Hata: Geçersiz Rota ID formatı!")),
+                    );
+                  }
+                }
+
+                // --- YENİ MODERN KART TASARIMI ---
+                return Container(
+                  margin:
+                      const EdgeInsets.only(bottom: 16), // Kartlar arası boşluk
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius:
+                        BorderRadius.circular(20), // Daha yuvarlak köşeler
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.05),
+                        blurRadius: 15,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: handleNavigation,
+                      child: Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: Row(
+                          children: [
+                            // 1. SOL İKON (Gradient Arka Planlı)
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    Colors.deepPurple.shade400,
+                                    Colors.purpleAccent.shade200,
+                                  ],
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                ),
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.deepPurple.withOpacity(0.3),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 4),
+                                  )
+                                ],
+                              ),
+                              child: const Icon(
+                                Icons.map_outlined,
+                                color: Colors.white,
+                                size: 24,
+                              ),
+                            ),
+
+                            const SizedBox(width: 16),
+
+                            // 2. ORTA METİN
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    routeName,
+                                    style: const TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.black87,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    "Tap to start navigation",
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            // 3. SAĞ BUTON (Play - Modern)
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: Colors.green.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: IconButton(
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: Colors.green,
+                                ),
+                                onPressed: () {
+                                  debugPrint("▶️ Play butonuna basıldı");
+                                  handleNavigation();
+                                },
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 40),
           ],
@@ -130,5 +208,3 @@ Widget buildRoutesTab(
     ),
   );
 }
-
-// ... buildActivitiesTab fonksiyonun aynı kalabilir ...

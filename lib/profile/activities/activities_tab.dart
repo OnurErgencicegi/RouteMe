@@ -1,24 +1,39 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 
-// 👇 BU İKİSİ MUTLAKA EKLENMELİ (Yolları projene göre kontrol et)
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
 import 'package:routeappyeni/map+directions/map/marker_helper.dart';
 
-class GlobeTab extends StatefulWidget {
-  // ARTIK HAZIR MARKER ALMIYORUZ, HAM VERİ ALIYORUZ
-  // Çünkü MarkerHelper ham veriyi alıp kendisi marker'a çevirecek.
-  final List<Map<String, dynamic>> moments;
+import 'package:routeappyeni/profile/activities/activites_model.dart';
 
-  const GlobeTab({super.key, required this.moments});
+class ActivitiesTab extends StatefulWidget {
+  /// 🔥 ARTIK HAM MAP DEĞİL, MODEL ALIYOR
+  final List<ActivityModel> activities;
+  // Check if activities list is non-empty at construction for debugging
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    debugPrint("🔍 ActivitiesTab initialized! ");
+    debugPrint("📦 Activities count: ${activities.length}");
+    if (activities.isEmpty) {
+      debugPrint("⚠️ No activities provided to ActivitiesTab!");
+    } else {
+      debugPrint("✅ First activity: ${activities.first.name}");
+    }
+  }
+
+  const ActivitiesTab({
+    super.key,
+    required this.activities,
+  });
 
   @override
-  State<GlobeTab> createState() => _GlobeTabState();
+  State<ActivitiesTab> createState() => _ActivitiesTabState();
 }
 
-class _GlobeTabState extends State<GlobeTab> {
-  GoogleMapController? _mapController;
-  Set<Marker> _markers = {}; // Markerları burada tutacağız
+class _ActivitiesTabState extends State<ActivitiesTab> {
+  Set<Marker> _markers = {};
 
   @override
   void initState() {
@@ -26,30 +41,41 @@ class _GlobeTabState extends State<GlobeTab> {
     _initMapMarkers();
   }
 
-  Future<void> _initMapMarkers() async {
-    // 1. İkonların yüklü olduğundan emin ol (Map.dart mantığı)
-    await CustomMarkers.loadIcons();
-
-    // 2. MarkerHelper kullanarak markerları oluştur (Map.dart mantığı)
-    // Bu fonksiyon type_id'ye bakar, ikonu seçer, her şeyi ayarlar.
-    if (mounted) {
-      setState(() {
-        _markers = MarkerHelper.createMarkers(
-          widget.moments,
-          [], // Cache listesi (boş verebiliriz)
-          (selectedLocation) {
-            // Marker'a tıklanınca ne olsun? (Şimdilik boş, istersen print yaz)
-            debugPrint("Tıklanan yer: ${selectedLocation['name']}");
-          },
-          setState, // setState fonksiyonunu gönderiyoruz
-        );
-      });
+  @override
+  void didUpdateWidget(covariant ActivitiesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // If activities list changes (e.g., after async fetch), rebuild markers.
+    if (widget.activities != oldWidget.activities) {
+      _initMapMarkers();
     }
   }
 
-  void _onMapCreated(GoogleMapController controller) {
-    _mapController = controller;
+  Future<void> _initMapMarkers() async {
+    // Debug: verify activities and coordinate data coming from backend/model
+    if (widget.activities.isEmpty) {
+      debugPrint("⚠️ ActivitiesTab: no activities from get_user_profile.");
+    } else {
+      final a = widget.activities.first;
+      debugPrint(
+          "✅ ActivitiesTab sample -> id:${a.activityId}, name:${a.name}, lat:${a.latitude}, lng:${a.longitude}, type:${a.typeId}");
+    }
+
+    await CustomMarkers.loadIcons();
+
+    if (!mounted) return;
+
+    setState(() {
+      _markers = MarkerHelper.createMarkersFromActivities(
+        widget.activities,
+        setState, // 🔥 EKSİK OLAN BUYDU
+        onMarkerTap: (activity) {
+          debugPrint("🟡 Tıklanan yer: ${activity.name}");
+        },
+      );
+    });
   }
+
+  void _onMapCreated(GoogleMapController controller) {}
 
   @override
   Widget build(BuildContext context) {
@@ -59,16 +85,11 @@ class _GlobeTabState extends State<GlobeTab> {
         children: [
           GoogleMap(
             mapType: MapType.normal,
-
-            // Türkiye Merkezli
             initialCameraPosition: const CameraPosition(
               target: LatLng(39.1, 35.2),
               zoom: 5.2,
             ),
-
-            // 👇 MARKERHELPER'DAN GELEN MARKERLAR
             markers: _markers,
-
             myLocationButtonEnabled: false,
             zoomControlsEnabled: false,
             mapToolbarEnabled: false,
@@ -76,7 +97,7 @@ class _GlobeTabState extends State<GlobeTab> {
             onMapCreated: _onMapCreated,
           ),
 
-          // --- Alt Bilgi Kutusu ---
+          // --- Alt Bilgi ---
           Positioned(
             bottom: 40,
             left: 20,
@@ -97,7 +118,7 @@ class _GlobeTabState extends State<GlobeTab> {
                         color: Colors.blueAccent, size: 20),
                     const SizedBox(width: 10),
                     Text(
-                      "${_markers.length} Konum İşaretlendi", // Marker sayısını göster
+                      "${_markers.length} Konum İşaretlendi",
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,

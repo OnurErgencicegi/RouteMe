@@ -1,14 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:routeappyeni/profile/moments/moments_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_module.dart';
 
 class MomentsTab extends StatelessWidget {
-  final List<Map<String, dynamic>> moments;
-  final Function(int) onLikeToggle;
+  final List<MomentModel> moments;
 
   const MomentsTab({
     super.key,
     required this.moments,
-    required this.onLikeToggle,
   });
 
   @override
@@ -19,7 +19,7 @@ class MomentsTab extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: const [
             Icon(Icons.photo_library, size: 50, color: Colors.grey),
-            Text("Henüz anı paylaşılmadı.")
+            Text("Henüz anı paylaşılmadı."),
           ],
         ),
       );
@@ -28,6 +28,8 @@ class MomentsTab extends StatelessWidget {
     return GridView.builder(
       padding: const EdgeInsets.all(2),
       itemCount: moments.length,
+      // 🔥 OPTIMIZED: Use cacheExtent to limit off-screen rendering
+      cacheExtent: 500,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
         crossAxisSpacing: 2,
@@ -35,26 +37,45 @@ class MomentsTab extends StatelessWidget {
       ),
       itemBuilder: (context, index) {
         final moment = moments[index];
-        final imageUrl = moment['postImage'] ?? moment['imageUrl'];
+        final imageUrl = moment.displayImage;
 
         return InkWell(
           onTap: () {
-            // Detay sayfasına git
+            // Detay ekranı açılıyor, ActivityCard kendi içinde like/yorum işini hallediyor
             Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (context) => _MomentDetailScreen(
+                builder: (_) => _MomentDetailScreen(
                   initialIndex: index,
                   moments: moments,
-                  onLikeToggle: onLikeToggle,
                 ),
               ),
             );
           },
           child: Container(
             color: Colors.grey[200],
-            child: (imageUrl != null && imageUrl.toString().isNotEmpty)
-                ? Image.network(imageUrl, fit: BoxFit.cover)
+            child: (imageUrl != null && imageUrl.isNotEmpty)
+                ? CachedNetworkImage(
+                    imageUrl: imageUrl,
+                    fit: BoxFit.cover,
+                    // 🔥 MEMORY OPTIMIZATION: Limit image resolution for grid thumbnails
+                    memCacheHeight: 300, // Grid items don't need full resolution
+                    memCacheWidth: 300,
+                    placeholder: (context, url) => Container(
+                      color: Colors.grey[300],
+                      child: const Center(
+                        child: SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    ),
+                    errorWidget: (context, url, error) => Container(
+                      color: Colors.grey[300],
+                      child: const Icon(Icons.image, color: Colors.grey),
+                    ),
+                  )
                 : const Icon(Icons.image, color: Colors.grey),
           ),
         );
@@ -63,17 +84,13 @@ class MomentsTab extends StatelessWidget {
   }
 }
 
-// Detay ekranını bu dosyanın içinde private (_) olarak tutuyoruz.
-// Böylece ana dosya kalabalıklaşmıyor.
 class _MomentDetailScreen extends StatelessWidget {
   final int initialIndex;
-  final List<Map<String, dynamic>> moments;
-  final Function(int) onLikeToggle;
+  final List<MomentModel> moments;
 
   const _MomentDetailScreen({
     required this.initialIndex,
     required this.moments,
-    required this.onLikeToggle,
   });
 
   @override
@@ -87,13 +104,15 @@ class _MomentDetailScreen extends StatelessWidget {
       ),
       body: ListView.separated(
         padding: const EdgeInsets.only(bottom: 50),
+        // 🔥 OPTIMIZED: Limit cache extent to reduce memory usage
+        cacheExtent: 1000,
         itemCount: moments.length,
-        separatorBuilder: (ctx, i) =>
+        separatorBuilder: (_, __) =>
             const Divider(height: 30, thickness: 10, color: Colors.black12),
         itemBuilder: (context, index) {
+          // 🔥 OPTIMIZED: Only render visible items (ListView.builder already does this)
           return ActivityCard(
-            activity: moments[index],
-            onLikePressed: () => onLikeToggle(index),
+            activity: moments[index].toJson(), // ActivityCard map bekliyor
             onUserTap: () {},
             onRefreshRequest: () {},
           );

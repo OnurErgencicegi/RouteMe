@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'custom_markers.dart';
 
+// 🔽 SADECE BURASI YENİ
+import 'package:routeappyeni/profile/activities/activites_model.dart';
+
 typedef OnMarkerTap = void Function(Map<String, dynamic> location);
 typedef SetStateCallback = void Function(void Function());
 
 class MarkerHelper {
-  // Bu fonksiyon StatefulWidget içinden setState yapman için bir callback alır.
+  /// 🔥 MAP.DART VE ESKİ KULLANIM
+  /// ❗ HİÇ DOKUNULMADI
   static Set<Marker> createMarkers(
     List<Map<String, dynamic>> locations,
     List<Map<String, dynamic>> cachedLocations,
@@ -33,8 +37,12 @@ class MarkerHelper {
 
       return Marker(
         markerId: MarkerId(
-            '_${loc['id']}_${loc['name']}_${loc['latitude']}_${loc['longitude']}'),
-        position: LatLng(loc['latitude'], loc['longitude']),
+          '_${loc['id']}_${loc['name']}_${loc['latitude']}_${loc['longitude']}',
+        ),
+        position: LatLng(
+          loc['latitude'],
+          loc['longitude'],
+        ),
         icon: CustomMarkers.getIconByTypeId(typeId),
         anchor: const Offset(0.5, 1.0),
         onTap: () {
@@ -46,5 +54,42 @@ class MarkerHelper {
         infoWindow: InfoWindow.noText,
       );
     }).toSet();
+  }
+
+  // ============================================================
+  // 🔥 YENİ: ACTIVITY MODEL ADAPTER (MAP.DART BOZULMAZ)
+  // ============================================================
+
+  static Set<Marker> createMarkersFromActivities(
+    List<ActivityModel> activities,
+    SetStateCallback setState, {
+    required void Function(ActivityModel activity) onMarkerTap,
+  }) {
+    // Backend may omit coordinates; filter them out to avoid runtime crashes.
+    final filtered = activities
+        .where((a) => a.latitude != null && a.longitude != null)
+        .toList();
+
+    // ActivityModel → Map adapter
+    final List<Map<String, dynamic>> mappedLocations = filtered.map((a) {
+      return {
+        'id': a.activityId,
+        'name': a.name,
+        'latitude': a.latitude,
+        'longitude': a.longitude,
+        'type_id': a.typeId,
+        'raw_model': a, // 👈 geri dönüş için
+      };
+    }).toList();
+
+    return createMarkers(
+      mappedLocations,
+      const [],
+      (loc) {
+        final ActivityModel activity = loc['raw_model'] as ActivityModel;
+        onMarkerTap(activity);
+      },
+      setState,
+    );
   }
 }

@@ -4,8 +4,6 @@ import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import 'funciton/comment_model.dart';
 import 'funciton/activity_card_module.dart';
 
-
-
 class Explore extends StatefulWidget {
   const Explore({Key? key}) : super(key: key);
 
@@ -16,7 +14,6 @@ class Explore extends StatefulWidget {
 class _ExplorePageState extends State<Explore> {
   late Future<List<Map<String, dynamic>>> _activitiesFuture;
   List<Map<String, dynamic>> activities = [];
-  bool _likeLock = false;
 
   @override
   void initState() {
@@ -38,32 +35,7 @@ class _ExplorePageState extends State<Explore> {
     });
   }
 
-  void _toggleLike(int index) async {
-    if (_likeLock) return;
-    _likeLock = true;
-
-    final activity = activities[index];
-    final activityId = activity['id'];
-    final liked = activity['liked_by_user'] ?? false;
-
-    setState(() {
-      activities[index]['liked_by_user'] = !liked;
-      activities[index]['likes'] = (activity['likes'] ?? 0) + (liked ? -1 : 1);
-    });
-
-    try {
-      await ApiProvider().toggleLike(activityId);
-    } catch (e) {
-      setState(() {
-        activities[index]['liked_by_user'] = liked;
-        activities[index]['likes'] = activity['likes'];
-      });
-    } finally {
-      _likeLock = false;
-    }
-  }
-
-  // --- YENİ EKLENEN NAVİGASYON FONKSİYONU ---
+  // --- Kullanıcı profiline navigasyon ---
   void _navigateToUserProfile(String userId) {
     Navigator.push(
       context,
@@ -96,13 +68,9 @@ class _ExplorePageState extends State<Explore> {
               final activity = activities[index];
               return ActivityCard(
                 activity: activity,
-                onLikePressed: () => _toggleLike(index),
 
-                // --- BURASI GÜNCELLENDİ ---
-                // ActivityCard'a tıklama fonksiyonunu gönderiyoruz.
-                // Backend'den gelen veride 'user_id' olması gerekiyor.
+                // Kullanıcı profiline dokunma
                 onUserTap: () {
-                  // Güvenlik için null check ve string dönüşümü
                   final userId = activity['user_id']?.toString();
                   if (userId != null) {
                     _navigateToUserProfile(userId);
@@ -110,6 +78,9 @@ class _ExplorePageState extends State<Explore> {
                     debugPrint("Hata: User ID null geldi.");
                   }
                 },
+
+                // Yorum eklendiğinde feed'i yenilemek istersen
+                onRefreshRequest: _loadActivities,
               );
             },
           );

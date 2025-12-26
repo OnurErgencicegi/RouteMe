@@ -30,7 +30,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
   List<String> _visitedCountryIds = [];
 
   late TabController _tabController;
-  bool _likeLock = false; // Like işlemi için kilit
 
   @override
   void initState() {
@@ -101,36 +100,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     }
   }
 
-  // --- LIKE FONKSİYONU ---
-  void _toggleLike(int index) async {
-    if (_likeLock) return;
-    _likeLock = true;
 
-    final activity = _activities[index];
-    final activityId = activity['id'];
-    // ID int mi string mi kontrolü (bazen json'dan farklı gelebilir)
-    final int validId =
-        activityId is int ? activityId : int.parse(activityId.toString());
-
-    final liked = activity['liked_by_user'] ?? false;
-
-    setState(() {
-      _activities[index]['liked_by_user'] = !liked;
-      _activities[index]['likes'] = (activity['likes'] ?? 0) + (liked ? -1 : 1);
-    });
-
-    try {
-      await ApiProvider().toggleLike(validId);
-    } catch (e) {
-      // Hata olursa geri al
-      setState(() {
-        _activities[index]['liked_by_user'] = liked;
-        _activities[index]['likes'] = activity['likes'];
-      });
-    } finally {
-      _likeLock = false;
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -325,7 +295,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       itemBuilder: (context, index) {
         return ActivityCard(
           activity: _activities[index],
-          onLikePressed: () => _toggleLike(index),
+          
           // Profil sahibi zaten bu kişi, resme tıklayınca bir şey yapmasına gerek yok
           onUserTap: () {},
           onRefreshRequest: () {

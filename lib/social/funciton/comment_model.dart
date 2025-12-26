@@ -19,7 +19,7 @@ class Comment {
 
   factory Comment.fromJson(Map<String, dynamic> json) {
     return Comment(
-      parentId: json["parent_id"].toString(),
+      parentId: json["parent_id"]?.toString(),
       id: json['id'].toString(),
       userId: json['user_id'].toString(),
       text: json['text'] ?? '',
@@ -27,5 +27,17 @@ class Comment {
       nickName: json['nick_name'] ?? '',
       createdAt: json['created_at'] ?? '',
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'parent_id': parentId,
+      'id': id,
+      'user_id': userId,
+      'text': text,
+      'pfp_image_url': pfpImageUrl,
+      'nick_name': nickName,
+      'created_at': createdAt,
+    };
   }
 }
