@@ -160,7 +160,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
       // 3. LOCAL SESSION (Kozmetik veriler)
       if (profile != null) {
         UserSession().saveSession(
-          id: profile['user_id'] ?? profile['id'],
           nick: profile['nick_name'] ?? widget.nickname,
           pfp: profile['profile_image_url'] ?? "",
         );

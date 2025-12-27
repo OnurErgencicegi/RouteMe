@@ -109,7 +109,6 @@ class _LoginScreenState extends State<LoginScreen>
           final profile = data['profile'];
           if (profile != null) {
             UserSession().saveSession(
-              id: profile['user_id'] ?? profile['id'],
               nick: profile['nick_name'] ?? profile['user_name'],
               pfp: profile['profile_image_url'] ?? profile['pfp_image_url'],
             );

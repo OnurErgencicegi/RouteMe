@@ -10,6 +10,8 @@ import 'supabase_auth_service.dart';
 
 // ✅ YENİ IMPORT: DotEnv (IP adresini çekmek için)
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+// ✅ YENİ IMPORT: ActivityModel (Explore ve VisitProfile için)
+import 'package:routeappyeni/social/funciton/activity_model.dart';
 
 class ApiProvider {
   static final ApiProvider _instance = ApiProvider._internal();
@@ -18,9 +20,7 @@ class ApiProvider {
 
   // ✅ GÜNCELLEME BURADA:
   // IP Adresini .env dosyasından çekiyoruz.
-  // Eğer .env okunamazsa (fallback) güvenlik amacıyla eski IP'yi varsayılan olarak bırakıyoruz.
-  final String baseUrl =
-      dotenv.env['API_BASE_URL'] ?? 'http://172.20.10.2:5000';
+  final String baseUrl = dotenv.env['API_BASE_URL'] ?? 'http://172.20.10.2:5000';
 
   final SupabaseAuthService _authService = SupabaseAuthService();
 
@@ -137,14 +137,15 @@ class ApiProvider {
   }
 
   // ===========================================================================
-  // 🌍 VISIT USER PROFILE (YENİ EKLENEN KISIM)
+  // 🌍 VISIT USER PROFILE (GÜNCELLENMİŞ KISIM)
   // ===========================================================================
 
-  Future<Map<String, dynamic>?> visitUserProfile(String targetUserId) async {
-    // URL'ye target_user_id ekliyoruz
-    final uri = Uri.parse('$baseUrl/visit_user_profile/$targetUserId');
+  // ARTIK userID yerine nickName alıyor
+  Future<Map<String, dynamic>?> visitUserProfile(String targetNickName) async {
+    // URL'ye targetNickName ekliyoruz
+    final uri = Uri.parse('$baseUrl/visit_user_profile/$targetNickName');
 
-    debugPrint("👀 [VISIT PROFILE] Fetching data for user: $targetUserId");
+    debugPrint("👀 [VISIT PROFILE] Fetching data for user: $targetNickName");
 
     try {
       // authorizedGet kullanarak Token'ı otomatik header'a ekliyoruz
@@ -263,15 +264,18 @@ class ApiProvider {
     return headers;
   }
 
-  /// 🔍 Explore feed çek
-  Future<List<Map<String, dynamic>>> fetchExploreFeed() async {
+  /// 🔍 Explore feed çek (ARTIK ACTIVITY MODEL LİSTESİ DÖNÜYOR)
+  Future<List<ActivityModel>> fetchExploreFeed() async {
     final uri = Uri.parse('$baseUrl/explore_feed');
     final response = await authorizedGet(uri);
 
     if (response.statusCode == 200) {
-      final data = jsonDecode(response.body);
-      final activities = List<Map<String, dynamic>>.from(data['activities']);
-      return activities;
+      final jsonResponse = jsonDecode(response.body);
+      // Backend { "activities": [...] } formatında dönüyorsa:
+      final List<dynamic> list = jsonResponse['activities'];
+
+      // Map listesini Model listesine çeviriyoruz
+      return list.map((json) => ActivityModel.fromJson(json)).toList();
     } else {
       throw Exception('Explore feed yüklenemedi: ${response.statusCode}');
     }

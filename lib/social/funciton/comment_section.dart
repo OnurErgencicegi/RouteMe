@@ -16,15 +16,12 @@ class CommentSection extends StatefulWidget {
 }
 
 class _CommentSectionState extends State<CommentSection> {
-  // --- STATE DEĞİŞKENLERİ ---
   String? _replyingToId;
   String? _replyingToName;
   final GlobalKey<_ExpandableCommentInputState> _inputKey = GlobalKey();
 
   final Set<String> _expandedCommentIds = {};
   bool _isRootListExpanded = false;
-
-  // --- AKSİYONLAR ---
 
   void _handleReplyPressed(String commentId, String nickname) {
     setState(() {
@@ -62,7 +59,6 @@ class _CommentSectionState extends State<CommentSection> {
     });
   }
 
-  // --- ARAYÜZ OLUŞTURMA (LİSTELEME MANTIĞI) ---
   List<Widget> _buildCommentList() {
     if (widget.comments.isEmpty) return [];
 
@@ -85,8 +81,6 @@ class _CommentSectionState extends State<CommentSection> {
     }
 
     final List<Widget> widgetList = [];
-
-    // Kaç tane ana yorum gösterileceğini belirle
     int rootCountToShow = _isRootListExpanded ? rootComments.length : 2;
     if (rootCountToShow > rootComments.length) {
       rootCountToShow = rootComments.length;
@@ -186,7 +180,6 @@ class _CommentSectionState extends State<CommentSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Başlık
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
             child: Text(
@@ -194,8 +187,6 @@ class _CommentSectionState extends State<CommentSection> {
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
           ),
-
-          // --- REPLY BİLGİ ÇUBUĞU ---
           if (_replyingToId != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16.0),
@@ -233,19 +224,14 @@ class _CommentSectionState extends State<CommentSection> {
                 ),
               ),
             ),
-
-          // --- INPUT ALANI ---
           _ExpandableCommentInput(
             key: _inputKey,
             onSubmitted: _handleSend,
           ),
-
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8.0),
             child: Divider(thickness: 1, height: 1),
           ),
-
-          // --- LİSTE ---
           if (widget.comments.isEmpty)
             Padding(
               padding: const EdgeInsets.all(40.0),
@@ -263,7 +249,6 @@ class _CommentSectionState extends State<CommentSection> {
             )
           else
             ..._buildCommentList(),
-
           const SizedBox(height: 20),
         ],
       ),
@@ -271,15 +256,10 @@ class _CommentSectionState extends State<CommentSection> {
   }
 }
 
-// --------------------------------------------------------------------------
-// INPUT ALANI
-// --------------------------------------------------------------------------
 class _ExpandableCommentInput extends StatefulWidget {
   final Function(String) onSubmitted;
-
   const _ExpandableCommentInput({Key? key, required this.onSubmitted})
       : super(key: key);
-
   @override
   State<_ExpandableCommentInput> createState() =>
       _ExpandableCommentInputState();
@@ -399,9 +379,6 @@ class _ExpandableCommentInputState extends State<_ExpandableCommentInput>
   }
 }
 
-// --------------------------------------------------------------------------
-// TEKİL YORUM GÖRÜNÜMÜ
-// --------------------------------------------------------------------------
 class _CommentItem extends StatelessWidget {
   final Comment comment;
   final bool isReply;
@@ -431,37 +408,55 @@ class _CommentItem extends StatelessWidget {
                 width: pfpSize,
                 height: pfpSize,
                 margin: const EdgeInsets.only(right: 10, top: 4),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(pfpSize / 2),
-                  child: Image.network(
-                    comment.pfpImageUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (ctx, err, stack) => Container(
-                        color: Colors.grey[200],
-                        child: Icon(Icons.person,
-                            color: Colors.grey, size: pfpSize * 0.7)),
-                  ),
+                child: ClipOval(
+                  child: (comment.pfpImageUrl.isNotEmpty)
+                      ? Image.network(
+                          comment.pfpImageUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (ctx, err, stack) => Container(
+                            color: Colors.grey[200],
+                            child: Icon(Icons.person,
+                                color: Colors.grey, size: pfpSize * 0.7),
+                          ),
+                        )
+                      : Container(
+                          color: Colors.grey[200],
+                          child: Icon(Icons.person,
+                              color: Colors.grey, size: pfpSize * 0.7),
+                        ),
                 ),
               ),
               Expanded(
-                child: RichText(
-                  text: TextSpan(
-                    style: DefaultTextStyle.of(context)
-                        .style
-                        .copyWith(height: 1.4),
-                    children: [
-                      TextSpan(
-                        text: "${comment.nickName}\n",
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, color: Colors.black87),
-                      ),
-                      TextSpan(
-                        text: comment.text,
-                        style:
-                            TextStyle(color: Colors.black87.withOpacity(0.8)),
-                      ),
-                    ],
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          comment.nickName,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                              color: Colors.black87),
+                        ),
+                        const SizedBox(width: 6),
+                        if (comment.createdAt.isNotEmpty)
+                          Text(
+                            _formatDate(comment.createdAt),
+                            style: TextStyle(
+                              color: Colors.grey[500],
+                              fontSize: 11,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      comment.text,
+                      style: TextStyle(
+                          color: Colors.black87.withOpacity(0.8), fontSize: 13),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -484,5 +479,12 @@ class _CommentItem extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  String _formatDate(String dateStr) {
+    if (dateStr.length > 10 && dateStr.contains(' ')) {
+      return dateStr;
+    }
+    return dateStr;
   }
 }

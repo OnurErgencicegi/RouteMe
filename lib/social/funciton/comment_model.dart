@@ -1,6 +1,6 @@
 class Comment {
   final String id;
-  final String userId;
+  // userId ALANI SİLİNDİ
   final String text;
   final String pfpImageUrl;
   final String nickName;
@@ -10,7 +10,7 @@ class Comment {
   Comment({
     this.parentId,
     required this.id,
-    required this.userId,
+    // required this.userId, // SİLİNDİ
     required this.text,
     required this.pfpImageUrl,
     required this.nickName,
@@ -19,13 +19,13 @@ class Comment {
 
   factory Comment.fromJson(Map<String, dynamic> json) {
     return Comment(
-      parentId: json["parent_id"]?.toString(),
-      id: json['id'].toString(),
-      userId: json['user_id'].toString(),
+      id: json['id']?.toString() ?? '',
+      // userId ataması SİLİNDİ
       text: json['text'] ?? '',
       pfpImageUrl: json['pfp_image_url'] ?? '',
-      nickName: json['nick_name'] ?? '',
+      nickName: json['nick_name'] ?? 'Unknown',
       createdAt: json['created_at'] ?? '',
+      parentId: json['parent_id']?.toString(),
     );
   }
 
@@ -33,7 +33,7 @@ class Comment {
     return {
       'parent_id': parentId,
       'id': id,
-      'user_id': userId,
+      // 'user_id': userId, // SİLİNDİ
       'text': text,
       'pfp_image_url': pfpImageUrl,
       'nick_name': nickName,

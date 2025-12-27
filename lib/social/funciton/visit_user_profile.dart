@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import '/flask_request/api_provider.dart';
 
 // --- TASARIM İÇİN GEREKLİ IMPORTLAR ---
+// Yeni oluşturduğumuz akıllı ActivityCard
 import 'package:routeappyeni/social/funciton/activity_card_module.dart';
-import 'package:routeappyeni/social/funciton/comment_model.dart';
+// Yeni oluşturduğumuz ActivityModel
+import 'activity_model.dart';
 // --------------------------------------
 
 class VisitProfileScreen extends StatefulWidget {
-  final String userId; // Ziyaret edilecek kişinin ID'si
+  final String nickName;
 
-  const VisitProfileScreen({Key? key, required this.userId}) : super(key: key);
+  const VisitProfileScreen({Key? key, required this.nickName})
+      : super(key: key);
 
   @override
   State<VisitProfileScreen> createState() => _VisitProfileScreenState();
@@ -20,13 +23,16 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
   final ApiProvider _apiProvider = ApiProvider();
 
   bool _isLoading = true;
-  bool _isPrivate = false; // Hesap gizli mi?
+  bool _isPrivate = false;
   String _userName = 'Loading...';
   String? _profileImageUrl;
   String? _wallpaperImageUrl;
 
   List<Map<String, dynamic>> _routes = [];
-  List<Map<String, dynamic>> _activities = [];
+
+  // DEĞİŞİKLİK: Türü artık List<ActivityModel>
+  List<ActivityModel> _activities = [];
+
   List<String> _visitedCountryIds = [];
 
   late TabController _tabController;
@@ -46,7 +52,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
 
   Future<void> _fetchVisitData() async {
     try {
-      final data = await _apiProvider.visitUserProfile(widget.userId);
+      final data = await _apiProvider.visitUserProfile(widget.nickName);
 
       if (data != null) {
         setState(() {
@@ -54,28 +60,19 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           _profileImageUrl = data['profile_image_url'];
           _wallpaperImageUrl = data['wallpaper_image_url'];
 
-          // Python'dan gelen "is_private" bilgisini alıyoruz
           _isPrivate = data['is_private'] ?? false;
 
-          // Eğer hesap gizli DEĞİLSE (veya ben sahibiysem) verileri doldur
           if (!_isPrivate) {
             // Rotaları doldur
             if (data['routes'] is List) {
               _routes = List<Map<String, dynamic>>.from(data['routes']);
             }
 
-            // Aktiviteleri doldur ve Yorumları Parse Et
+            // --- GÜNCELLEME: Aktiviteleri ActivityModel'e dönüştür ---
             if (data['recent_activities'] is List) {
+              final rawList = data['recent_activities'] as List;
               _activities =
-                  List<Map<String, dynamic>>.from(data['recent_activities']);
-
-              // ActivityCard için Comment objelerine çeviriyoruz
-              _activities = _activities.map((activity) {
-                activity['comments'] = (activity['comments'] ?? [])
-                    .map((c) => Comment.fromJson(c))
-                    .toList();
-                return activity;
-              }).toList();
+                  rawList.map((json) => ActivityModel.fromJson(json)).toList();
             }
 
             // Ülkeleri doldur
@@ -84,7 +81,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                   data['visited_country_ids'].map((e) => e.toString()));
             }
           } else {
-            // Hesap gizliyse listeleri boş bırakıyoruz
+            // Hesap gizliyse listeleri boş bırak
             _routes = [];
             _activities = [];
             _visitedCountryIds = [];
@@ -94,13 +91,13 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     } catch (e) {
       debugPrint("Visit Profile Error: $e");
     } finally {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
     }
   }
-
-
 
   @override
   Widget build(BuildContext context) {
@@ -113,7 +110,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
         child: AppBar(
           leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () => Navigator.pop(context), // Geri dönme butonu
+            onPressed: () => Navigator.pop(context),
           ),
           backgroundColor: Colors.transparent,
           elevation: 0,
@@ -122,7 +119,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
             children: [
               // --- WALLPAPER ---
               Container(
-                height: wallpaperHeight + 50, // AppBar payı
+                height: wallpaperHeight + 50,
                 width: screenWidth,
                 decoration: _wallpaperImageUrl != null &&
                         _wallpaperImageUrl!.isNotEmpty
@@ -139,9 +136,9 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
               // --- PROFIL FOTOĞRAFI ---
               Positioned(
                 left: 16,
-                bottom: -20, // Biraz daha yukarı aldım taşmaması için
+                bottom: -20,
                 child: CircleAvatar(
-                  radius: 54, // Çerçeve
+                  radius: 54,
                   backgroundColor: Colors.white,
                   child: CircleAvatar(
                     radius: 50,
@@ -182,7 +179,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
   }
 
   Widget _buildBodyContent() {
-    // 1. DURUM: HESAP GİZLİ (Private)
     if (_isPrivate) {
       return Center(
         child: Column(
@@ -208,11 +204,10 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       );
     }
 
-    // 2. DURUM: HESAP AÇIK (Public)
     return Column(
       children: [
-        const SizedBox(height: 25), // Header ile içerik arası boşluk
-        _buildFlagsRow(), // Bayraklar
+        const SizedBox(height: 25),
+        _buildFlagsRow(),
 
         // --- TAB BAR ---
         TabBar(
@@ -231,10 +226,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           child: TabBarView(
             controller: _tabController,
             children: [
-              // Rotalar Sekmesi
               _buildRoutesList(),
-
-              // Aktiviteler Sekmesi
               _buildActivitiesList(),
             ],
           ),
@@ -243,7 +235,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     );
   }
 
-  // --- ROTALAR LİSTESİ (Tasarım ProfileScreen ile aynı) ---
   Widget _buildRoutesList() {
     if (_routes.isEmpty) {
       return const Center(child: Text("No routes shared yet."));
@@ -275,7 +266,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text("${route['route_name']} opening...")),
               );
-              // Rota oynatma sayfasına yönlendirme kodunu buraya ekleyebilirsin
             },
           ),
         );
@@ -283,7 +273,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     );
   }
 
-  // --- AKTİVİTELER LİSTESİ (ActivityCard Kullanarak) ---
+  // --- GÜNCELLEME: Akıllı ActivityCard Kullanımı ---
   Widget _buildActivitiesList() {
     if (_activities.isEmpty) {
       return const Center(child: Text("No activities yet."));
@@ -294,20 +284,16 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       itemCount: _activities.length,
       itemBuilder: (context, index) {
         return ActivityCard(
+          // Sadece Modeli veriyoruz, gerisini o hallediyor
           activity: _activities[index],
-          
-          // Profil sahibi zaten bu kişi, resme tıklayınca bir şey yapmasına gerek yok
+
+          // Zaten profildeyiz, isme tıklayınca bir şey yapmasın
           onUserTap: () {},
-          onRefreshRequest: () {
-            // Yorum yapıldığında sayfayı yenilemek için
-            _fetchVisitData();
-          },
         );
       },
     );
   }
 
-  // --- BAYRAKLAR (ProfileScreen ile aynı mantık) ---
   Widget _buildFlagsRow() {
     if (_visitedCountryIds.isEmpty) return const SizedBox.shrink();
 

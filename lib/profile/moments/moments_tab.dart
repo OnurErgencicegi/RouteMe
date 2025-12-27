@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/profile/moments/moments_model.dart';
+// YENİ ActivityModel'i import edin
+import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_module.dart';
+// Profil bilgilerini almak için (Kendi profilimiz olduğu için)
+import 'package:routeappyeni/auth/user_session.dart';
 
 class MomentsTab extends StatelessWidget {
   final List<MomentModel> moments;
@@ -13,16 +17,12 @@ class MomentsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 🔥 EKRAN GENİŞLİĞİNE GÖRE OPTİMİZASYON HESABI
-    // Ekran genişliğini alıyoruz.
+    // Ekran genişliği
     final screenWidth = MediaQuery.of(context).size.width;
-
-    // Grid'de 3 sütun var. Bir kutunun genişliği ekranın 3'te 1'i kadardır.
-    // Telefonların piksel yoğunluğu (2x, 3x) olduğu için bunu 2.5 ile çarpıyoruz ki net görünsün.
-    // Örn: 100px yer için 250px'lik resim çekiyoruz.
+    // Cache optimizasyonu (3 sütun, 2.5x piksel yoğunluğu)
     final int optimizedCacheWidth = (screenWidth / 3 * 2.5).toInt();
 
-    // Filtreleme: Sadece postImage'ı olanları al
+    // Sadece fotoğrafı olanları filtrele
     final List<MomentModel> photoMoments = moments
         .where((m) => m.postImage != null && m.postImage!.isNotEmpty)
         .toList();
@@ -48,7 +48,6 @@ class MomentsTab extends StatelessWidget {
         crossAxisCount: 3,
         crossAxisSpacing: 2,
         mainAxisSpacing: 2,
-        // Kare görünüm için 1.0. (Dikdörtgen istersen 0.8 yapabilirsin)
         childAspectRatio: 1.0,
       ),
       itemBuilder: (context, index) {
@@ -71,26 +70,9 @@ class MomentsTab extends StatelessWidget {
             color: Colors.grey[200],
             child: CachedNetworkImage(
               imageUrl: imageUrl,
-
-              // 🔥 DÜZELTME: Sünmeyi (uzamayı) engelleyen altın kural:
-              // Sadece genişliği sınırlıyoruz (Enine sığdırma).
-              // Yüksekliği NULL bırakıyoruz ki resim kendi oranını korusun.
               memCacheWidth: optimizedCacheWidth,
-              // memCacheHeight: KULLANMIYORUZ! (Resim oranını bozmasın diye)
-
-              // Kutunun içine boşluksuz oturtur (Instagram tarzı kırpma)
               fit: BoxFit.cover,
-
-              placeholder: (context, url) => Container(
-                color: Colors.grey[300],
-                child: const Center(
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              ),
+              placeholder: (context, url) => Container(color: Colors.grey[300]),
               errorWidget: (context, url, error) => Container(
                 color: Colors.grey[300],
                 child: const Icon(Icons.broken_image, color: Colors.grey),
@@ -124,10 +106,12 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
     super.initState();
     _scrollController = ScrollController();
 
-    // Detay sayfası açılınca ilgili karta gitmeye çalışır
+    // İlk açılışta tıklanan fotoğrafa kaydır
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.initialIndex > 0 && _scrollController.hasClients) {
-        // İstersen buraya scrollable_positioned_list paketiyle tam nokta atışı yapabilirsin
+        // Basit bir hesaplama ile yaklaşık konuma git
+        const double estimatedItemHeight = 550.0;
+        _scrollController.jumpTo(widget.initialIndex * estimatedItemHeight);
       }
     });
   }
@@ -140,12 +124,17 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Kendi profil bilgilerimizi alıyoruz
+    final session = UserSession();
+    final myNickName = session.nickName ?? "Ben";
+    final myPfpUrl = session.pfpUrl ?? "";
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Moments"),
+        title: const Text("Anılar"),
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
-        elevation: 0,
+        elevation: 0.5,
       ),
       body: ListView.separated(
         controller: _scrollController,
@@ -155,12 +144,39 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
         separatorBuilder: (_, __) =>
             const Divider(height: 30, thickness: 10, color: Colors.black12),
         itemBuilder: (context, index) {
-          final activityData = widget.moments[index].toJson();
+          final moment = widget.moments[index];
+
+          // --- DÖNÜŞÜM: MomentModel -> ActivityModel ---
+          // MomentModel'deki verileri ActivityModel formatına uyduruyoruz.
+          final activityModel = ActivityModel(
+            id: moment.id,
+
+            // Profil Bilgileri
+            nickName: myNickName,
+            pfpImageUrl: myPfpUrl,
+
+            createdAt: moment.date, // MomentModel'de 'date' olarak geçiyor
+
+            // Lokasyon Bilgileri
+            placeName: moment.locationName, // MomentModel'de 'locationName'
+            placeImageUrl:
+                moment.locationImage, // MomentModel'de 'locationImage'
+            coordId: null, // MomentModel'de coordId yoksa null verebilirsiniz
+
+            // Post Bilgileri
+            postImage: moment.postImage ?? "",
+            postCaption:
+                moment.caption ?? "", // MomentModel'de 'caption' olarak geçiyor
+
+            // Sosyal Veriler
+            likesCount: moment.likeCount,
+            isLikedByMe: moment.likedByMe,
+            comments: moment.comments,
+          );
 
           return ActivityCard(
-            activity: activityData,
+            activity: activityModel,
             onUserTap: () {},
-            onRefreshRequest: () {},
           );
         },
       ),

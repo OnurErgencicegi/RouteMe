@@ -11,14 +11,12 @@ class UserSession {
   UserSession._internal();
 
   // --- 2. Saklanacak Veriler ---
-  String? userId;    // Kullanıcının ID'si
-  String? nickName;  // Kullanıcının Görünen Adı
-  String? pfpUrl;    // Profil Fotoğrafı Linki
+  String? nickName; // Kullanıcının Görünen Adı
+  String? pfpUrl; // Profil Fotoğrafı Linki
 
   // --- 3. Veriyi Kaydetme Fonksiyonu ---
   // Giriş yapıldığında veya profil güncellendiğinde bunu çağırıyoruz.
   void saveSession({String? id, String? nick, String? pfp}) {
-    if (id != null) userId = id;
     if (nick != null) nickName = nick;
     if (pfp != null) pfpUrl = pfp;
   }
@@ -27,7 +25,6 @@ class UserSession {
   // Çıkış (Logout) yapıldığında bunu çağırmalıyız ki
   // sonraki giren kişi eski kullanıcının ismini görmesin.
   void clearSession() {
-    userId = null;
     nickName = null;
     pfpUrl = null;
   }
