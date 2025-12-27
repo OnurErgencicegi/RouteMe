@@ -1,0 +1,29 @@
+[33mcommit e72b8390ab15216ea4ae3d6d5767755154534033[m[33m ([m[1;36mHEAD -> [m[1;32mmain[m[33m)[m
+Author: = <=>
+Date:   Sat Dec 27 12:08:40 2025 +0300
+
+    marker size fixed, get_user_profile optimization, moments grid post only fixed ajusment fixed, activites_tab countrys>cities>coords list dragable content added polylines flatlines fallback  fixed
+
+[33mcommit ae9a7dea02734341607ede1fcbab887564a72caf[m
+Author: = <=>
+Date:   Fri Dec 26 12:28:54 2025 +0300
+
+    modeller çalışıyor markerhelper fixed ama optimizsyon öncesi save
+
+[33mcommit 3e728c97f1d4f99b028c9fe605ac4b6e68ee0905[m
+Author: = <=>
+Date:   Mon Dec 22 13:24:29 2025 +0300
+
+    model üretimi öncesi
+
+[33mcommit 5ae54d2873191423c780c594d0b8835a2134d849[m
+Author: = <=>
+Date:   Mon Dec 15 00:07:51 2025 +0300
+
+    secure storage bi kaç login fix
+
+[33mcommit 06cdde49d5e2e57394a5066714514ae446dec7db[m
+Author: = <=>
+Date:   Thu Dec 11 22:36:57 2025 +0300
+
+    login register verify

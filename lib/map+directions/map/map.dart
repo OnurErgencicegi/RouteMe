@@ -1,7 +1,11 @@
+// 📁 lib/map+directions/map/map.dart
+
 import 'package:flutter/material.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:permission_handler/permission_handler.dart';
+
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
@@ -10,13 +14,11 @@ import 'package:routeappyeni/map+directions/map/fetch_coords.dart'
 import 'package:routeappyeni/map+directions/map/marker_helper.dart';
 import 'package:routeappyeni/map+directions/map/share_activity.dart';
 import 'package:routeappyeni/route_lister.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/map/load_route.dart';
 import 'package:routeappyeni/map+directions/map/category/category_search_overlay.dart';
-
-import '../slider.dart';
 import 'package:routeappyeni/map+directions/map/city_seach_bar.dart';
+import '../slider.dart';
 
 class MapScreen extends StatefulWidget {
   const MapScreen({
@@ -51,8 +53,12 @@ class _MapScreenState extends State<MapScreen> {
   static List<Map<String, dynamic>> _cachedLocations = [];
   int cityId = 1;
 
+  // Slider State
   bool _isSliderVisible = false;
   Map<String, dynamic>? _selectedLocation;
+
+  // Çakışma Önleyici
+  DateTime? _lastMarkerTapTime;
 
   @override
   void initState() {
@@ -64,9 +70,23 @@ class _MapScreenState extends State<MapScreen> {
   void dispose() {
     _googleMapController?.dispose();
     _isSliderVisible = false;
+    _selectedLocation = null;
     _cachedMarkers.clear();
     _isPinsLoaded = false;
     super.dispose();
+  }
+
+  // 🔥 Loglu Marker Tıklama Fonksiyonu
+  void _handleMarkerTap(Map<String, dynamic> locationData) {
+    debugPrint("🔘 [EVENT] Marker Tıklandı: ${locationData['name']}");
+    _lastMarkerTapTime = DateTime.now();
+
+    setState(() {
+      _selectedLocation = locationData;
+      _isSliderVisible = true;
+    });
+
+    debugPrint("✅ [STATE] Slider Durumu: AÇIK ($_isSliderVisible)");
   }
 
   Future<void> _initAsync() async {
@@ -76,7 +96,7 @@ class _MapScreenState extends State<MapScreen> {
 
     bool permissionGranted = await _checkLocationPermission();
     await CustomMarkers.loadIcons();
-    debugPrint("✅ Marker ikonları yüklendi!");
+    debugPrint("✅ Marker ikonları kontrol edildi.");
 
     cityId = await _getCityIdFromCurrentLocation();
 
@@ -87,6 +107,7 @@ class _MapScreenState extends State<MapScreen> {
         googleMapController: _googleMapController,
         apiProvider: _apiProvider,
         onRouteLoaded: (routeCoords, orderedCoords, polylines, markers) {
+          if (!mounted) return;
           setState(() {
             _polylines.clear();
             _markers.clear();
@@ -99,10 +120,14 @@ class _MapScreenState extends State<MapScreen> {
           });
         },
         onError: () {
+          if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text("Rota yüklenirken hata oluştu")),
           );
+          setState(() => _isLoading = false);
         },
+        // 🔥 loadRoute'a _handleMarkerTap'i veriyoruz
+        onMarkerClick: _handleMarkerTap,
       );
     } else {
       debugPrint("✅ fetch_coords() çağrıldı");
@@ -114,6 +139,7 @@ class _MapScreenState extends State<MapScreen> {
         getToken: _apiProvider.getToken,
         createMarkers: _createMarkers,
         onMarkersFetched: (markers, locations) {
+          if (!mounted) return;
           setState(() {
             _markers.addAll(markers);
             _cachedMarkers = markers;
@@ -121,6 +147,7 @@ class _MapScreenState extends State<MapScreen> {
           });
         },
         markPinsLoaded: () {
+          if (!mounted) return;
           setState(() {
             _isLoading = false;
             _isPinsLoaded = true;
@@ -130,6 +157,7 @@ class _MapScreenState extends State<MapScreen> {
 
       if (widget.coordId != null && _markers.isNotEmpty) {
         Future.delayed(const Duration(milliseconds: 300), () {
+          if (!mounted) return;
           final matchingMarkers = _markers
               .where((marker) =>
                   marker.markerId.value.startsWith('_${widget.coordId}_'))
@@ -149,7 +177,7 @@ class _MapScreenState extends State<MapScreen> {
         markers: _markers,
         context: context,
         onUserNearCoordinate: (coordId, ctx) async {
-          await apiProvider.markVisited(coordId: coordId);
+          await _apiProvider.markVisited(coordId: coordId);
         },
       );
 
@@ -162,13 +190,14 @@ class _MapScreenState extends State<MapScreen> {
     if (status.isGranted) {
       return true;
     } else {
-      debugPrint("Location permission denied.");
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              "Location permission not granted. App may not work properly."),
-        ),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+                "Location permission not granted. App may not work properly."),
+          ),
+        );
+      }
       return false;
     }
   }
@@ -188,32 +217,21 @@ class _MapScreenState extends State<MapScreen> {
           (entry) => cityName.contains(entry.key),
           orElse: () => const MapEntry('istanbul', 1),
         );
-        debugPrint("🌍 Şehir bulundu: $cityName -> id: ${matchedEntry.value}");
         return matchedEntry.value;
-      } else {
-        debugPrint("⚠️ Placemarks boş, default city_id dönülüyor.");
-        return 1;
       }
+      return 1;
     } catch (e) {
-      debugPrint("❌ Şehir belirlenemedi: $e");
       return 1;
     }
   }
 
   final Map<int, List<Map<String, dynamic>>> _cityCoordsCache = {};
 
-//...
-
   Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
-    // MarkerHelper içindeki createMarkers fonksiyonunu çağırıyoruz
     return MarkerHelper.createMarkers(
       locations,
       _cachedLocations,
-      (loc) {
-        _selectedLocation = loc;
-        _isSliderVisible = true;
-        debugPrint("✅ _selectedLocation set, slider açıldı");
-      },
+      _handleMarkerTap, // Map üzerindeki pinler için de aynı handler
       setState,
     );
   }
@@ -221,6 +239,7 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _toggleTravelMode() async {
     setState(() {
       _isWalking = !_isWalking;
+      _isLoading = true;
     });
 
     if (_isRouteVisible && _orderedCoords.isNotEmpty) {
@@ -230,6 +249,7 @@ class _MapScreenState extends State<MapScreen> {
         googleMapController: _googleMapController,
         apiProvider: _apiProvider,
         onRouteLoaded: (routeCoords, orderedCoords, polylines, markers) {
+          if (!mounted) return;
           setState(() {
             _polylines.clear();
             _markers.clear();
@@ -242,31 +262,34 @@ class _MapScreenState extends State<MapScreen> {
           });
         },
         onError: () {
+          if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text("Rota yüklenirken hata oluştu")),
           );
+          setState(() => _isLoading = false);
         },
+        onMarkerClick: _handleMarkerTap,
       );
     }
   }
 
   Future<void> _onShareActivityPressed() async {
-    debugPrint("Slider içindeki Share butonuna basıldı!");
-    debugPrint(_rangeListener.activeMarkers.toString());
+    if (_selectedLocation == null) return;
+    final selectedId = _selectedLocation!['id'];
 
-    final selectedId = _selectedLocation?['id'];
     if (selectedId != null &&
         _rangeListener.activeMarkers.contains(selectedId)) {
-      debugPrint("✅ Bu lokasyon aktif markerlar içinde!");
-
-      Navigator.push(
+      await Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => ShareActivityScreen(coordId: selectedId),
         ),
       );
     } else {
-      debugPrint("❌ Bu lokasyon aktif bölgede değil.");
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text("Bu konumu paylaşmak için yakınında olmalısınız.")),
+      );
     }
   }
 
@@ -274,8 +297,7 @@ class _MapScreenState extends State<MapScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight:
-            _isRouteVisible ? 50 : 120, // ihtiyaca göre artırılabilir
+        toolbarHeight: _isRouteVisible ? 50 : 120,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
           onPressed: () {
@@ -308,8 +330,8 @@ class _MapScreenState extends State<MapScreen> {
                     },
                     markPinsLoaded: () {
                       setState(() {
-                        _isPinsLoaded = true;
                         _isLoading = false;
+                        _isPinsLoaded = true;
                       });
                     },
                   );
@@ -364,8 +386,29 @@ class _MapScreenState extends State<MapScreen> {
               markers: _markers,
               myLocationEnabled: true,
               myLocationButtonEnabled: true,
+              zoomControlsEnabled: false,
               onMapCreated: (GoogleMapController controller) {
                 _googleMapController = controller;
+              },
+              // 🔥 GÜNCEL ONTAP MANTIĞI
+              onTap: (_) {
+                // Zaman Kilidi Kontrolü
+                if (_lastMarkerTapTime != null &&
+                    DateTime.now().difference(_lastMarkerTapTime!) <
+                        const Duration(milliseconds: 500)) {
+                  debugPrint(
+                      "🛑 [EVENT] Harita tıklaması engellendi (Marker çakışması).");
+                  return;
+                }
+
+                if (_isSliderVisible) {
+                  debugPrint(
+                      "⬇️ [EVENT] Boşluğa tıklandı, Slider kapatılıyor.");
+                  setState(() {
+                    _isSliderVisible = false;
+                    _selectedLocation = null;
+                  });
+                }
               },
             ),
           ),
@@ -380,27 +423,49 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
+
           if (_isRouteVisible)
             Positioned(
               top: 10,
               left: 10,
-              child: ToggleButtons(
-                isSelected: [_isWalking, !_isWalking],
-                onPressed: (int index) {
-                  _toggleTravelMode();
-                },
-                children: const [
-                  Text("Pedestrian"),
-                  Text("car"),
-                ],
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black26, blurRadius: 4)
+                  ],
+                ),
+                child: ToggleButtons(
+                  borderRadius: BorderRadius.circular(8),
+                  isSelected: [_isWalking, !_isWalking],
+                  onPressed: (int index) {
+                    _toggleTravelMode();
+                  },
+                  children: const [
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Icon(Icons.directions_walk),
+                    ),
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: Icon(Icons.directions_car),
+                    ),
+                  ],
+                ),
               ),
             ),
-          if (_isRouteVisible)
+
+          // 🔥 ROTA LİSTESİ: Slider KAPALIYSA göster
+          if (_isRouteVisible && !_isSliderVisible)
             Positioned(
               bottom: 0,
               left: 0,
               right: 0,
               child: Container(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(context).size.height * 0.4,
+                ),
                 decoration: const BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -414,6 +479,8 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
+
+          // 🔥 SLIDER WIDGET: Slider AÇIKSA göster
           if (_isSliderVisible && _selectedLocation != null)
             Positioned(
               bottom: 0,
@@ -422,17 +489,20 @@ class _MapScreenState extends State<MapScreen> {
               right: 0,
               child: SliderWidget(
                 isOpen: _isSliderVisible,
-                title: _selectedLocation?['name'] ?? "Test Başlık",
-                activities: ["activity1", "activity2"],
+                title: _selectedLocation?['name'] ?? "Bilinmeyen Konum",
+                activities: const ["Aktiviteler yükleniyor..."],
                 onClose: () {
+                  debugPrint("⬇️ [EVENT] Slider kapatma butonuna basıldı.");
                   setState(() {
                     _isSliderVisible = false;
                     _selectedLocation = null;
                   });
+                  debugPrint(
+                      "❌ [STATE] Slider Durumu: KAPALI ($_isSliderVisible)");
                 },
-                description:
-                    _selectedLocation?['description'] ?? "Test description",
-                imageUrl: _selectedLocation!['imageUrl'] ??
+                description: _selectedLocation?['description'] ??
+                    "Bu konum hakkında detaylı bilgi bulunmuyor.",
+                imageUrl: _selectedLocation?['imageUrl'] ??
                     'lib/assets/defaultIcon.png',
                 onShareActivity: _onShareActivityPressed,
               ),

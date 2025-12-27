@@ -1,23 +1,32 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:routeappyeni/flask_request/api_provider.dart';
-import 'route_bounders.dart'; // route_bounders.dart dosyasını import et
-import 'route_polylines.dart'; // route_polylines.dart dosyasını import et
+// ✅ YENİ: DotEnv paketi eklendi
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+// ❌ SİLİNDİ: ApiProvider importu kaldırıldı.
+
+import 'route_bounders.dart';
+import 'route_polylines.dart';
 
 class DirectionsService {
   GoogleMapController? _googleMapController;
-  final Set<Polyline> _polylines =
-      {}; // Rota çizgilerini saklamak için boş bir Set
+  final Set<Polyline> _polylines = {};
 
-  // ------------------ (ROTA YÜKLEME FONKSİYONU) ------------------
-  // Bu fonksiyon, belirtilen konumlardan rota oluşturur ve haritada gösterir.
   Future<void> loadRoute(List<LatLng> locations, String mode) async {
     if (locations.length < 2) {
       throw Exception("Rota oluşturmak için en az 2 konum gerekli.");
     }
-    final apiProvider = ApiProvider();
-    final apiKey = await apiProvider.getApiKey();
+
+    // ✅ DEĞİŞİKLİK BURADA:
+    // ApiProvider yerine doğrudan .env'den okuyoruz
+    final apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'];
+
+    // Güvenlik kontrolü
+    if (apiKey == null || apiKey.isEmpty) {
+      throw Exception(
+          "API Key bulunamadı! Lütfen .env dosyasını kontrol edin.");
+    }
+
     final String origin =
         "${locations.first.latitude},${locations.first.longitude}";
     final String destination =
@@ -32,7 +41,7 @@ class DirectionsService {
     final String url = "https://maps.googleapis.com/maps/api/directions/json?"
         "origin=$origin"
         "&destination=$destination"
-        "&mode=$mode" // Dinamik olarak mode ekleniyor
+        "&mode=$mode"
         "$waypoints"
         "&key=$apiKey";
 
@@ -40,15 +49,21 @@ class DirectionsService {
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
+
+      // API hatası varsa yakala (Örn: REQUEST_DENIED)
+      if (data["status"] != "OK") {
+        throw Exception(
+            "Google API Hatası: ${data['status']} - ${data['error_message'] ?? ''}");
+      }
+
       if ((data["routes"] as List).isEmpty) {
         throw Exception("Rota bulunamadı.");
       }
 
       final polyline = data["routes"][0]["overview_polyline"]["points"];
-      Set<Marker> markers = {};
-      // decodePolyline fonksiyonunu route_polylines.dart'dan çağırıyoruz.
-      List<LatLng> routeCoordinates =
-          RoutePolylines.decodePolyline(polyline, markers);
+
+      // Polyline decode işlemi
+      List<LatLng> routeCoordinates = RoutePolylines.decodePolyline(polyline);
 
       _polylines.clear();
       _polylines
@@ -59,12 +74,10 @@ class DirectionsService {
         CameraUpdate.newLatLngBounds(bounds, 50),
       );
     } else {
-      throw Exception("Rota alınamadı, hata kodu: ${response.statusCode}");
+      throw Exception("Rota alınamadı, HTTP hata kodu: ${response.statusCode}");
     }
   }
 
-  // ------------------ (HARİTA CONTROLLER'INI AYARLAMAK) ------------------
-  // Bu fonksiyon, Google Map controller'ını ayarlar.
   void onMapCreated(GoogleMapController controller) {
     _googleMapController = controller;
   }

@@ -1,30 +1,45 @@
 import 'dart:convert';
-import 'dart:math' as Math;
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
-import '../../flask_request/api_provider.dart';
+// ✅ YENİ: DotEnv paketi eklendi
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+// ❌ SİLİNDİ: ApiProvider importu kaldırıldı.
 
 class RoutePolylines {
-  // Google Directions API'den detaylı rota (adım adım) almak için yardımcı fonksiyon.
+  // ---------------------------------------------------------------------------
+  // 1. ADIM: DETAYLI ROTA HESAPLAMA (Sadece LatLng Listesi Döndürür)
+  // ---------------------------------------------------------------------------
   static Future<List<LatLng>> _getDetailedRoute(
       String mode, List<Map<String, dynamic>> orderedCoords) async {
-    // Koordinatları 'coord_order' parametresine göre sıralıyoruz
+    // Koordinatları sıraya diz
     orderedCoords.sort((a, b) {
-      // null kontrolü ekliyoruz
       if (a['order'] == null || b['order'] == null) {
-        return throw Exception(
-            "coordorderlar veya biri null"); // null değeri karşılaştırma yapmadan geç
+        return 1; // Hata durumunda sona at
       }
       return a['order'].compareTo(b['order']);
     });
+
+    // En az 2 nokta yoksa, olduğu gibi geri döndür
+    if (orderedCoords.length < 2) {
+      return orderedCoords
+          .map((c) => LatLng(c['latitude'], c['longitude']))
+          .toList();
+    }
 
     List<LatLng> routeCoordinates = orderedCoords.map((coord) {
       return LatLng(coord['latitude'], coord['longitude']);
     }).toList();
 
-    final apiProvider = ApiProvider();
-    final apiKey = await apiProvider.getApiKey();
+    // ✅ DEĞİŞİKLİK BURADA:
+    // ApiProvider yerine doğrudan .env dosyasından okuyoruz.
+    final apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'];
+
+    // Güvenlik kontrolü: Key yoksa boşuna istek atma
+    if (apiKey == null || apiKey.isEmpty) {
+      debugPrint("❌ HATA: .env dosyasında 'GOOGLE_MAPS_API_KEY' bulunamadı!");
+      return routeCoordinates; // Fallback (Düz çizgi)
+    }
 
     String avoid = "";
     if (mode == "driving") {
@@ -33,114 +48,93 @@ class RoutePolylines {
       avoid = "&avoid=highways,tolls,ferries";
     }
 
-    // URL'yi dinamik olarak oluşturuyoruz
-    StringBuffer originDestination = StringBuffer();
+    // Origin (Başlangıç), Destination (Bitiş) ve Waypoints (Aradakiler)
+    final String origin =
+        "${routeCoordinates.first.latitude},${routeCoordinates.first.longitude}";
+    final String destination =
+        "${routeCoordinates.last.latitude},${routeCoordinates.last.longitude}";
 
-    for (int i = 0; i < routeCoordinates.length - 1; i++) {
-      String origin =
-          "${routeCoordinates[i].latitude},${routeCoordinates[i].longitude}";
-      String destination =
-          "${routeCoordinates[i + 1].latitude},${routeCoordinates[i + 1].longitude}";
+    String waypoints = "";
 
-      if (i > 0) {
-        originDestination
-            .write("|"); // Eğer ilk konum değilse, ayırıcı ekleriz.
-      }
-
-      originDestination.write("$origin|$destination");
+    // Başlangıç ve bitiş haricindeki noktaları 'waypoints' olarak ekle
+    if (routeCoordinates.length > 2) {
+      final intermediates =
+          routeCoordinates.sublist(1, routeCoordinates.length - 1);
+      waypoints = "&waypoints=" +
+          intermediates.map((e) => "${e.latitude},${e.longitude}").join('|');
     }
 
-    String routeQuery = originDestination.toString();
+    // Temiz URL yapısı
+    String url = "https://maps.googleapis.com/maps/api/directions/json?"
+        "origin=$origin"
+        "&destination=$destination"
+        "&mode=$mode"
+        "$waypoints"
+        "&key=$apiKey$avoid";
 
-    String url =
-        "https://maps.googleapis.com/maps/api/directions/json?origin=${routeCoordinates.first.latitude},${routeCoordinates.first.longitude}&destination=${routeCoordinates.last.latitude},${routeCoordinates.last.longitude}&mode=$mode&key=$apiKey$avoid&waypoints=$routeQuery";
+    debugPrint(
+        "🌐 Google API İsteği Atılıyor... (Nokta Sayısı: ${routeCoordinates.length})");
 
-    final response =
-        await http.get(Uri.parse(url)).timeout(Duration(seconds: 30));
+    try {
+      final response =
+          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
 
-    if (response.statusCode == 200) {
-      final jsonData = json.decode(response.body);
+      if (response.statusCode == 200) {
+        final jsonData = json.decode(response.body);
 
-      if ((jsonData["routes"] as List).isNotEmpty) {
-        List<List<LatLng>> allRoutes = [];
-        for (var route in jsonData["routes"]) {
-          List<LatLng> routeCoords = [];
-          final legs = route["legs"];
-          for (var leg in legs) {
-            final steps = leg["steps"];
-            for (var step in steps) {
-              List<LatLng> stepCoords =
-                  decodePolyline(step["polyline"]["points"], {});
-              if (routeCoords.isNotEmpty &&
-                  stepCoords.isNotEmpty &&
-                  routeCoords.last == stepCoords.first) {
-                stepCoords.removeAt(0);
-              }
-              routeCoords.addAll(stepCoords);
-            }
+        // API'den "OK" dışında bir cevap gelirse (örn: ZERO_RESULTS, REQUEST_DENIED)
+        if (jsonData["status"] != "OK") {
+          debugPrint("⚠️ Google API Uyarısı: ${jsonData['status']}");
+          // Eğer REQUEST_DENIED gelirse, hatayı console'a bas ama uygulamayı çökertme
+          if (jsonData["status"] == "REQUEST_DENIED") {
+            debugPrint("⚠️ Hata Mesajı: ${jsonData['error_message']}");
           }
-          allRoutes.add(routeCoords);
+          throw Exception("Google API Status: ${jsonData['status']}");
         }
 
-        // En iyi rotayı seçiyoruz
-        int bestRouteIndex = _chooseBestRoute(allRoutes);
-        return allRoutes[bestRouteIndex];
+        if ((jsonData["routes"] as List).isNotEmpty) {
+          final route = jsonData["routes"][0];
+
+          // 🔥 PERFORMANS OPTİMİZASYONU:
+          if (route["overview_polyline"] != null) {
+            return decodePolyline(route["overview_polyline"]["points"]);
+          } else {
+            // Yedek yöntem: Parça parça birleştir
+            List<LatLng> fullPolyline = [];
+            for (var leg in route["legs"]) {
+              for (var step in leg["steps"]) {
+                fullPolyline.addAll(decodePolyline(step["polyline"]["points"]));
+              }
+            }
+            return fullPolyline;
+          }
+        } else {
+          throw Exception("Rota bulunamadı.");
+        }
       } else {
-        throw Exception("Belirtilen mod için uygun rota bulunamadı.");
+        throw Exception("HTTP Hatası: ${response.statusCode}");
       }
-    } else {
-      throw Exception(
-          "Google Directions API isteği başarısız: ${response.statusCode}");
+    } catch (e) {
+      debugPrint("❌ Rota Çizim Hatası (Fallback: Düz Çizgi): $e");
+      // Hata durumunda harita boş kalmasın diye düz çizgileri döndür
+      return routeCoordinates;
     }
   }
 
-  // En iyi rotayı seçen fonksiyon
-  static int _chooseBestRoute(List<List<LatLng>> allRoutes) {
-    int bestIndex = 0;
-    int minDistance = 99;
-    debugPrint("Tüm rotaların uzunluklarını hesaplamaya başlıyor...");
+  // ---------------------------------------------------------------------------
+  // 2. ADIM: MESAFE HESAPLAMA (Gerekirse kullanılır)
+  // ---------------------------------------------------------------------------
 
-    for (int i = 0; i < allRoutes.length; i++) {
-      int distance = 0;
-      for (int j = 0; j < allRoutes[i].length - 1; j++) {
-        distance += _calculateDistance(allRoutes[i][j], allRoutes[i][j + 1]);
-      }
-      debugPrint("Rota $i için toplam mesafe: $distance");
-      if (distance < minDistance) {
-        minDistance = distance;
-        bestIndex = i;
-      }
-    }
 
-    debugPrint("En kısa mesafe: $minDistance, en iyi rota indexi: $bestIndex");
-    return bestIndex;
-  }
 
-  // İki nokta arasındaki mesafeyi hesaplayan fonksiyon
-  static int _calculateDistance(LatLng start, LatLng end) {
-    const int radius = 6371; // Dünya'nın yarıçapı (km cinsinden)
-    double dLat = _toRadians(end.latitude - start.latitude);
-    double dLng = _toRadians(end.longitude - start.longitude);
-    double a = (Math.sin(dLat / 2) * Math.sin(dLat / 2)) +
-        (Math.cos(_toRadians(start.latitude)) *
-            Math.cos(_toRadians(end.latitude)) *
-            Math.sin(dLng / 2) *
-            Math.sin(dLng / 2));
-    double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return (radius * c).toInt(); // Mesafeyi kilometre olarak döndürür
-  }
 
-  // Dereceyi radiana çeviren yardımcı fonksiyon
-  static double _toRadians(double degree) {
-    return degree * (Math.pi / 180);
-  }
-
-  // Google Directions API'den dönen sıkıştırılmış polyline string'ini LatLng listesine çeviren fonksiyon
-  static List<LatLng> decodePolyline(String encoded, Set<Marker> markers) {
+  // ---------------------------------------------------------------------------
+  // 3. ADIM: POLYLINE DECODE (Sadece Koordinat Çözer)
+  // ---------------------------------------------------------------------------
+  static List<LatLng> decodePolyline(String encoded) {
     List<LatLng> polylineCoords = [];
     int index = 0, len = encoded.length;
     int lat = 0, lng = 0;
-    debugPrint("Polyline decode işlemi başladı. Toplam karakter sayısı: $len");
 
     while (index < len) {
       int b, shift = 0, result = 0;
@@ -162,58 +156,38 @@ class RoutePolylines {
       int dlng = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
       lng += dlng;
 
-      LatLng newLatLng = LatLng(lat / 1E5, lng / 1E5);
-      polylineCoords.add(newLatLng);
-
-      // Marker eklemek isterseniz, aşağıdaki satırı aktif edebilirsiniz.
-      markers.add(Marker(
-        markerId: MarkerId(newLatLng.toString()),
-        position: newLatLng,
-        infoWindow: InfoWindow(),
-      ));
+      polylineCoords.add(LatLng(lat / 1E5, lng / 1E5));
     }
-
-    debugPrint(
-        "Polyline decode işlemi tamamlandı. Toplam koordinat sayısı: ${polylineCoords.length}");
     return polylineCoords;
   }
 
-  // createPolylines fonksiyonu
+  // ---------------------------------------------------------------------------
+  // 4. ADIM: MAIN FONKSİYON (Sadece Polyline Döndürür)
+  // ---------------------------------------------------------------------------
   static Future<Set<Polyline>> createPolylines(
       List<LatLng> routeCoordinates, String mode) async {
     List<LatLng> finalCoordinates = routeCoordinates;
-    debugPrint(
-        "createPolylines: Başlangıçta rota koordinat sayısı: ${finalCoordinates.length}");
 
-    // API isteği ile detaylı rota alınması: adım adım koordinatlar
     if (mode == "walking" || mode == "driving") {
       try {
-        // routeCoordinates'ı orderedCoords formatına dönüştürme
-        List<Map<String, dynamic>> orderedCoords =
-            routeCoordinates.map((coord) {
-          return {
-            'order': routeCoordinates.indexOf(coord), // Koordinat sırası
-            'latitude': coord.latitude,
-            'longitude': coord.longitude,
-            'coord_id': routeCoordinates.indexOf(coord), // ID olarak sıralama
-            'name': 'Location ${routeCoordinates.indexOf(coord)}',
-          };
-        }).toList();
+        // Map formatına çevir
+        List<Map<String, dynamic>> orderedCoords = [];
+        for (int i = 0; i < routeCoordinates.length; i++) {
+          orderedCoords.add({
+            'order': i,
+            'latitude': routeCoordinates[i].latitude,
+            'longitude': routeCoordinates[i].longitude,
+          });
+        }
 
         finalCoordinates = await _getDetailedRoute(mode, orderedCoords);
-        debugPrint(
-            "Detaylı rota alındı. Koordinat sayısı: ${finalCoordinates.length}");
       } catch (e) {
-        debugPrint("Detaylı rota alınamadı: $e");
-        // Hata durumunda fallback olarak doğrudan verilen koordinatlar kullanılabilir.
+        debugPrint("Detaylı rota ana fonksiyon hatası: $e");
+        // Hata olsa bile finalCoordinates = routeCoordinates olduğu için düz çizgi çizilir (Fallback).
       }
     }
 
-    // Rota modu için farklı renk seçimi:
-    Color polylineColor = mode == "walking"
-        ? Colors.green
-        : Colors.blue; // Yaya: yeşil, araç: mavi
-    debugPrint("createPolylines: Kullanılan renk: $polylineColor");
+    Color polylineColor = mode == "walking" ? Colors.green : Colors.blue;
 
     return {
       Polyline(
@@ -221,31 +195,11 @@ class RoutePolylines {
         color: polylineColor,
         width: 5,
         points: finalCoordinates,
+        jointType: JointType.round,
+        startCap: Cap.roundCap,
+        endCap: Cap.roundCap,
       ),
     };
   }
-
-  // Rota üzerindeki koordinatlar için Marker oluşturan fonksiyon
-  static List<Marker> createMarkers(
-      List<LatLng> routeCoordinates, List<Map<String, dynamic>> orderedCoords) {
-    debugPrint(
-        "createMarkers: Marker oluşturuluyor. Toplam koordinat sayısı: ${routeCoordinates.length}");
-
-    List<Marker> markers = [];
-
-    for (int i = 0; i < orderedCoords.length; i++) {
-      final coord = orderedCoords[i];
-      if (coord['coord_id'] != -1) {
-        markers.add(
-          Marker(
-            markerId: MarkerId(coord['coord_id'].toString()),
-            position: routeCoordinates[i],
-            infoWindow: InfoWindow(title: coord['name']),
-          ),
-        );
-      }
-    }
-
-    return markers;
-  }
 }
+

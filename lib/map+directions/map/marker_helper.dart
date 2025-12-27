@@ -1,33 +1,30 @@
+// 📁 lib/map+directions/map/marker_helper.dart
+
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'custom_markers.dart';
-
-// 🔽 SADECE BURASI YENİ
 import 'package:routeappyeni/profile/activities/activites_model.dart';
 
 typedef OnMarkerTap = void Function(Map<String, dynamic> location);
 typedef SetStateCallback = void Function(void Function());
 
 class MarkerHelper {
-  /// 🔥 MAP.DART VE ESKİ KULLANIM
-  /// ❗ HİÇ DOKUNULMADI
   static Set<Marker> createMarkers(
     List<Map<String, dynamic>> locations,
     List<Map<String, dynamic>> cachedLocations,
     OnMarkerTap onMarkerTap,
-    SetStateCallback setState,
-  ) {
+    SetStateCallback setState, {
+    // 🔥 YENİ: Varsayılan false, rota ekranında true yapacağız
+    bool consumeTapEvents = false,
+  }) {
     List<Map<String, dynamic>> usedLocations;
 
     if (locations.isNotEmpty) {
       usedLocations = List<Map<String, dynamic>>.from(locations);
     } else if (cachedLocations.isEmpty) {
-      debugPrint(
-          "⚠️ Hem locations hem cachedLocations boş, marker oluşturulamadı");
+      debugPrint("⚠️ Marker oluşturulamadı: Liste boş");
       return {};
     } else {
-      debugPrint(
-          "ℹ️ Yeni location gelmedi, mevcut cachedLocations kullanılacak");
       usedLocations = cachedLocations;
     }
 
@@ -45,8 +42,13 @@ class MarkerHelper {
         ),
         icon: CustomMarkers.getIconByTypeId(typeId),
         anchor: const Offset(0.5, 1.0),
+
+        // 🔥 KRİTİK AYAR: Tıklamayı haritaya geçirme
+        consumeTapEvents: consumeTapEvents,
+
         onTap: () {
-          debugPrint("🟡 Marker tapped: id=${loc['id']}, name=${loc['name']}");
+          debugPrint("🟡 Marker Helper Tapped: ${loc['name']}");
+          // setState çağrıldığında içindeki fonksiyonu çalıştırır
           setState(() {
             onMarkerTap(loc);
           });
@@ -56,21 +58,16 @@ class MarkerHelper {
     }).toSet();
   }
 
-  // ============================================================
-  // 🔥 YENİ: ACTIVITY MODEL ADAPTER (MAP.DART BOZULMAZ)
-  // ============================================================
-
+  // Activity Model Adapter (Değişmedi, parametre uyumu sağlandı)
   static Set<Marker> createMarkersFromActivities(
     List<ActivityModel> activities,
     SetStateCallback setState, {
     required void Function(ActivityModel activity) onMarkerTap,
   }) {
-    // Backend may omit coordinates; filter them out to avoid runtime crashes.
     final filtered = activities
         .where((a) => a.latitude != null && a.longitude != null)
         .toList();
 
-    // ActivityModel → Map adapter
     final List<Map<String, dynamic>> mappedLocations = filtered.map((a) {
       return {
         'id': a.activityId,
@@ -78,7 +75,7 @@ class MarkerHelper {
         'latitude': a.latitude,
         'longitude': a.longitude,
         'type_id': a.typeId,
-        'raw_model': a, // 👈 geri dönüş için
+        'raw_model': a,
       };
     }).toList();
 
@@ -90,6 +87,7 @@ class MarkerHelper {
         onMarkerTap(activity);
       },
       setState,
+      consumeTapEvents: false, // Normal haritada false kalabilir
     );
   }
 }

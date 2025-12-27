@@ -7,7 +7,6 @@ import 'package:http_parser/http_parser.dart';
 import 'package:mime/mime.dart';
 
 import 'supabase_auth_service.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 // ✅ YENİ IMPORT: DotEnv (IP adresini çekmek için)
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -24,7 +23,6 @@ class ApiProvider {
       dotenv.env['API_BASE_URL'] ?? 'http://172.20.10.2:5000';
 
   final SupabaseAuthService _authService = SupabaseAuthService();
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
 
   // ===========================================================================
   // 🔐 AUTH VE KAYIT İŞLEMLERİ
@@ -251,14 +249,6 @@ class ApiProvider {
       throw Exception("Giriş yapılmamış ya da token alınamadı.");
     }
     return token;
-  }
-
-  Future<void> setApiKey(String apiKey) async {
-    await _secureStorage.write(key: 'apiKey', value: apiKey);
-  }
-
-  Future<String?> getApiKey() async {
-    return await _secureStorage.read(key: 'apiKey');
   }
 
   /// Authorization header hazırla

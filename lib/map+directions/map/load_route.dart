@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/directions_service/route_polylines.dart';
 import 'package:routeappyeni/map+directions/directions_service/route_bounders.dart';
+import 'package:routeappyeni/map+directions/map/marker_helper.dart';
 
 Future<void> loadRoute({
   required int routeId,
@@ -21,6 +22,7 @@ Future<void> loadRoute({
     Set<Marker>,
   ) onRouteLoaded,
   required VoidCallback onError,
+  required Function(Map<String, dynamic>) onMarkerClick,
 }) async {
   try {
     bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
@@ -61,10 +63,22 @@ Future<void> loadRoute({
         routeCoordinates,
         isWalking ? "walking" : "driving",
       );
-      final newMarkers = RoutePolylines.createMarkers(
-        routeCoordinates,
+
+      // 🔥 MARKER OLUŞTURMA - DÜZELTİLDİ
+      final newMarkers = MarkerHelper.createMarkers(
         orderedCoords,
-      ).toSet(); // 🔥 BURADA Liste -> Set dönüşümü yapıldı
+        [],
+        onMarkerClick,
+
+        // 🚨 ESKİSİ: (fn) {}, -> Fonksiyonu yutuyordu!
+        // ✅ YENİSİ: (fn) { fn(); } -> Gelen fonksiyonu çalıştırır!
+        (fn) {
+          fn();
+        },
+
+        // 🔥 Çakışma önleyici
+        consumeTapEvents: true,
+      );
 
       onRouteLoaded(routeCoordinates, orderedCoords, newPolylines, newMarkers);
 
