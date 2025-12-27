@@ -40,10 +40,31 @@ class _ActivityCardState extends State<ActivityCard> {
     _likesCount = widget.activity.likesCount;
   }
 
+  // 🔥 EKLENEN KISIM: Veri güncellendiğinde (Refresh yapınca) burası çalışır
+  @override
+  void didUpdateWidget(covariant ActivityCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Eğer üst katmandan gelen activity verisi değiştiyse, yerel state'i güncelle
+    if (widget.activity != oldWidget.activity) {
+      setState(() {
+        _isLiked = widget.activity.isLikedByMe;
+        _likesCount = widget.activity.likesCount;
+        _comments = List.from(widget.activity.comments);
+      });
+    }
+  }
+
   // --- ACTIONS ---
 
   Future<void> _toggleLike() async {
     if (_likeLock) return;
+
+    // 🔥 GÜVENLİK KONTROLÜ: ID 0 ise işlem yapma
+    if (widget.activity.id == 0) {
+      debugPrint("⚠️ Activity ID 0, like işlemi iptal edildi.");
+      return;
+    }
+
     setState(() => _likeLock = true);
 
     final previousState = _isLiked;
@@ -56,7 +77,7 @@ class _ActivityCardState extends State<ActivityCard> {
 
     try {
       await ApiProvider().toggleLike(widget.activity.id);
-      // Modelide güncelleyelim ki sayfa değişip geri gelirse tutarlı olsun
+      // Modeli de güncelleyelim ki sayfa değişip geri gelirse tutarlı olsun
       widget.activity.isLikedByMe = _isLiked;
     } catch (e) {
       // Hata olursa geri al

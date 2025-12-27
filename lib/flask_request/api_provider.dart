@@ -8,9 +8,9 @@ import 'package:mime/mime.dart';
 
 import 'supabase_auth_service.dart';
 
-// ✅ YENİ IMPORT: DotEnv (IP adresini çekmek için)
+// ✅ DotEnv (IP adresini çekmek için)
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-// ✅ YENİ IMPORT: ActivityModel (Explore ve VisitProfile için)
+// ✅ ActivityModel (Explore ve VisitProfile için)
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 
 class ApiProvider {
@@ -18,9 +18,9 @@ class ApiProvider {
   factory ApiProvider() => _instance;
   ApiProvider._internal();
 
-  // ✅ GÜNCELLEME BURADA:
-  // IP Adresini .env dosyasından çekiyoruz.
-  final String baseUrl = dotenv.env['API_BASE_URL'] ?? 'http://172.20.10.2:5000';
+  // API Base URL (.env yoksa varsayılan IP)
+  final String baseUrl =
+      dotenv.env['API_BASE_URL'] ?? 'http://192.168.50.44:5000';
 
   final SupabaseAuthService _authService = SupabaseAuthService();
 
@@ -28,13 +28,11 @@ class ApiProvider {
   // 🔐 AUTH VE KAYIT İŞLEMLERİ
   // ===========================================================================
 
-  /// 1. Akıllı Giriş (Email veya Nickname ile)
   Future<Map<String, dynamic>> loginSmart({
     required String identifier,
     required String password,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/login_smart');
-
     debugPrint("➡️ [LOGIN SMART] Sending request to: $uri");
 
     try {
@@ -59,7 +57,6 @@ class ApiProvider {
     }
   }
 
-  // 1. Adım: Kaydı Başlat
   Future<void> registerInit({
     required String email,
     required String password,
@@ -85,19 +82,15 @@ class ApiProvider {
     }
   }
 
-  // Kod Yeniden Gönder
   Future<void> resendCode(String email) async {
     final url = Uri.parse('$baseUrl/auth/resend_code');
-
     try {
       final response = await http.post(
         url,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email}),
       );
-
       final data = jsonDecode(response.body);
-
       if (response.statusCode == 200) {
         return;
       } else {
@@ -108,7 +101,6 @@ class ApiProvider {
     }
   }
 
-  // 2. Adım: Kodu Doğrula ve Kaydet
   Future<Map<String, dynamic>> verifyEmailCode({
     required String email,
     required String code,
@@ -137,61 +129,34 @@ class ApiProvider {
   }
 
   // ===========================================================================
-  // 🌍 VISIT USER PROFILE (GÜNCELLENMİŞ KISIM)
+  // 🌍 SOCIAL ACTIONS (LIKE & COMMENT) - GÜNCELLENMİŞ KISIM
   // ===========================================================================
 
-  // ARTIK userID yerine nickName alıyor
-  Future<Map<String, dynamic>?> visitUserProfile(String targetNickName) async {
-    // URL'ye targetNickName ekliyoruz
-    final uri = Uri.parse('$baseUrl/visit_user_profile/$targetNickName');
-
-    debugPrint("👀 [VISIT PROFILE] Fetching data for user: $targetNickName");
-
-    try {
-      // authorizedGet kullanarak Token'ı otomatik header'a ekliyoruz
-      final response = await authorizedGet(uri);
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        // Backend her durumda 200 dönüyor (Gizli olsa bile).
-        // Frontend 'is_private' true ise kilit gösterecek.
-        debugPrint(
-            "✅ [VISIT PROFILE] Success. Is Private: ${data['is_private']}");
-        return data;
-      } else {
-        debugPrint(
-            "❌ [VISIT PROFILE] Failed: ${response.statusCode} - ${response.body}");
-        return null;
-      }
-    } catch (e) {
-      debugPrint("🛑 [VISIT PROFILE] Error: $e");
-      return null;
+  /// 🔄 Toggle like (Beğen/Beğenme)
+  Future<void> toggleLike(int activityId) async {
+    // 🔥 GÜVENLİK KONTROLÜ: ID 0 ise sunucuya gitme, 400 yersin.
+    if (activityId == 0) {
+      debugPrint("⚠️ [API] Uyarı: Activity ID 0 geldi, istek iptal edildi.");
+      return;
     }
-  }
-
-  // ===========================================================================
-  // 🌍 MEVCUT FONKSİYONLAR
-  // ===========================================================================
-
-  Uri getFetchCoordsUri({required int cityId}) {
-    final uri = Uri.parse("$baseUrl/fetch_coords?city_id=$cityId");
-    debugPrint("🌐 [URI] getFetchCoordsUri: $uri");
-    return uri;
-  }
-
-  /// 🔄 Toggle like
-  Future<void> toggleLike(int? activityId) async {
-    if (activityId == null) return;
 
     final uri = Uri.parse('$baseUrl/toggle_like');
+    // Backend "activity_id" bekliyor
     final body = {"activity_id": activityId};
 
     try {
       final response = await authorizedPost(uri, body: body);
-      if (response.statusCode != 200) {
+
+      if (response.statusCode == 200) {
+        debugPrint(
+            "✅ [API] Like işlemi başarılı (ID: $activityId): ${response.body}");
+      } else {
+        debugPrint(
+            "❌ [API] Like Hatası (Status ${response.statusCode}): ${response.body}");
         throw Exception('Like toggle failed: ${response.statusCode}');
       }
     } catch (e) {
+      debugPrint("❌ [API] Bağlantı Hatası (Like): $e");
       rethrow;
     }
   }
@@ -219,6 +184,7 @@ class ApiProvider {
       if (response.statusCode == 200 || response.statusCode == 201) {
         return jsonDecode(response.body);
       } else {
+        debugPrint("❌ Yorum Hatası: ${response.body}");
         throw Exception('Yorum eklenemedi: ${response.statusCode}');
       }
     } catch (e) {
@@ -226,52 +192,18 @@ class ApiProvider {
     }
   }
 
-  Uri getPlayRouteUri({
-    required int routeId,
-    required double currentLat,
-    required double currentLng,
-  }) {
-    final uri = Uri.parse(
-        "$baseUrl/play_route?route_id=$routeId&current_latitude=$currentLat&current_longitude=$currentLng");
-    return uri;
-  }
+  // ===========================================================================
+  // 🌍 EXPLORE & VISIT PROFILE
+  // ===========================================================================
 
-  Uri getUserProfileUri() {
-    final uri = Uri.parse("$baseUrl/get_user_profile");
-    return uri;
-  }
-
-  /// 🔐 Token’ı SupabaseAuthService üzerinden al
-  Future<String> getToken() async {
-    final session = _authService.currentSession;
-    final token = session?.accessToken;
-
-    if (token == null) {
-      throw Exception("Giriş yapılmamış ya da token alınamadı.");
-    }
-    return token;
-  }
-
-  /// Authorization header hazırla
-  Future<Map<String, String>> _getAuthHeaders({bool jsonContent = true}) async {
-    final token = await getToken();
-    final headers = <String, String>{
-      'Authorization': 'Bearer $token',
-    };
-    if (jsonContent) {
-      headers['Content-Type'] = 'application/json';
-    }
-    return headers;
-  }
-
-  /// 🔍 Explore feed çek (ARTIK ACTIVITY MODEL LİSTESİ DÖNÜYOR)
+  /// 🔍 Explore feed çek (ACTIVITY MODEL LİSTESİ DÖNÜYOR)
   Future<List<ActivityModel>> fetchExploreFeed() async {
     final uri = Uri.parse('$baseUrl/explore_feed');
     final response = await authorizedGet(uri);
 
     if (response.statusCode == 200) {
       final jsonResponse = jsonDecode(response.body);
-      // Backend { "activities": [...] } formatında dönüyorsa:
+      // Backend { "activities": [...] } formatında dönüyor
       final List<dynamic> list = jsonResponse['activities'];
 
       // Map listesini Model listesine çeviriyoruz
@@ -281,43 +213,50 @@ class ApiProvider {
     }
   }
 
-  // --- HTTP HELPERS ---
+  /// Profil Ziyareti
+  Future<Map<String, dynamic>?> visitUserProfile(String targetNickName) async {
+    final uri = Uri.parse('$baseUrl/visit_user_profile/$targetNickName');
 
-  Future<http.Response> authorizedGet(Uri uri) async {
-    debugPrint("➡️ [GET] Sending GET request to: $uri");
-    final headers = await _getAuthHeaders();
-    final response = await http.get(uri, headers: headers);
-    debugPrint("⬅️ [GET] Response status: ${response.statusCode}");
-    return response;
+    debugPrint("👀 [VISIT PROFILE] Fetching data for user: $targetNickName");
+
+    try {
+      final response = await authorizedGet(uri);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return data;
+      } else {
+        debugPrint(
+            "❌ [VISIT PROFILE] Failed: ${response.statusCode} - ${response.body}");
+        return null;
+      }
+    } catch (e) {
+      debugPrint("🛑 [VISIT PROFILE] Error: $e");
+      return null;
+    }
   }
 
-  Future<http.Response> authorizedPost(Uri uri, {Object? body}) async {
-    debugPrint("➡️ [POST] Sending POST request to: $uri");
-    final headers = await _getAuthHeaders();
-    final response = await http.post(
-      uri,
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
-    );
-    debugPrint("⬅️ [POST] Response status: ${response.statusCode}");
-    return response;
+  // ===========================================================================
+  // 🌍 ROUTES & MAPS
+  // ===========================================================================
+
+  Uri getFetchCoordsUri({required int cityId}) {
+    final uri = Uri.parse("$baseUrl/fetch_coords?city_id=$cityId");
+    return uri;
   }
 
-  Future<http.Response> authorizedPut(Uri uri, {Object? body}) async {
-    final headers = await _getAuthHeaders();
-    return await http.put(
-      uri,
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
-    );
+  Uri getPlayRouteUri({
+    required int routeId,
+    required double currentLat,
+    required double currentLng,
+  }) {
+    return Uri.parse(
+        "$baseUrl/play_route?route_id=$routeId&current_latitude=$currentLat&current_longitude=$currentLng");
   }
 
-  Future<http.Response> authorizedDelete(Uri uri) async {
-    final headers = await _getAuthHeaders(jsonContent: false);
-    return await http.delete(uri, headers: headers);
+  Uri getUserProfileUri() {
+    return Uri.parse("$baseUrl/get_user_profile");
   }
-
-  // --- PROFILE & ROUTES ---
 
   Future<Map<String, dynamic>?> getUserProfile() async {
     final response = await authorizedGet(getUserProfileUri());
@@ -387,5 +326,64 @@ class ApiProvider {
     if (response.statusCode != 200 && response.statusCode != 201) {
       throw Exception('Mark visited failed: ${response.statusCode}');
     }
+  }
+
+  // ===========================================================================
+  // 🔧 HTTP & AUTH HELPERS
+  // ===========================================================================
+
+  Future<String> getToken() async {
+    final session = _authService.currentSession;
+    final token = session?.accessToken;
+
+    if (token == null) {
+      throw Exception("Giriş yapılmamış ya da token alınamadı.");
+    }
+    return token;
+  }
+
+  Future<Map<String, String>> _getAuthHeaders({bool jsonContent = true}) async {
+    final token = await getToken();
+    final headers = <String, String>{
+      'Authorization': 'Bearer $token',
+    };
+    if (jsonContent) {
+      headers['Content-Type'] = 'application/json';
+    }
+    return headers;
+  }
+
+  Future<http.Response> authorizedGet(Uri uri) async {
+    debugPrint("➡️ [GET] Sending GET request to: $uri");
+    final headers = await _getAuthHeaders();
+    final response = await http.get(uri, headers: headers);
+    debugPrint("⬅️ [GET] Response status: ${response.statusCode}");
+    return response;
+  }
+
+  Future<http.Response> authorizedPost(Uri uri, {Object? body}) async {
+    debugPrint("➡️ [POST] Sending POST request to: $uri");
+    final headers = await _getAuthHeaders();
+    final response = await http.post(
+      uri,
+      headers: headers,
+      body: body != null ? jsonEncode(body) : null,
+    );
+    debugPrint("⬅️ [POST] Response status: ${response.statusCode}");
+    return response;
+  }
+
+  Future<http.Response> authorizedPut(Uri uri, {Object? body}) async {
+    final headers = await _getAuthHeaders();
+    return await http.put(
+      uri,
+      headers: headers,
+      body: body != null ? jsonEncode(body) : null,
+    );
+  }
+
+  Future<http.Response> authorizedDelete(Uri uri) async {
+    final headers = await _getAuthHeaders(jsonContent: false);
+    return await http.delete(uri, headers: headers);
   }
 }

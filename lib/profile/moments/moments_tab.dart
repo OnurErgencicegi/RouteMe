@@ -1,14 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:routeappyeni/profile/moments/moments_model.dart';
-// YENİ ActivityModel'i import edin
+
+// 🔥 SİLİNDİ: import 'package:routeappyeni/profile/moments/moments_model.dart';
+
+// ActivityModel ve ActivityCard importları
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_module.dart';
-// Profil bilgilerini almak için (Kendi profilimiz olduğu için)
-import 'package:routeappyeni/auth/user_session.dart';
+
+// UserSession importu (İhtiyaç duyulursa diye bırakıldı, ancak modelden veri geldiği için zorunlu değil)
 
 class MomentsTab extends StatelessWidget {
-  final List<MomentModel> moments;
+  // TİP DEĞİŞTİ: List<MomentModel> -> List<ActivityModel>
+  final List<ActivityModel> moments;
 
   const MomentsTab({
     super.key,
@@ -22,10 +25,9 @@ class MomentsTab extends StatelessWidget {
     // Cache optimizasyonu (3 sütun, 2.5x piksel yoğunluğu)
     final int optimizedCacheWidth = (screenWidth / 3 * 2.5).toInt();
 
-    // Sadece fotoğrafı olanları filtrele
-    final List<MomentModel> photoMoments = moments
-        .where((m) => m.postImage != null && m.postImage!.isNotEmpty)
-        .toList();
+    // Sadece fotoğrafı olanları filtrele (ActivityModel üzerinden)
+    final List<ActivityModel> photoMoments =
+        moments.where((m) => m.postImage.isNotEmpty).toList();
 
     if (photoMoments.isEmpty) {
       return Center(
@@ -51,8 +53,8 @@ class MomentsTab extends StatelessWidget {
         childAspectRatio: 1.0,
       ),
       itemBuilder: (context, index) {
-        final moment = photoMoments[index];
-        final imageUrl = moment.postImage!;
+        final activity = photoMoments[index];
+        final imageUrl = activity.postImage;
 
         return InkWell(
           onTap: () {
@@ -87,7 +89,8 @@ class MomentsTab extends StatelessWidget {
 
 class _MomentDetailScreen extends StatefulWidget {
   final int initialIndex;
-  final List<MomentModel> moments;
+  // TİP DEĞİŞTİ: List<ActivityModel>
+  final List<ActivityModel> moments;
 
   const _MomentDetailScreen({
     required this.initialIndex,
@@ -124,10 +127,9 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // Kendi profil bilgilerimizi alıyoruz
-    final session = UserSession();
-    final myNickName = session.nickName ?? "Ben";
-    final myPfpUrl = session.pfpUrl ?? "";
+    // Session'dan veri çekme işlemi opsiyoneldir.
+    // Veriler ActivityModel içinde zaten parse edildiği için burada tekrar
+    // UserSession kullanmak zorunda değilsin, ancak özel bir durum varsa tutabilirsin.
 
     return Scaffold(
       appBar: AppBar(
@@ -144,39 +146,17 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
         separatorBuilder: (_, __) =>
             const Divider(height: 30, thickness: 10, color: Colors.black12),
         itemBuilder: (context, index) {
-          final moment = widget.moments[index];
+          final activity = widget.moments[index];
 
-          // --- DÖNÜŞÜM: MomentModel -> ActivityModel ---
-          // MomentModel'deki verileri ActivityModel formatına uyduruyoruz.
-          final activityModel = ActivityModel(
-            id: moment.id,
-
-            // Profil Bilgileri
-            nickName: myNickName,
-            pfpImageUrl: myPfpUrl,
-
-            createdAt: moment.date, // MomentModel'de 'date' olarak geçiyor
-
-            // Lokasyon Bilgileri
-            placeName: moment.locationName, // MomentModel'de 'locationName'
-            placeImageUrl:
-                moment.locationImage, // MomentModel'de 'locationImage'
-            coordId: null, // MomentModel'de coordId yoksa null verebilirsiniz
-
-            // Post Bilgileri
-            postImage: moment.postImage ?? "",
-            postCaption:
-                moment.caption ?? "", // MomentModel'de 'caption' olarak geçiyor
-
-            // Sosyal Veriler
-            likesCount: moment.likeCount,
-            isLikedByMe: moment.likedByMe,
-            comments: moment.comments,
-          );
+          // 🔥 OPTİMİZASYON: Uzun manuel dönüşüm kodu SİLİNDİ.
+          // Artık elimizdeki nesne zaten ActivityModel.
+          // Direkt olarak karta veriyoruz.
 
           return ActivityCard(
-            activity: activityModel,
-            onUserTap: () {},
+            activity: activity,
+            onUserTap: () {
+              // Profil detayına gitme veya boş bırakma
+            },
           );
         },
       ),

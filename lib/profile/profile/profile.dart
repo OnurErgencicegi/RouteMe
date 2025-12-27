@@ -5,8 +5,9 @@ import '../../flask_request/api_provider.dart';
 import 'package:routeappyeni/auth/logout.dart';
 import 'package:routeappyeni/map+directions/map/map.dart';
 
-import 'package:routeappyeni/profile/activities/activites_model.dart';
-import 'package:routeappyeni/profile/moments/moments_model.dart';
+// 🔥 YENİ: Sadece Global Model (Hem Grid hem Akış için bunu kullanacağız)
+import 'package:routeappyeni/social/funciton/activity_model.dart';
+
 import 'package:routeappyeni/profile/routes/routes_model.dart';
 
 import '../moments/moments_tab.dart';
@@ -31,8 +32,10 @@ class _ProfileScreenState extends State<ProfileScreen>
   String? _wallpaperImageUrl;
 
   List<RouteModel> _routes = [];
-  List<ActivityModel> _activities = [];
-  List<MomentModel> _moments = [];
+
+  // 🔥 DEĞİŞİKLİK: Eski _activities ve _moments gitti.
+  // Artık tek bir liste var. İkisi de buradan beslenecek.
+  List<ActivityModel> _userActivities = [];
 
   List<String> _visitedCountryIds = [];
 
@@ -68,23 +71,25 @@ class _ProfileScreenState extends State<ProfileScreen>
       debugPrint(
           "👤 PROFILE RAW -> routes:${routesJson.length}, activities:${activitiesJson.length}");
 
-      // 🔥 OFFLOAD HEAVY PARSING TO ISOLATE (prevents ANR)
+      // 🔥 OFFLOAD HEAVY PARSING TO ISOLATE
+      // Parser'ı önceki adımda "userActivities" döndürecek şekilde güncellemiştik.
       final parsedResult = await parseProfileDataInIsolate(profileData);
 
       // 🔍 MODEL DEBUG
       debugPrint(
-          "📊 PROFILE MODELS -> routes:${parsedResult.routes.length}, activities:${parsedResult.activities.length}, moments:${parsedResult.moments.length}");
+          "📊 PROFILE MODELS -> routes:${parsedResult.routes.length}, activities:${parsedResult.userActivities.length}");
 
-      // Update state in single setState call (more efficient)
       if (mounted) {
         setState(() {
           _userName = parsedResult.userName;
           _profileImageUrl = parsedResult.profileImageUrl;
           _wallpaperImageUrl = parsedResult.wallpaperImageUrl;
+
           _routes = parsedResult.routes;
-          _activities = parsedResult.activities;
-          _moments = parsedResult.moments;
           _visitedCountryIds = parsedResult.visitedCountryIds;
+
+          // 🔥 TEK KAYNAK: Hem grid hem feed listesi buna eşitlendi
+          _userActivities = parsedResult.userActivities;
         });
       }
     } catch (e) {
@@ -135,13 +140,19 @@ class _ProfileScreenState extends State<ProfileScreen>
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
                   _buildRoutesTab(),
-                  ActivitiesTab(activities: _activities),
-                  MomentsTab(moments: _moments),
+
+                  // 🔥 Grid Görünümü (Artık Global Model listesi alıyor)
+                  ActivitiesTab(activities: _userActivities),
+
+                  // 🔥 Feed Görünümü (Aynı liste)
+                  MomentsTab(moments: _userActivities),
                 ],
               ),
             ),
     );
   }
+
+  // --- AŞAĞIDAKİ UI KODLARININ HİÇBİRİ DEĞİŞMEDİ ---
 
   Widget _buildRoutesTab() {
     if (_routes.isEmpty) {
@@ -171,12 +182,11 @@ class _ProfileScreenState extends State<ProfileScreen>
     return Stack(
       fit: StackFit.expand,
       children: [
-        // WP arka plan - 🔥 OPTIMIZED: CachedNetworkImage with memory limits
         _wallpaperImageUrl?.isNotEmpty == true
             ? CachedNetworkImage(
                 imageUrl: _wallpaperImageUrl!,
                 fit: BoxFit.cover,
-                memCacheHeight: 800, // Limit memory usage
+                memCacheHeight: 800,
                 placeholder: (context, url) => Container(
                   color: Colors.deepPurple.shade800,
                   child: const Center(
@@ -195,7 +205,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              // PFP dairesel - 🔥 OPTIMIZED: CachedNetworkImage
               CircleAvatar(
                 radius: 36,
                 backgroundImage: (_profileImageUrl?.isNotEmpty == true ||

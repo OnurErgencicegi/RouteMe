@@ -3,7 +3,12 @@
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'custom_markers.dart';
-import 'package:routeappyeni/profile/activities/activites_model.dart';
+
+// ❌ ESKİ IMPORT GİTTİ:
+// import 'package:routeappyeni/profile/activities/activites_model.dart';
+
+// ✅ YENİ IMPORT (Global Model):
+import 'package:routeappyeni/social/funciton/activity_model.dart';
 
 typedef OnMarkerTap = void Function(Map<String, dynamic> location);
 typedef SetStateCallback = void Function(void Function());
@@ -14,7 +19,7 @@ class MarkerHelper {
     List<Map<String, dynamic>> cachedLocations,
     OnMarkerTap onMarkerTap,
     SetStateCallback setState, {
-    // 🔥 YENİ: Varsayılan false, rota ekranında true yapacağız
+    // 🔥 Varsayılan false, rota ekranında true yapacağız
     bool consumeTapEvents = false,
   }) {
     List<Map<String, dynamic>> usedLocations;
@@ -58,7 +63,7 @@ class MarkerHelper {
     }).toSet();
   }
 
-  // Activity Model Adapter (Değişmedi, parametre uyumu sağlandı)
+  // 🔥 GÜNCELLENDİ: Global ActivityModel Adapter
   static Set<Marker> createMarkersFromActivities(
     List<ActivityModel> activities,
     SetStateCallback setState, {
@@ -70,8 +75,10 @@ class MarkerHelper {
 
     final List<Map<String, dynamic>> mappedLocations = filtered.map((a) {
       return {
-        'id': a.activityId,
-        'name': a.name,
+        // ⚠️ GÜNCELLEME: activityId -> id
+        'id': a.id,
+        // ⚠️ GÜNCELLEME: name -> placeName
+        'name': a.placeName,
         'latitude': a.latitude,
         'longitude': a.longitude,
         'type_id': a.typeId,
