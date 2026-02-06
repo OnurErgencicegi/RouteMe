@@ -84,31 +84,31 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
   void _fitBounds() {
     if (_mapController == null || widget.activities.isEmpty) return;
 
-    final valid = widget.activities
+    final validActivities = widget.activities
         .where((a) => a.latitude != null && a.longitude != null)
         .toList();
-    if (valid.isEmpty) return;
 
-    double minLat = valid.first.latitude!;
-    double maxLat = minLat;
-    double minLng = valid.first.longitude!;
-    double maxLng = minLng;
+    if (validActivities.isEmpty) return;
 
-    for (var a in valid) {
-      minLat = minLat < a.latitude! ? minLat : a.latitude!;
-      maxLat = maxLat > a.latitude! ? maxLat : a.latitude!;
-      minLng = minLng < a.longitude! ? minLng : a.longitude!;
-      maxLng = maxLng > a.longitude! ? maxLng : a.longitude!;
+    double? minLat, maxLat, minLng, maxLng;
+
+    for (var activity in validActivities) {
+      final lat = activity.latitude!;
+      final lng = activity.longitude!;
+
+      if (minLat == null || lat < minLat) minLat = lat;
+      if (maxLat == null || lat > maxLat) maxLat = lat;
+      if (minLng == null || lng < minLng) minLng = lng;
+      if (maxLng == null || lng > maxLng) maxLng = lng;
     }
 
+    final bounds = LatLngBounds(
+      southwest: LatLng(minLat!, minLng!),
+      northeast: LatLng(maxLat!, maxLng!),
+    );
+
     _mapController!.animateCamera(
-      CameraUpdate.newLatLngBounds(
-        LatLngBounds(
-          southwest: LatLng(minLat, minLng),
-          northeast: LatLng(maxLat, maxLng),
-        ),
-        60,
-      ),
+      CameraUpdate.newLatLngBounds(bounds, 50.0),
     );
   }
 
@@ -132,6 +132,9 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
         parallaxEnabled: true,
         parallaxOffset: 0.25,
         body: GoogleMap(
+          padding: EdgeInsets.only(
+            bottom: _collapsedHeight + kBottomNavigationBarHeight + 65,
+          ),
           initialCameraPosition: CameraPosition(
             target: cityNameToCoords['istanbul'] ?? const LatLng(39.1, 35.2),
             zoom: 5,

@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
-import 'user_session.dart';
+
+// ❗ FIX: Relative import yerine package import
+// Aksi halde release build'de sorun çıkarabilir
+import 'package:routeappyeni/auth/user_session.dart';
 
 class VerifyScreen extends StatefulWidget {
   final String email;
@@ -33,12 +36,12 @@ class _VerifyScreenState extends State<VerifyScreen> {
   Timer? _timer;
   int _start = 60; // Başlangıç süresi
   bool _canResend = false;
-  int _retryCount = 0; // Kaç kere tekrar denediğini sayıyoruz
+  int _retryCount = 0; // Kaç kere tekrar denendi
 
   @override
   void initState() {
     super.initState();
-    startTimer(); // İlk açılışta standart 60sn başlat
+    startTimer(); // İlk açılışta 60sn
   }
 
   @override
@@ -48,7 +51,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
     super.dispose();
   }
 
-  // --- DİNAMİK SAYAÇ BAŞLATMA ---
+  // --- DİNAMİK SAYAÇ ---
   void startTimer({int duration = 60}) {
     if (!mounted) return;
 
@@ -58,9 +61,9 @@ class _VerifyScreenState extends State<VerifyScreen> {
     });
 
     const oneSec = Duration(seconds: 1);
-    _timer?.cancel(); // Varsa eski sayacı öldür
+    _timer?.cancel();
 
-    _timer = Timer.periodic(oneSec, (Timer timer) {
+    _timer = Timer.periodic(oneSec, (timer) {
       if (!mounted) {
         timer.cancel();
         return;
@@ -79,39 +82,42 @@ class _VerifyScreenState extends State<VerifyScreen> {
     });
   }
 
-  // --- AKILLI TEKRAR GÖNDERME (EXPONENTIAL BACKOFF) ---
+  // --- AKILLI TEKRAR GÖNDERME (BACKOFF) ---
   Future<void> _resendCode() async {
     setState(() => _isLoading = true);
     try {
       await _apiProvider.resendCode(widget.email);
 
-      // Başarılı olduysa sayacı artır
       _retryCount++;
-
-      // Yeni bekleme süresini hesapla (Her seferinde 60 saniye ekle)
-      int newDuration = 60 * (_retryCount + 1);
+      final int newDuration = 60 * (_retryCount + 1);
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
             content: Text(
-                "Kod gönderildi! Güvenliğiniz için bir sonraki kod süresi $newDuration saniye olarak ayarlandı."),
-            backgroundColor: Colors.blue));
+              "Kod gönderildi. Güvenlik nedeniyle sonraki bekleme süresi: $newDuration sn",
+            ),
+            backgroundColor: Colors.blue,
+          ),
+        );
 
-        // Yeni süreyle sayacı başlat
         startTimer(duration: newDuration);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
             content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: Colors.orange));
+            backgroundColor: Colors.orange,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  // --- GÜNCELLENMİŞ VE GÜVENLİ VERIFY FONKSİYONU ---
+  // --- VERIFY ---
   Future<void> _verify() async {
     final code = _codeController.text.trim();
     if (code.length < 6) return;
@@ -119,45 +125,48 @@ class _VerifyScreenState extends State<VerifyScreen> {
     setState(() => _isLoading = true);
 
     try {
-      // 1. BACKEND İLE DOĞRULA
+      // 1️⃣ BACKEND DOĞRULAMA
       final data = await _apiProvider.verifyEmailCode(
-          email: widget.email,
-          code: code,
-          nickname: widget.nickname,
-          birthDate: widget.birthDate);
+        email: widget.email,
+        code: code,
+        nickname: widget.nickname,
+        birthDate: widget.birthDate,
+      );
 
       final profile = data['profile'];
-      final sessionData = data['session']; // Session verisini al
+      final sessionData = data['session'];
 
-      // 2. SDK OTURUMUNU KURMA (GÜVENLİ YÖNTEM)
+      // 2️⃣ SUPABASE SDK SESSION KUR
       try {
         if (sessionData != null && sessionData['refresh_token'] != null) {
           final refreshToken = sessionData['refresh_token'];
 
-          // Secure Storage devreye giriyor:
+          // SecureStorage otomatik devrede
           await Supabase.instance.client.auth.setSession(refreshToken);
-          debugPrint("✅ SDK Session Secure Storage'a kuruldu.");
+          debugPrint("✅ Supabase session başarıyla kuruldu.");
         } else {
-          // Token yoksa hata fırlat ki catch bloğuna düşsün
-          throw Exception("Backend geçerli token döndürmedi.");
+          throw Exception("Backend refresh token döndürmedi.");
         }
       } catch (e) {
-        // HATA YUTMUYORUZ! Kullanıcıyı uyarıyoruz.
-        debugPrint("🛑 SDK Session Hatası: $e");
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text(
-                  "Doğrulama yapıldı ancak oturum açılamadı. Lütfen giriş yapın."),
-              backgroundColor: Colors.orange));
+        debugPrint("🛑 Supabase session hatası: $e");
 
-          // İşlemi burada kesip kullanıcıyı Login ekranına yönlendirebilirsin
-          // veya sadece pop yapabilirsin.
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                "Doğrulama başarılı ancak oturum açılamadı. Lütfen giriş yapın.",
+              ),
+              backgroundColor: Colors.orange,
+            ),
+          );
+
+          // Kullanıcıyı geri alıyoruz (login/register tarafı devam etsin)
           Navigator.pop(context);
           return;
         }
       }
 
-      // 3. LOCAL SESSION (Kozmetik veriler)
+      // 3️⃣ LOCAL (KOZMETİK) SESSION
       if (profile != null) {
         UserSession().saveSession(
           nick: profile['nick_name'] ?? widget.nickname,
@@ -165,22 +174,31 @@ class _VerifyScreenState extends State<VerifyScreen> {
         );
       }
 
-      // 4. BAŞARI
+      // 4️⃣ BAŞARI
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text("Doğrulama ve Giriş Başarılı!"),
-            backgroundColor: Colors.green));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text("Doğrulama ve giriş başarılı!"),
+            backgroundColor: Colors.green,
+          ),
+        );
 
+        // ⚠️ SADECE POP YAPIYORUZ
+        // Geri kalan navigation zaten LoginScreen / main.dart auth listener'da
         Navigator.pop(context);
+
+        // İstersen bu callback kalabilir (mevcut sisteminle uyumlu)
         widget.onVerificationSuccess();
       }
     } catch (e) {
-      // Backend hataları (Örn: Yanlış kod)
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
             content:
                 Text("Hata: ${e.toString().replaceAll('Exception: ', '')}"),
-            backgroundColor: Colors.red));
+            backgroundColor: Colors.red,
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -192,14 +210,13 @@ class _VerifyScreenState extends State<VerifyScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text("Hesabı Doğrula"), centerTitle: true),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24.0),
+        padding: const EdgeInsets.all(24),
         child: Column(
           children: [
             const SizedBox(height: 20),
             const Icon(Icons.mark_email_read_outlined,
                 size: 80, color: Colors.blueAccent),
             const SizedBox(height: 20),
-
             Text(
               "Doğrulama Kodu Gönderildi",
               style: Theme.of(context)
@@ -213,41 +230,40 @@ class _VerifyScreenState extends State<VerifyScreen> {
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.grey),
             ),
-
             const SizedBox(height: 30),
-
             TextField(
               controller: _codeController,
               keyboardType: TextInputType.number,
               maxLength: 6,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                  fontSize: 32, letterSpacing: 8, fontWeight: FontWeight.bold),
+                fontSize: 32,
+                letterSpacing: 8,
+                fontWeight: FontWeight.bold,
+              ),
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               decoration: InputDecoration(
-                  filled: true,
-                  fillColor: Colors.grey.shade100,
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  counterText: "",
-                  hintText: "------"),
+                filled: true,
+                fillColor: Colors.grey.shade100,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                counterText: "",
+                hintText: "------",
+              ),
             ),
-
             const SizedBox(height: 30),
-
             SizedBox(
               width: double.infinity,
               height: 50,
               child: ElevatedButton(
-                  onPressed: _isLoading ? null : _verify,
-                  child: _isLoading
-                      ? const CircularProgressIndicator(color: Colors.white)
-                      : const Text("ONAYLA")),
+                onPressed: _isLoading ? null : _verify,
+                child: _isLoading
+                    ? const CircularProgressIndicator(color: Colors.white)
+                    : const Text("ONAYLA"),
+              ),
             ),
-
             const SizedBox(height: 24),
-
-            // --- SAYAÇLI TEKRAR GÖNDER BUTONU ---
             TextButton(
               onPressed: (_canResend && !_isLoading) ? _resendCode : null,
               child: Text(
@@ -255,17 +271,19 @@ class _VerifyScreenState extends State<VerifyScreen> {
                     ? "Kodu Tekrar Gönder"
                     : "Tekrar göndermek için $_start sn bekleyin",
                 style: TextStyle(
-                    color: _canResend ? Colors.blue : Colors.grey,
-                    fontWeight: FontWeight.bold),
+                  color: _canResend ? Colors.blue : Colors.grey,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
-
             const SizedBox(height: 10),
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text("E-postayı yanlış mı girdiniz? Geri Dön",
-                  style: TextStyle(color: Colors.grey)),
-            )
+              child: const Text(
+                "E-postayı yanlış mı girdiniz? Geri Dön",
+                style: TextStyle(color: Colors.grey),
+              ),
+            ),
           ],
         ),
       ),

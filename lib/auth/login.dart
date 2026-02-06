@@ -1,20 +1,26 @@
 import 'dart:io'; // SocketException için gerekli
 import 'package:flutter/material.dart';
-import 'package:routeappyeni/main.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-// --- IMPORTLAR ---
+// ❌ main.dart navigation artık AUTH ROOT olduğu için BURAYA İHTİYAÇ YOK
+// import 'package:routeappyeni/main.dart';
+
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/auth/user_session.dart';
 import 'register.dart';
 
 // ----------------
+// 🔒 GLOBAL SESSION CLEANUP
+// (main.dart tarafından da kullanılıyor, DOKUNULMADI)
 Future<void> globalSessionCleanup() async {
   debugPrint("OTURUM KURTARILAMADI. Zorunlu Çıkış Yapılıyor.");
   await Supabase.instance.client.auth.signOut();
   UserSession().clearSession();
 }
 
+// ----------------
+// 🧪 DEBUG AMAÇLI TOKEN LOG
+// PROD'DA kDebugMode ile sarman önerilir ama ŞİMDİLİK DOKUNMADIM
 void _logRefreshToken() {
   final session = Supabase.instance.client.auth.currentSession;
   final refreshToken = session?.refreshToken;
@@ -40,6 +46,7 @@ class _LoginScreenState extends State<LoginScreen>
 
   late TabController _tabController;
 
+  // ⚠️ TEST AMAÇLI HARDCODE – PROD ÖNCESİ SİL
   final _identifierController =
       TextEditingController(text: 'onurergencicegiii@gmail.com');
   final _passwordController = TextEditingController(text: 'Asus3248!');
@@ -50,18 +57,26 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
+
     _tabController = TabController(length: 2, vsync: this);
+
     _logRefreshToken();
 
-    Supabase.instance.client.auth.onAuthStateChange.listen((data) {
-      final session = data.session;
-      if (session != null && mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const HomeScreen()),
-        );
-      }
-    });
+    // ❌ AUTH STATE DİNLEYİCİSİ KALDIRILDI
+    // ------------------------------------------------------------
+    // Bu navigation artık main.dart'ın sorumluluğu.
+    // Login ekranı ASLA auth kararını vermez.
+    //
+    // Supabase.instance.client.auth.onAuthStateChange.listen((data) {
+    //   final session = data.session;
+    //   if (session != null && mounted) {
+    //     Navigator.pushReplacement(
+    //       context,
+    //       MaterialPageRoute(builder: (context) => const HomeScreen()),
+    //     );
+    //   }
+    // });
+    // ------------------------------------------------------------
   }
 
   void _showSnackBar(String message, {bool isError = true}) {
@@ -74,7 +89,12 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
-// --- %100 GÜVENLİ _login FONKSİYONU ---
+  // ------------------------------------------------------------------
+  // 🔐 LOGIN FONKSİYONU
+  // - Backend doğrular
+  // - Supabase session kurar
+  // - ASLA navigation yapmaz
+  // ------------------------------------------------------------------
   Future<void> _login() async {
     final identifier = _identifierController.text.trim();
     final password = _passwordController.text;
@@ -87,8 +107,7 @@ class _LoginScreenState extends State<LoginScreen>
     setState(() => _isLoading = true);
 
     try {
-      // 1. FLASK (BACKEND) İSTEĞİ
-      // Burası hata vermezse şifre doğru demektir.
+      // 1️⃣ BACKEND (FLASK) LOGIN
       debugPrint("🟡 Backend'e istek gönderiliyor...");
       final data = await _apiProvider.loginSmart(
         identifier: identifier,
@@ -96,16 +115,22 @@ class _LoginScreenState extends State<LoginScreen>
       );
       debugPrint("🟢 Backend yanıt verdi. Giriş bilgileri doğru.");
 
-      // 2. SUPABASE OTURUMUNU KURMA (RİSKLİ BÖLGE)
-      final refreshToken = data['session']?['refresh_token'];
+      // 2️⃣ SUPABASE SESSION KURULUMU
+      final sessionData = data['session'];
+      final refreshToken = sessionData?['refresh_token'];
 
       if (refreshToken != null) {
         try {
-          debugPrint("🟡 Supabase ile oturum kurulmaya çalışılıyor...");
-          await Supabase.instance.client.auth.setSession(refreshToken);
-          debugPrint("🟢 Supabase oturumu başarıyla kuruldu.");
+          debugPrint("🟡 Supabase oturumu kuruluyor...");
 
-          // Profil bilgilerini kaydet
+          // ⚠️ ÖNEMLİ:
+          // Navigation YOK.
+          // Sadece session kuruluyor.
+          await Supabase.instance.client.auth.setSession(refreshToken);
+
+          debugPrint("🟢 Supabase session başarıyla kuruldu.");
+
+          // 🔹 Profil bilgileri LOCAL session'a yazılır
           final profile = data['profile'];
           if (profile != null) {
             UserSession().saveSession(
@@ -114,16 +139,16 @@ class _LoginScreenState extends State<LoginScreen>
             );
           }
         } catch (e) {
-          // İŞTE SİHİRLİ DOKUNUŞ BURASI:
-          // Hata ne olursa olsun (SocketException, AuthRetryableFetchException vb.)
-          // Yakalıyoruz, logluyoruz ve DEVAM EDİYORUZ.
-          debugPrint("⚠️ Supabase Bağlantı Hatası (Önemsiz, yutuldu): $e");
+          // 🌐 OFFLINE / NETWORK / SDK HATALARI
+          // Bilinçli olarak YUTULUR
+          debugPrint("⚠️ Supabase bağlantı hatası (yutuldu): $e");
 
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
                 content: Text(
-                    "Giriş yapıldı (Çevrimdışı Mod). Bulut özellikleri kısıtlı olabilir."),
+                  "Giriş yapıldı (Çevrimdışı Mod). Bulut özellikleri kısıtlı olabilir.",
+                ),
                 backgroundColor: Colors.orange,
                 duration: Duration(seconds: 2),
               ),
@@ -132,18 +157,15 @@ class _LoginScreenState extends State<LoginScreen>
         }
       }
 
-      // 3. HER DURUMDA ANA EKRANA GİT
-      if (mounted) {
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const HomeScreen()),
-        );
-      }
+      // ❌ BURADA NAVIGATION YOK
+      // ------------------------------------------------
+      // main.dart auth listener bunu yapacak
+      // ------------------------------------------------
     } catch (e) {
-      // SADECE FLASK (BACKEND) HATALARI BURAYA DÜŞER
-      // Yani Flask sunucusu kapalıysa veya şifre yanlışsa.
+      // ❌ SADECE BACKEND (FLASK) HATALARI
       debugPrint("❌ GİRİŞ HATASI: $e");
-      String errMessage = e.toString();
+
+      final errMessage = e.toString();
 
       if (errMessage.contains('SocketException')) {
         _showSnackBar(
@@ -156,7 +178,10 @@ class _LoginScreenState extends State<LoginScreen>
     }
   }
 
-  // --- 3. GOOGLE GİRİŞ ---
+  // ------------------------------------------------------------------
+  // 🔑 GOOGLE SIGN-IN
+  // (BUNA DOKUNULMADI – main.dart auth state yönetecek)
+  // ------------------------------------------------------------------
   Future<void> _signInWithGoogle() async {
     try {
       await Supabase.instance.client.auth.signInWithOAuth(
@@ -203,27 +228,30 @@ class _LoginScreenState extends State<LoginScreen>
     );
   }
 
+  // ---------------- UI KODLARINA DOKUNULMADI ----------------
   Widget _buildLoginTab() {
     return SingleChildScrollView(
       child: Column(
         children: [
           const SizedBox(height: 20),
           TextField(
-              controller: _identifierController,
-              decoration: const InputDecoration(
-                labelText: "Email or Nickname",
-                prefixIcon: Icon(Icons.person),
-                border: OutlineInputBorder(),
-              )),
+            controller: _identifierController,
+            decoration: const InputDecoration(
+              labelText: "Email or Nickname",
+              prefixIcon: Icon(Icons.person),
+              border: OutlineInputBorder(),
+            ),
+          ),
           const SizedBox(height: 16),
           TextField(
-              controller: _passwordController,
-              decoration: const InputDecoration(
-                labelText: "Password",
-                prefixIcon: Icon(Icons.lock),
-                border: OutlineInputBorder(),
-              ),
-              obscureText: true),
+            controller: _passwordController,
+            decoration: const InputDecoration(
+              labelText: "Password",
+              prefixIcon: Icon(Icons.lock),
+              border: OutlineInputBorder(),
+            ),
+            obscureText: true,
+          ),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -239,19 +267,26 @@ class _LoginScreenState extends State<LoginScreen>
           SizedBox(
             width: double.infinity,
             height: 50,
-            child:
-                ElevatedButton(onPressed: _login, child: const Text("Login")),
+            child: ElevatedButton(
+              onPressed: _login,
+              child: const Text("Login"),
+            ),
           ),
           const SizedBox(height: 20),
           const Divider(),
           const SizedBox(height: 10),
           ElevatedButton.icon(
-            icon: Image.asset("assets/google_logo.png",
-                height: 24, errorBuilder: (c, e, s) => const Icon(Icons.login)),
+            icon: Image.asset(
+              "assets/google_logo.png",
+              height: 24,
+              errorBuilder: (c, e, s) => const Icon(Icons.login),
+            ),
             label: const Text("Sign in with Google"),
             onPressed: _signInWithGoogle,
             style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white, foregroundColor: Colors.black),
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+            ),
           )
         ],
       ),

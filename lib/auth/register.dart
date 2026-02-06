@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart'; // Supabase eklendi
-import 'package:routeappyeni/auth/user_session.dart'; // UserSession eklendi
+
+// ❌ Supabase auth register ekranında GEREKSİZ
+// import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'package:routeappyeni/auth/user_session.dart';
 import 'verify_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -46,17 +49,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // --- ÖNEMLİ: ZOMBİ OTURUM TEMİZLİĞİ ---
-  // Kayıt olmadan önce cihazdaki eski kalıntıları temizler.
+  // ------------------------------------------------------------------
+  // 🧹 ZOMBİ SESSION TEMİZLİĞİ (SADECE LOCAL)
+  // ------------------------------------------------------------------
   Future<void> _clearGhostSession() async {
     try {
-      // 1. Supabase'den çıkış yap (Varsa eski tokeni siler)
-      await Supabase.instance.client.auth.signOut();
+      // ❌ Server-side signOut KALDIRILDI
+      // await Supabase.instance.client.auth.signOut();
 
-      // 2. Sizin lokal session yöneticinizi temizle
+      // ✅ Sadece bizim local kutu temizlenir
       UserSession().clearSession();
 
-      debugPrint("🧹 Kayıt öncesi temizlik yapıldı.");
+      debugPrint("🧹 Register öncesi local session temizlendi.");
     } catch (e) {
       debugPrint("Temizlik sırasında önemsiz hata: $e");
     }
@@ -73,11 +77,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return age >= 18;
   }
 
-  // --- TARİH SEÇ VE KAYIT OL ---
+  // --- TARİH SEÇ VE KAYIT AKIŞINI BAŞLAT ---
   Future<void> _selectDateAndRegister() async {
     if (!_validateInputs()) return;
 
-    // Klavyeyi kapat
     FocusScope.of(context).unfocus();
 
     final DateTime now = DateTime.now();
@@ -96,7 +99,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _register(picked);
       } else {
         _showSnackBar(
-            "Üzgünüz, uygulamayı kullanmak için 18 yaşından büyük olmalısınız.");
+          "Üzgünüz, uygulamayı kullanmak için 18 yaşından büyük olmalısınız.",
+        );
       }
     }
   }
@@ -122,11 +126,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return true;
   }
 
-  // --- API KAYIT BAŞLATMA ---
+  // ------------------------------------------------------------------
+  // 🧾 REGISTER = SADECE BACKEND WORKFLOW BAŞLATIR
+  // ------------------------------------------------------------------
   Future<void> _register(DateTime birthDate) async {
     setState(() => _isLoading = true);
 
-    // ADIM 0: TEMİZLİK (Eski hatayı önlemek için)
+    // 0️⃣ LOCAL TEMİZLİK
     await _clearGhostSession();
 
     final email = _emailController.text.trim();
@@ -136,16 +142,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
         "${birthDate.year}-${birthDate.month.toString().padLeft(2, '0')}-${birthDate.day.toString().padLeft(2, '0')}";
 
     try {
-      // 1. ADIM: Flask'a "Kaydı Başlat" diyoruz
+      // 1️⃣ Flask → register init
       await _apiProvider.registerInit(
-          email: email,
-          password: password,
-          nickname: nickname,
-          birthDate: birthDateStr);
+        email: email,
+        password: password,
+        nickname: nickname,
+        birthDate: birthDateStr,
+      );
 
       _showSnackBar("Doğrulama kodu gönderildi.", isError: false);
 
-      // 2. ADIM: Doğrulama Ekranına Git
+      // 2️⃣ Verify ekranına geç
       if (mounted) {
         Navigator.push(
           context,
@@ -160,10 +167,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         );
       }
     } catch (e) {
-      // Hata mesajını temizle
-      String errorMsg = e.toString().replaceAll('Exception: ', '');
+      final errorMsg = e.toString().replaceAll('Exception: ', '');
 
-      // Eğer hala refresh token hatası geliyorsa kullanıcıya gösterme, logla.
+      // Arka plan auth hataları kullanıcıya gösterilmez
       if (errorMsg.contains("Refresh token")) {
         debugPrint("Arka plan token hatası yutuldu: $errorMsg");
       } else {
@@ -174,6 +180,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  // ---------------- UI KODLARINA DOKUNULMADI ----------------
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
@@ -224,7 +231,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           SizedBox(
             height: 50,
             child: ElevatedButton(
-              onPressed: () => _selectDateAndRegister(),
+              onPressed: _selectDateAndRegister,
               child: const Text("Kayıt Ol", style: TextStyle(fontSize: 16)),
             ),
           ),

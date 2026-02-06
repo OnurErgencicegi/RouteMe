@@ -5,10 +5,14 @@ class SupabaseAuthService {
 
   Session? get currentSession => _client.auth.currentSession;
 
-  Future<String?> get accessToken async {
+  // 🔧 async kaldırıldı
+  String? get accessToken {
     return _client.auth.currentSession?.accessToken;
   }
 
+  // --------------------------------------------------
+  // GİRİŞ
+  // --------------------------------------------------
   Future<AuthResponse> signInWithEmail(String email, String password) async {
     return await _client.auth.signInWithPassword(
       email: email,
@@ -16,6 +20,9 @@ class SupabaseAuthService {
     );
   }
 
+  // --------------------------------------------------
+  // KAYIT (OTP MAIL GÖNDERİR)
+  // --------------------------------------------------
   Future<AuthResponse> signUpWithEmail(String email, String password) async {
     return await _client.auth.signUp(
       email: email,
@@ -23,6 +30,13 @@ class SupabaseAuthService {
     );
   }
 
+  // ⚠️ NOT:
+  // verifySignupOtp ve resendSignupOtp
+  // BACKEND DOĞRULAMA KULLANIYORSAN ÇAĞRILMAMALI
+
+  // --------------------------------------------------
+  // GOOGLE LOGIN
+  // --------------------------------------------------
   Future<void> signInWithGoogle() async {
     await _client.auth.signInWithOAuth(
       OAuthProvider.google,
@@ -30,6 +44,9 @@ class SupabaseAuthService {
     );
   }
 
+  // --------------------------------------------------
+  // ÇIKIŞ
+  // --------------------------------------------------
   Future<void> signOut() async {
     await _client.auth.signOut();
   }
