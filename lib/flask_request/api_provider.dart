@@ -12,6 +12,8 @@ import 'supabase_auth_service.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 // ✅ ActivityModel (Explore ve VisitProfile için)
 import 'package:routeappyeni/social/funciton/activity_model.dart';
+// 🔔 NotificationModel
+import 'notification_model.dart';
 
 class ApiProvider {
   static final ApiProvider _instance = ApiProvider._internal();
@@ -129,7 +131,125 @@ class ApiProvider {
   }
 
   // ===========================================================================
-  // 🌍 SOCIAL ACTIONS (LIKE & COMMENT) - GÜNCELLENMİŞ KISIM
+  // 🔔 NOTIFICATION ACTIONS (YENİ)
+  // ===========================================================================
+
+  /// 📬 Bildirimleri getir
+  /// 📬 Bildirimleri getir (FİLTRELİ)
+  Future<NotificationsResponse?> getNotifications({
+    int limit = 50,
+    int offset = 0,
+    bool onlyUnread = false,
+    String filterType = 'all', // ✅ YENİ: all, follow, like, comment
+  }) async {
+    final queryParams = {
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+      'only_unread': onlyUnread.toString(),
+      'filter_type': filterType, // ✅ YENİ
+    };
+
+    final uri = Uri.parse('$baseUrl/notification/get_notifications')
+        .replace(queryParameters: queryParams);
+
+    debugPrint(
+        "📬 [NOTIFICATIONS] Fetching notifications... filter: $filterType");
+
+    try {
+      final response = await authorizedGet(uri);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final notificationsResponse = NotificationsResponse.fromJson(data);
+        debugPrint(
+            "✅ [NOTIFICATIONS] Fetched ${notificationsResponse.notifications.length} notifications");
+        return notificationsResponse;
+      } else {
+        debugPrint(
+            "❌ [NOTIFICATIONS] Failed: ${response.statusCode} - ${response.body}");
+        return null;
+      }
+    } catch (e) {
+      debugPrint("🛑 [NOTIFICATIONS] Error: $e");
+      return null;
+    }
+  }
+
+  /// ✅ Bildirimleri okundu işaretle
+  Future<bool> markNotificationsAsRead(List<String> notificationIds) async {
+    final uri = Uri.parse('$baseUrl/notification/mark_as_read');
+
+    debugPrint(
+        "✅ [NOTIFICATIONS] Marking ${notificationIds.length} notifications as read");
+
+    try {
+      final response = await authorizedPost(uri, body: {
+        "notification_ids": notificationIds,
+      });
+
+      if (response.statusCode == 200) {
+        debugPrint("✅ [NOTIFICATIONS] Marked as read successfully");
+        return true;
+      } else {
+        debugPrint("❌ [NOTIFICATIONS] Mark as read failed: ${response.body}");
+        return false;
+      }
+    } catch (e) {
+      debugPrint("🛑 [NOTIFICATIONS] Mark as read error: $e");
+      return false;
+    }
+  }
+
+  /// ✅ Tüm bildirimleri okundu işaretle
+  Future<bool> markAllNotificationsAsRead() async {
+    final uri = Uri.parse('$baseUrl/notification/mark_all_as_read');
+
+    debugPrint("✅ [NOTIFICATIONS] Marking ALL notifications as read");
+
+    try {
+      final response = await authorizedPost(uri);
+
+      if (response.statusCode == 200) {
+        debugPrint("✅ [NOTIFICATIONS] All marked as read successfully");
+        return true;
+      } else {
+        debugPrint(
+            "❌ [NOTIFICATIONS] Mark all as read failed: ${response.body}");
+        return false;
+      }
+    } catch (e) {
+      debugPrint("🛑 [NOTIFICATIONS] Mark all as read error: $e");
+      return false;
+    }
+  }
+
+  /// 📊 Okunmamış bildirim sayısını getir
+  Future<int> getUnreadNotificationCount() async {
+    final uri = Uri.parse('$baseUrl/notification/unread_count');
+
+    debugPrint("📊 [NOTIFICATIONS] Fetching unread count...");
+
+    try {
+      final response = await authorizedGet(uri);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final count = data['unread_count'] as int;
+        debugPrint("✅ [NOTIFICATIONS] Unread count: $count");
+        return count;
+      } else {
+        debugPrint(
+            "❌ [NOTIFICATIONS] Unread count failed: ${response.statusCode}");
+        return 0;
+      }
+    } catch (e) {
+      debugPrint("🛑 [NOTIFICATIONS] Unread count error: $e");
+      return 0;
+    }
+  }
+
+  // ===========================================================================
+  // 🌍 SOCIAL ACTIONS (LIKE & COMMENT)
   // ===========================================================================
 
   /// 🔄 Toggle like (Beğen/Beğenme)
@@ -189,6 +309,134 @@ class ApiProvider {
       }
     } catch (e) {
       rethrow;
+    }
+  }
+
+  // ===========================================================================
+  // 👥 FOLLOW ACTIONS
+  // ===========================================================================
+
+  /// 📤 Takip isteği gönder
+  Future<Map<String, dynamic>?> sendFollowRequest(String targetUserId) async {
+    final uri = Uri.parse('$baseUrl/send_follow_request');
+
+    debugPrint("📤 [FOLLOW] Sending follow request to: $targetUserId");
+
+    try {
+      final response = await authorizedPost(uri, body: {
+        "following_id": targetUserId,
+      });
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = jsonDecode(response.body);
+        debugPrint("✅ [FOLLOW] Request sent successfully: ${data['status']}");
+        return data;
+      } else {
+        debugPrint("❌ [FOLLOW] Request failed: ${response.body}");
+        return null;
+      }
+    } catch (e) {
+      debugPrint("❌ [FOLLOW] Error: $e");
+      return null;
+    }
+  }
+
+  /// ❌ Takipten çık / İsteği iptal et
+  Future<Map<String, dynamic>?> unfollow(String targetUserId) async {
+    final uri = Uri.parse('$baseUrl/unfollow');
+
+    debugPrint("❌ [UNFOLLOW] Unfollowing user: $targetUserId");
+
+    try {
+      final response = await authorizedPost(uri, body: {
+        "following_id": targetUserId,
+      });
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        debugPrint("✅ [UNFOLLOW] Successfully unfollowed");
+        return data;
+      } else {
+        debugPrint("❌ [UNFOLLOW] Failed: ${response.body}");
+        return null;
+      }
+    } catch (e) {
+      debugPrint("❌ [UNFOLLOW] Error: $e");
+      return null;
+    }
+  }
+
+  /// 🗑️ Bildirimi sil (takip isteğini reddetme için)
+  Future<bool> deleteNotification(String notificationId) async {
+    final uri = Uri.parse('$baseUrl/notification/delete_notification');
+
+    debugPrint("🗑️ [NOTIFICATIONS] Deleting notification: $notificationId");
+
+    try {
+      final response = await authorizedPost(uri, body: {
+        "notification_id": notificationId,
+      });
+
+      if (response.statusCode == 200) {
+        debugPrint("✅ [NOTIFICATIONS] Notification deleted successfully");
+        return true;
+      } else {
+        debugPrint("❌ [NOTIFICATIONS] Delete failed: ${response.body}");
+        return false;
+      }
+    } catch (e) {
+      debugPrint("🛑 [NOTIFICATIONS] Delete error: $e");
+      return false;
+    }
+  }
+
+  /// ✅ Takip isteğini kabul et
+  Future<Map<String, dynamic>?> acceptFollowRequest(
+      String followerUserId) async {
+    final uri = Uri.parse('$baseUrl/accept_follow_request');
+
+    debugPrint("✅ [ACCEPT] Accepting follow request from: $followerUserId");
+
+    try {
+      final response = await authorizedPost(uri, body: {
+        "follower_id": followerUserId,
+      });
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        debugPrint("✅ [ACCEPT] Request accepted successfully");
+        return data;
+      } else {
+        debugPrint("❌ [ACCEPT] Failed: ${response.body}");
+        return null;
+      }
+    } catch (e) {
+      debugPrint("❌ [ACCEPT] Error: $e");
+      return null;
+    }
+  }
+
+  /// 📊 Takip durumunu kontrol et
+  Future<String> checkFollowStatus(String targetUserId) async {
+    final uri = Uri.parse('$baseUrl/check_follow_status/$targetUserId');
+
+    debugPrint("🔍 [CHECK] Checking follow status for: $targetUserId");
+
+    try {
+      final response = await authorizedGet(uri);
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final status = data['follow_status'] ?? 'not_following';
+        debugPrint("✅ [CHECK] Follow status: $status");
+        return status;
+      } else {
+        debugPrint("❌ [CHECK] Failed: ${response.body}");
+        return 'not_following';
+      }
+    } catch (e) {
+      debugPrint("❌ [CHECK] Error: $e");
+      return 'not_following';
     }
   }
 

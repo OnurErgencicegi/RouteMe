@@ -1,12 +1,7 @@
 import 'package:flutter/material.dart';
 import '/flask_request/api_provider.dart';
-
-// --- TASARIM İÇİN GEREKLİ IMPORTLAR ---
-// Yeni oluşturduğumuz akıllı ActivityCard
 import 'package:routeappyeni/social/funciton/activity_card_module.dart';
-// Yeni oluşturduğumuz ActivityModel
 import 'activity_model.dart';
-// --------------------------------------
 
 class VisitProfileScreen extends StatefulWidget {
   final String nickName;
@@ -27,15 +22,17 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
   String _userName = 'Loading...';
   String? _profileImageUrl;
   String? _wallpaperImageUrl;
+  String? _targetUserId;
 
   List<Map<String, dynamic>> _routes = [];
-
-  // DEĞİŞİKLİK: Türü artık List<ActivityModel>
   List<ActivityModel> _activities = [];
-
   List<String> _visitedCountryIds = [];
 
   late TabController _tabController;
+
+  // Takip durumu
+  String _followStatus = 'not_following';
+  bool _isProcessing = false;
 
   @override
   void initState() {
@@ -59,29 +56,26 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           _userName = data['user_name'] ?? 'No Name';
           _profileImageUrl = data['profile_image_url'];
           _wallpaperImageUrl = data['wallpaper_image_url'];
-
           _isPrivate = data['is_private'] ?? false;
+          _followStatus = data['follow_status'] ?? 'not_following';
+          _targetUserId = data['target_user_id'];
 
           if (!_isPrivate) {
-            // Rotaları doldur
             if (data['routes'] is List) {
               _routes = List<Map<String, dynamic>>.from(data['routes']);
             }
 
-            // --- GÜNCELLEME: Aktiviteleri ActivityModel'e dönüştür ---
             if (data['recent_activities'] is List) {
               final rawList = data['recent_activities'] as List;
               _activities =
                   rawList.map((json) => ActivityModel.fromJson(json)).toList();
             }
 
-            // Ülkeleri doldur
             if (data['visited_country_ids'] is List) {
               _visitedCountryIds = List<String>.from(
                   data['visited_country_ids'].map((e) => e.toString()));
             }
           } else {
-            // Hesap gizliyse listeleri boş bırak
             _routes = [];
             _activities = [];
             _visitedCountryIds = [];
@@ -97,6 +91,164 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
         });
       }
     }
+  }
+
+  // ============================================================
+  // TAKİP İŞLEMLERİ
+  // ============================================================
+
+  Future<void> _handleFollowAction() async {
+    if (_isProcessing || _targetUserId == null) return;
+
+    setState(() {
+      _isProcessing = true;
+    });
+
+    try {
+      Map<String, dynamic>? result;
+      String originalStatus = _followStatus; // ✅ Eski durumu sakla
+
+      switch (_followStatus) {
+        case 'not_following':
+        case 'follow_back':
+          // Takip et
+          result = await _apiProvider.sendFollowRequest(_targetUserId!);
+          if (result != null) {
+            setState(() {
+              _followStatus = result?['status'] ?? 'pending';
+            });
+            _showSnackBar('Takip isteği gönderildi');
+          }
+          break;
+
+        case 'following':
+        case 'mutual':
+        case 'pending':
+          // Takipten çık veya isteği iptal et
+          result = await _apiProvider.unfollow(_targetUserId!);
+          if (result != null) {
+            setState(() {
+              _followStatus = 'not_following';
+            });
+
+            // ✅ Backend'den gelen bilgiye göre mesaj göster
+            final wasPending =
+                result['was_pending'] ?? (originalStatus == 'pending');
+            _showSnackBar(
+                wasPending ? 'Takip isteği iptal edildi' : 'Takipten çıkıldı');
+          }
+          break;
+
+        default:
+          break;
+      }
+    } catch (e) {
+      _showSnackBar('Bir hata oluştu');
+      debugPrint("Follow action error: $e");
+    } finally {
+      setState(() {
+        _isProcessing = false;
+      });
+    }
+  }
+
+  void _showSnackBar(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
+
+  void _navigateToAnotherProfile(String nickName) {
+    // Aynı kullanıcıya tıklanırsa tekrar push yapma
+    if (nickName == widget.nickName) {
+      return;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => VisitProfileScreen(nickName: nickName),
+      ),
+    );
+  }
+
+  // ============================================================
+  // UI HELPERS
+  // ============================================================
+
+  Widget _buildFollowButton() {
+    if (_followStatus == 'self') {
+      // Kendi profilimiz
+      return const SizedBox.shrink();
+    }
+
+    String buttonText;
+    Color buttonColor;
+    IconData buttonIcon;
+
+    switch (_followStatus) {
+      case 'not_following':
+        buttonText = 'Takip Et';
+        buttonColor = Colors.deepPurple;
+        buttonIcon = Icons.person_add;
+        break;
+
+      case 'follow_back':
+        buttonText = 'Sende Takip Et';
+        buttonColor = Colors.deepPurple;
+        buttonIcon = Icons.person_add;
+        break;
+
+      case 'pending':
+        buttonText = 'İstek Gönderildi';
+        buttonColor = Colors.grey;
+        buttonIcon = Icons.schedule;
+        break;
+
+      case 'following':
+        buttonText = 'Takip Ediliyor';
+        buttonColor = Colors.grey.shade400;
+        buttonIcon = Icons.check;
+        break;
+
+      case 'mutual':
+        buttonText = 'Arkadaş';
+        buttonColor = Colors.deepPurple.shade300;
+        buttonIcon = Icons.people;
+        break;
+
+      default:
+        buttonText = 'Takip Et';
+        buttonColor = Colors.deepPurple;
+        buttonIcon = Icons.person_add;
+    }
+
+    return ElevatedButton.icon(
+      onPressed: _isProcessing ? null : _handleFollowAction,
+      icon: _isProcessing
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            )
+          : Icon(buttonIcon, size: 18),
+      label: Text(buttonText),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: buttonColor,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+      ),
+    );
   }
 
   @override
@@ -117,7 +269,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           flexibleSpace: Stack(
             clipBehavior: Clip.none,
             children: [
-              // --- WALLPAPER ---
+              // WALLPAPER
               Container(
                 height: wallpaperHeight + 50,
                 width: screenWidth,
@@ -133,7 +285,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                       )
                     : BoxDecoration(color: Colors.grey[300]),
               ),
-              // --- PROFIL FOTOĞRAFI ---
+              // PROFİL FOTOĞRAFI
               Positioned(
                 left: 16,
                 bottom: -20,
@@ -154,7 +306,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                   ),
                 ),
               ),
-              // --- KULLANICI ADI ---
+              // KULLANICI ADI
               Positioned(
                 left: 130,
                 bottom: 20,
@@ -167,6 +319,12 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                     shadows: [Shadow(blurRadius: 5, color: Colors.black54)],
                   ),
                 ),
+              ),
+              // TAKİP BUTONU
+              Positioned(
+                right: 16,
+                bottom: 5,
+                child: _buildFollowButton(),
               ),
             ],
           ),
@@ -196,9 +354,14 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
             ),
             const SizedBox(height: 8),
             Text(
-              "Follow this user to see their photos and videos.",
+              _followStatus == 'pending'
+                  ? "You've requested to follow this account."
+                  : "Follow this user to see their photos and videos.",
               style: TextStyle(color: Colors.grey[500]),
-            )
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 24),
+            _buildFollowButton(),
           ],
         ),
       );
@@ -209,7 +372,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
         const SizedBox(height: 25),
         _buildFlagsRow(),
 
-        // --- TAB BAR ---
+        // TAB BAR
         TabBar(
           controller: _tabController,
           tabs: const [
@@ -221,7 +384,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           unselectedLabelColor: Colors.grey,
         ),
 
-        // --- TAB İÇERİKLERİ ---
+        // TAB İÇERİKLERİ
         Expanded(
           child: TabBarView(
             controller: _tabController,
@@ -263,9 +426,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
             trailing: const Icon(Icons.arrow_forward_ios,
                 size: 16, color: Colors.grey),
             onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text("${route['route_name']} opening...")),
-              );
+              _showSnackBar("${route['route_name']} opening...");
             },
           ),
         );
@@ -273,7 +434,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     );
   }
 
-  // --- GÜNCELLEME: Akıllı ActivityCard Kullanımı ---
   Widget _buildActivitiesList() {
     if (_activities.isEmpty) {
       return const Center(child: Text("No activities yet."));
@@ -284,11 +444,13 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       itemCount: _activities.length,
       itemBuilder: (context, index) {
         return ActivityCard(
-          // Sadece Modeli veriyoruz, gerisini o hallediyor
           activity: _activities[index],
-
-          // Zaten profildeyiz, isme tıklayınca bir şey yapmasın
+          // Post sahibine tıklanınca - boş fonksiyon (kendi profilinde zaten)
           onUserTap: () {},
+          // Yorumlardaki kullanıcılara tıklanınca
+          onCommentUserTap: (String nickName) {
+            _navigateToAnotherProfile(nickName);
+          },
         );
       },
     );

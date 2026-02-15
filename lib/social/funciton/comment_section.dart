@@ -5,10 +5,14 @@ class CommentSection extends StatefulWidget {
   final List<Comment> comments;
   final Function(String text, String? parentId) onCommentSubmitted;
 
+  // ✅ YENİ: Yorumdaki kullanıcıya tıklandığında çağrılacak callback
+  final void Function(String nickName)? onUserTap;
+
   const CommentSection({
     Key? key,
     required this.comments,
     required this.onCommentSubmitted,
+    this.onUserTap,
   }) : super(key: key);
 
   @override
@@ -93,6 +97,7 @@ class _CommentSectionState extends State<CommentSection> {
         comment: root,
         isReply: false,
         onReplyPressed: _handleReplyPressed,
+        onUserTap: widget.onUserTap, // ✅ YENİ: Callback iletiliyor
       ));
 
       if (replies.containsKey(root.id)) {
@@ -105,6 +110,7 @@ class _CommentSectionState extends State<CommentSection> {
             comment: rootReplies[j],
             isReply: true,
             onReplyPressed: _handleReplyPressed,
+            onUserTap: widget.onUserTap, // ✅ YENİ: Callback iletiliyor
           ));
         }
 
@@ -383,11 +389,13 @@ class _CommentItem extends StatelessWidget {
   final Comment comment;
   final bool isReply;
   final Function(String id, String name) onReplyPressed;
+  final void Function(String nickName)? onUserTap; // ✅ YENİ
 
   const _CommentItem({
     required this.comment,
     required this.isReply,
     required this.onReplyPressed,
+    this.onUserTap, // ✅ YENİ
   });
 
   @override
@@ -404,26 +412,36 @@ class _CommentItem extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: pfpSize,
-                height: pfpSize,
-                margin: const EdgeInsets.only(right: 10, top: 4),
-                child: ClipOval(
-                  child: (comment.pfpImageUrl.isNotEmpty)
-                      ? Image.network(
-                          comment.pfpImageUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (ctx, err, stack) => Container(
+              // ✅ Avatar - Tıklanabilir
+              GestureDetector(
+                onTap: () {
+                  if (onUserTap != null &&
+                      comment.nickName.isNotEmpty &&
+                      comment.nickName != 'Unknown') {
+                    onUserTap!(comment.nickName);
+                  }
+                },
+                child: Container(
+                  width: pfpSize,
+                  height: pfpSize,
+                  margin: const EdgeInsets.only(right: 10, top: 4),
+                  child: ClipOval(
+                    child: (comment.pfpImageUrl.isNotEmpty)
+                        ? Image.network(
+                            comment.pfpImageUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (ctx, err, stack) => Container(
+                              color: Colors.grey[200],
+                              child: Icon(Icons.person,
+                                  color: Colors.grey, size: pfpSize * 0.7),
+                            ),
+                          )
+                        : Container(
                             color: Colors.grey[200],
                             child: Icon(Icons.person,
                                 color: Colors.grey, size: pfpSize * 0.7),
                           ),
-                        )
-                      : Container(
-                          color: Colors.grey[200],
-                          child: Icon(Icons.person,
-                              color: Colors.grey, size: pfpSize * 0.7),
-                        ),
+                  ),
                 ),
               ),
               Expanded(
@@ -432,12 +450,23 @@ class _CommentItem extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          comment.nickName,
-                          style: const TextStyle(
+                        // ✅ Nickname - Tıklanabilir
+                        GestureDetector(
+                          onTap: () {
+                            if (onUserTap != null &&
+                                comment.nickName.isNotEmpty &&
+                                comment.nickName != 'Unknown') {
+                              onUserTap!(comment.nickName);
+                            }
+                          },
+                          child: Text(
+                            comment.nickName,
+                            style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 13,
-                              color: Colors.black87),
+                              color: Colors.deepPurple, // Tıklanabilir görünüm
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 6),
                         if (comment.createdAt.isNotEmpty)

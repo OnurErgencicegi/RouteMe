@@ -15,10 +15,14 @@ class ActivityCard extends StatefulWidget {
   // Opsiyonel: Karta tıklandığında ne olacağını dışarıdan belirleyebiliriz
   final VoidCallback? onUserTap;
 
+  // ✅ YENİ: Yorumlardaki kullanıcılara tıklandığında
+  final void Function(String nickName)? onCommentUserTap;
+
   const ActivityCard({
     Key? key,
     required this.activity,
     this.onUserTap,
+    this.onCommentUserTap,
   }) : super(key: key);
 
   @override
@@ -157,9 +161,11 @@ class _ActivityCardState extends State<ActivityCard> {
                 ],
               ),
             ),
+            // ✅ YENİ: onCommentUserTap callback'ini CommentSection'a iletiyoruz
             CommentSection(
               comments: _comments,
               onCommentSubmitted: _addComment,
+              onUserTap: widget.onCommentUserTap, // 👈 YENİ
             ),
           ],
         ),

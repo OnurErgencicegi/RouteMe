@@ -39,6 +39,7 @@ dependencies:
   
   # --- Utils ---
   intl: ^0.18.1
+  timeago: ^3.5.0
   path_provider: ^2.1.2
   path: ^1.9.1
   permission_handler: ^11.4.0

@@ -117,7 +117,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
     }
   }
 
-  // --- VERIFY ---
+// --- VERIFY FONKSİYONU (DÜZELTİLMİŞ) ---
   Future<void> _verify() async {
     final code = _codeController.text.trim();
     if (code.length < 6) return;
@@ -126,6 +126,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
 
     try {
       // 1️⃣ BACKEND DOĞRULAMA
+      debugPrint("🟡 Backend'e verification request gönderiliyor...");
       final data = await _apiProvider.verifyEmailCode(
         email: widget.email,
         code: code,
@@ -136,19 +137,51 @@ class _VerifyScreenState extends State<VerifyScreen> {
       final profile = data['profile'];
       final sessionData = data['session'];
 
-      // 2️⃣ SUPABASE SDK SESSION KUR
-      try {
-        if (sessionData != null && sessionData['refresh_token'] != null) {
-          final refreshToken = sessionData['refresh_token'];
+      debugPrint("✅ Backend yanıt verdi: ${data['message']}");
 
-          // SecureStorage otomatik devrede
-          await Supabase.instance.client.auth.setSession(refreshToken);
-          debugPrint("✅ Supabase session başarıyla kuruldu.");
-        } else {
-          throw Exception("Backend refresh token döndürmedi.");
+      // 2️⃣ SESSION KONTROLÜ
+      if (sessionData == null || sessionData['refresh_token'] == null) {
+        throw Exception("Backend session döndürmedi.");
+      }
+
+      // 3️⃣ SUPABASE SESSION KURULUMU
+      try {
+        final refreshToken = sessionData['refresh_token'];
+
+        debugPrint("🟡 Supabase session kuruluyor...");
+        await Supabase.instance.client.auth.setSession(refreshToken);
+        debugPrint("✅ Supabase session başarıyla kuruldu.");
+
+        // 4️⃣ LOCAL SESSION (KOZMETİK)
+        if (profile != null) {
+          UserSession().saveSession(
+            id: profile['user_id'],
+            nick: profile['nick_name'] ?? widget.nickname,
+            pfp: profile['pfp_image_url'] ?? "",
+          );
+          debugPrint("✅ Local session kaydedildi.");
         }
-      } catch (e) {
-        debugPrint("🛑 Supabase session hatası: $e");
+
+        // 5️⃣ BAŞARI MESAJI
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text("Doğrulama başarılı! Giriş yapılıyor..."),
+              backgroundColor: Colors.green,
+              duration: Duration(seconds: 2),
+            ),
+          );
+
+          // 6️⃣ GERİ DÖN (Auth Listener devreye girer)
+          await Future.delayed(const Duration(milliseconds: 500));
+          if (mounted) {
+            Navigator.pop(context);
+            widget.onVerificationSuccess();
+          }
+        }
+      } catch (supabaseError) {
+        // Supabase session hatası
+        debugPrint("🛑 Supabase session hatası: $supabaseError");
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -160,37 +193,12 @@ class _VerifyScreenState extends State<VerifyScreen> {
             ),
           );
 
-          // Kullanıcıyı geri alıyoruz (login/register tarafı devam etsin)
           Navigator.pop(context);
-          return;
         }
       }
-
-      // 3️⃣ LOCAL (KOZMETİK) SESSION
-      if (profile != null) {
-        UserSession().saveSession(
-          nick: profile['nick_name'] ?? widget.nickname,
-          pfp: profile['profile_image_url'] ?? "",
-        );
-      }
-
-      // 4️⃣ BAŞARI
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text("Doğrulama ve giriş başarılı!"),
-            backgroundColor: Colors.green,
-          ),
-        );
-
-        // ⚠️ SADECE POP YAPIYORUZ
-        // Geri kalan navigation zaten LoginScreen / main.dart auth listener'da
-        Navigator.pop(context);
-
-        // İstersen bu callback kalabilir (mevcut sisteminle uyumlu)
-        widget.onVerificationSuccess();
-      }
     } catch (e) {
+      debugPrint("❌ Verification hatası: $e");
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 
 // ❌ Supabase auth register ekranında GEREKSİZ
@@ -52,17 +53,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   // ------------------------------------------------------------------
   // 🧹 ZOMBİ SESSION TEMİZLİĞİ (SADECE LOCAL)
   // ------------------------------------------------------------------
+// Register'da ghost session temizliğini güçlendir
   Future<void> _clearGhostSession() async {
     try {
-      // ❌ Server-side signOut KALDIRILDI
-      // await Supabase.instance.client.auth.signOut();
-
-      // ✅ Sadece bizim local kutu temizlenir
+      // Sadece local temizlik (server-side signOut yok)
       UserSession().clearSession();
 
-      debugPrint("🧹 Register öncesi local session temizlendi.");
+      // Secure storage'ı da temizle
+      const storage = FlutterSecureStorage();
+      await storage.delete(key: 'SUPABASE_SESSION');
+
+      debugPrint("🧹 Register öncesi tam temizlik yapıldı.");
     } catch (e) {
-      debugPrint("Temizlik sırasında önemsiz hata: $e");
+      debugPrint("⚠️ Temizlik sırasında hata (görmezden gelindi): $e");
     }
   }
 

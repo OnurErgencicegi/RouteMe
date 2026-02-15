@@ -21,6 +21,9 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 // ✅ Secure Storage
 import 'auth/secure_storage.dart';
+
+// ✅ Custom Header
+import 'social/custom_header.dart';
 // -----------------------------------------------------------
 
 Future<void> main() async {
@@ -125,13 +128,13 @@ class _MyAppState extends State<MyApp> {
           await _initializeUserSession();
         }
 
-        if (!mounted) return; // 🔁 REFACTOR: mounted guard netleştirildi
+        if (!mounted) return;
         setState(() {
           _isLoggedIn = true;
           _isLoading = false;
         });
       } else {
-        if (!mounted) return; // 🔁 REFACTOR
+        if (!mounted) return;
         setState(() {
           _isLoggedIn = false;
           _isLoading = false;
@@ -172,6 +175,10 @@ class _MyAppState extends State<MyApp> {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        primarySwatch: Colors.blue,
+        useMaterial3: true,
+      ),
       home: _isLoggedIn ? const HomeScreen() : const LoginScreen(),
     );
   }
@@ -187,6 +194,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
 
+  // Sayfalar listesi
   static const List<Widget> _screens = [
     Home(),
     Explore(),
@@ -195,26 +203,109 @@ class _HomeScreenState extends State<HomeScreen> {
     ProfileScreen(),
   ];
 
+  // Header gösterilecek sayfaların index'leri
+  static const List<int> _pagesWithHeader = [0, 1]; // Home ve Explore
+
   void _onItemTapped(int index) {
     setState(() => _selectedIndex = index);
   }
 
+  // Header title'ları
+  String _getHeaderTitle() {
+    switch (_selectedIndex) {
+      case 0:
+        return 'Ana Sayfa';
+      case 1:
+        return 'Keşfet';
+      default:
+        return 'RouteApp';
+    }
+  }
+
+  // Arama fonksiyonu
+  void _handleSearch(String query) {
+    debugPrint('Arama: $query');
+    // TODO: Arama mantığını implement edin
+  }
+
+  // Bildirim fonksiyonu
+  void _handleNotifications() {
+    // CustomHeader içinde zaten modal gösteriliyor
+    // Ek bir şey yapmaya gerek yok
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Header'ı gösterilmeli mi?
+    final bool shouldShowHeader = _pagesWithHeader.contains(_selectedIndex);
+
     return Scaffold(
-      body: _screens[_selectedIndex],
-      bottomNavigationBar: BottomNavigationBar(
+      body: Column(
+        children: [
+          // ✅ Conditional Header - Sadece Home ve Explore'da göster
+          if (shouldShowHeader)
+            CustomHeader(
+              title: _getHeaderTitle(),
+              onSearch: _handleSearch,
+              onNotificationTap: _handleNotifications,
+            ),
+
+          // ✅ Sayfa içeriği
+          Expanded(
+            child: _screens[_selectedIndex],
+          ),
+        ],
+      ),
+      bottomNavigationBar: _buildBottomNavBar(),
+    );
+  }
+
+  Widget _buildBottomNavBar() {
+    return Container(
+      decoration: BoxDecoration(
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.1),
+            blurRadius: 10,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onItemTapped,
-        selectedItemColor: Colors.blue,
-        unselectedItemColor: Colors.grey,
+        type: BottomNavigationBarType.fixed,
+        selectedItemColor: Colors.blue.shade700,
+        unselectedItemColor: Colors.grey.shade600,
+        selectedFontSize: 12,
+        unselectedFontSize: 11,
+        elevation: 0,
         items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.home), label: 'Home'),
-          BottomNavigationBarItem(icon: Icon(Icons.explore), label: 'Explore'),
           BottomNavigationBarItem(
-              icon: Icon(Icons.add_location), label: 'Create Route'),
-          BottomNavigationBarItem(icon: Icon(Icons.map), label: 'Map'),
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
+            icon: Icon(Icons.home_outlined),
+            activeIcon: Icon(Icons.home),
+            label: 'Ana Sayfa',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.explore_outlined),
+            activeIcon: Icon(Icons.explore),
+            label: 'Keşfet',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.add_location_outlined),
+            activeIcon: Icon(Icons.add_location),
+            label: 'Rota Ekle',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.map_outlined),
+            activeIcon: Icon(Icons.map),
+            label: 'Harita',
+          ),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.person_outline),
+            activeIcon: Icon(Icons.person),
+            label: 'Profil',
+          ),
         ],
       ),
     );

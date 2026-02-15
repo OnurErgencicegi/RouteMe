@@ -13,7 +13,6 @@ class Explore extends StatefulWidget {
 }
 
 class _ExplorePageState extends State<Explore> {
-  // DEĞİŞİKLİK: Türü List<ActivityModel> oldu
   late Future<List<ActivityModel>> _activitiesFuture;
   List<ActivityModel> activities = [];
 
@@ -24,10 +23,6 @@ class _ExplorePageState extends State<Explore> {
   }
 
   void _loadActivities() {
-    // ApiProvider'ın dönüş tipini List<ActivityModel> olarak güncellediğinizi varsayıyorum.
-    // Eğer ApiProvider hala Map dönüyorsa, burada dönüşüm yapmalıyız.
-    // Ancak en temiz yöntem ApiProvider'ı güncellemektir.
-    // Şimdilik ApiProvider'ın List<ActivityModel> döndüğünü varsayarak yazıyorum.
     _activitiesFuture = ApiProvider().fetchExploreFeed();
 
     _activitiesFuture.then((data) {
@@ -55,43 +50,108 @@ class _ExplorePageState extends State<Explore> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Explore Feed'), centerTitle: true),
-      body: FutureBuilder<List<ActivityModel>>(
+    // ✅ AppBar kaldırıldı - header main.dart'ta yönetiliyor
+    return Container(
+      color: Colors.grey.shade50,
+      child: FutureBuilder<List<ActivityModel>>(
         future: _activitiesFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
           if (snapshot.hasError) {
-            return Center(child: Text('Hata: ${snapshot.error}'));
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: 60,
+                    color: Colors.red.shade300,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Hata: ${snapshot.error}',
+                    style: const TextStyle(fontSize: 16),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: _handleRefresh,
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Tekrar Dene'),
+                  ),
+                ],
+              ),
+            );
           }
           if (activities.isEmpty) {
-            return const Center(child: Text('Aktivite bulunamadı.'));
+            return Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.explore_off,
+                    size: 80,
+                    color: Colors.grey.shade400,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Henüz aktivite yok',
+                    style: TextStyle(
+                      fontSize: 18,
+                      color: Colors.grey.shade600,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'İlk aktiviteyi paylaşan siz olun!',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.grey.shade500,
+                    ),
+                  ),
+                ],
+              ),
+            );
           }
 
           // RefreshIndicator ile kullanıcı çekip yenileyebilir
           return RefreshIndicator(
             onRefresh: _handleRefresh,
+            color: Colors.blue,
             child: ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               itemCount: activities.length,
               itemBuilder: (context, index) {
                 final activity = activities[index];
 
-                return ActivityCard(
-                  // Sadece modeli veriyoruz, gerisini kart hallediyor
-                  activity: activity,
-
-                  // Kullanıcı profiline dokunma
-                  onUserTap: () {
-                    // Model kullandığımız için null check daha güvenli ve kolay
-                    if (activity.nickName.isNotEmpty &&
-                        activity.nickName != 'Unknown') {
-                      _navigateToUserProfile(activity.nickName);
-                    } else {
-                      debugPrint("Hata: Nickname boş.");
-                    }
-                  },
+                return Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: ActivityCard(
+                    activity: activity,
+                    // Post sahibine tıklanınca
+                    onUserTap: () {
+                      if (activity.nickName.isNotEmpty &&
+                          activity.nickName != 'Unknown') {
+                        _navigateToUserProfile(activity.nickName);
+                      } else {
+                        debugPrint("Hata: Nickname boş.");
+                      }
+                    },
+                    // ✅ YENİ: Yorumlardaki kullanıcılara tıklanınca
+                    onCommentUserTap: (String nickName) {
+                      if (nickName.isNotEmpty && nickName != 'Unknown') {
+                        _navigateToUserProfile(nickName);
+                      } else {
+                        debugPrint("Hata: Yorum sahibi nickname boş.");
+                      }
+                    },
+                  ),
                 );
               },
             ),
