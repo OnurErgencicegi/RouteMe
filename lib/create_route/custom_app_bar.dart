@@ -34,6 +34,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
           onChanged: (selectedCity) {
             if (selectedCity != null) {
               globalCityId = cityNameToId[selectedCity]!;
+              
               onCityChanged(); // 📢 Sayfa dışarıdan yenilensin
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(

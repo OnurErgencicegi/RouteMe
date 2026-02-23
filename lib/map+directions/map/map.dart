@@ -5,6 +5,7 @@ import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:routeappyeni/globals.dart';
 
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
@@ -79,6 +80,16 @@ class _MapScreenState extends State<MapScreen> {
   // 🔥 Loglu Marker Tıklama Fonksiyonu
   void _handleMarkerTap(Map<String, dynamic> locationData) {
     debugPrint("🔘 [EVENT] Marker Tıklandı: ${locationData['name']}");
+
+    // ✅ DEBUG: locationData'yı TAM OLARAK kontrol et
+    debugPrint("🔍 [DEBUG] locationData FULL: $locationData");
+    debugPrint("🔍 [DEBUG] Keys: ${locationData.keys}");
+    debugPrint("🔍 [DEBUG] coord_id: ${locationData['coord_id']}");
+    debugPrint("🔍 [DEBUG] id: ${locationData['id']}");
+    if (locationData['id'] != null) {
+      debugPrint("🔍 [DEBUG] id type: ${locationData['id'].runtimeType}");
+    }
+
     _lastMarkerTapTime = DateTime.now();
 
     setState(() {
@@ -87,6 +98,35 @@ class _MapScreenState extends State<MapScreen> {
     });
 
     debugPrint("✅ [STATE] Slider Durumu: AÇIK ($_isSliderVisible)");
+  }
+
+  // ✅ Helper: coordId'yi güvenli şekilde parse et
+  int _parseCoordId(Map<String, dynamic>? location) {
+    if (location == null) return 0;
+
+    // Önce coord_id dene
+    var value = location['coord_id'] ?? location['id'];
+
+    debugPrint("🔍 [PARSE] Raw value: $value (${value.runtimeType})");
+
+    if (value == null) {
+      debugPrint("❌ [PARSE] Value is null!");
+      return 0;
+    }
+
+    if (value is int) {
+      debugPrint("✅ [PARSE] Already int: $value");
+      return value;
+    }
+
+    if (value is String) {
+      final parsed = int.tryParse(value) ?? 0;
+      debugPrint("✅ [PARSE] Parsed from string: $parsed");
+      return parsed;
+    }
+
+    debugPrint("❌ [PARSE] Unknown type, returning 0");
+    return 0;
   }
 
   Future<void> _initAsync() async {
@@ -98,7 +138,7 @@ class _MapScreenState extends State<MapScreen> {
     await CustomMarkers.loadIcons();
     debugPrint("✅ Marker ikonları kontrol edildi.");
 
-    cityId = await _getCityIdFromCurrentLocation();
+    cityId = globalCityId ?? 1;
 
     if (widget.routeId != null) {
       await loadRoute(
@@ -126,7 +166,6 @@ class _MapScreenState extends State<MapScreen> {
           );
           setState(() => _isLoading = false);
         },
-        // 🔥 loadRoute'a _handleMarkerTap'i veriyoruz
         onMarkerClick: _handleMarkerTap,
       );
     } else {
@@ -202,36 +241,13 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<int> _getCityIdFromCurrentLocation() async {
-    try {
-      final position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high);
-      final placemarks = await placemarkFromCoordinates(
-        position.latitude,
-        position.longitude,
-      );
-
-      if (placemarks.isNotEmpty) {
-        final cityName = placemarks.first.locality?.toLowerCase() ?? '';
-        final matchedEntry = cityNameToId.entries.firstWhere(
-          (entry) => cityName.contains(entry.key),
-          orElse: () => const MapEntry('istanbul', 1),
-        );
-        return matchedEntry.value;
-      }
-      return 1;
-    } catch (e) {
-      return 1;
-    }
-  }
-
   final Map<int, List<Map<String, dynamic>>> _cityCoordsCache = {};
 
   Set<Marker> _createMarkers(List<Map<String, dynamic>> locations) {
     return MarkerHelper.createMarkers(
       locations,
       _cachedLocations,
-      _handleMarkerTap, // Map üzerindeki pinler için de aynı handler
+      _handleMarkerTap,
       setState,
     );
   }
@@ -390,9 +406,7 @@ class _MapScreenState extends State<MapScreen> {
               onMapCreated: (GoogleMapController controller) {
                 _googleMapController = controller;
               },
-              // 🔥 GÜNCEL ONTAP MANTIĞI
               onTap: (_) {
-                // Zaman Kilidi Kontrolü
                 if (_lastMarkerTapTime != null &&
                     DateTime.now().difference(_lastMarkerTapTime!) <
                         const Duration(milliseconds: 500)) {
@@ -456,7 +470,6 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-          // 🔥 ROTA LİSTESİ: Slider KAPALIYSA göster
           if (_isRouteVisible && !_isSliderVisible)
             Positioned(
               bottom: 0,
@@ -480,32 +493,29 @@ class _MapScreenState extends State<MapScreen> {
               ),
             ),
 
-          // 🔥 SLIDER WIDGET: Slider AÇIKSA göster
+          // ✅ SLIDER WIDGET (DEBUG + TYPE SAFETY)
           if (_isSliderVisible && _selectedLocation != null)
-            Positioned(
-              bottom: 0,
-              left: MediaQuery.of(context).size.width * 0.07,
-              top: 10,
-              right: 0,
-              child: SliderWidget(
-                isOpen: _isSliderVisible,
-                title: _selectedLocation?['name'] ?? "Bilinmeyen Konum",
-                activities: const ["Aktiviteler yükleniyor..."],
-                onClose: () {
-                  debugPrint("⬇️ [EVENT] Slider kapatma butonuna basıldı.");
-                  setState(() {
-                    _isSliderVisible = false;
-                    _selectedLocation = null;
-                  });
-                  debugPrint(
-                      "❌ [STATE] Slider Durumu: KAPALI ($_isSliderVisible)");
-                },
-                description: _selectedLocation?['description'] ??
-                    "Bu konum hakkında detaylı bilgi bulunmuyor.",
-                imageUrl: _selectedLocation?['imageUrl'] ??
-                    'lib/assets/defaultIcon.png',
-                onShareActivity: _onShareActivityPressed,
-              ),
+            Builder(
+              builder: (context) {
+                final coordId = _parseCoordId(_selectedLocation);
+                debugPrint("🎯 [SLIDER CALL] Final coordId: $coordId");
+
+                return SliderWidget(
+                  isOpen: _isSliderVisible,
+                  coordId: coordId,
+                  title: _selectedLocation?['name'] ?? "Bilinmeyen Konum",
+                  imageUrl: _selectedLocation?['imageUrl'] ??
+                      'lib/assets/defaultIcon.png',
+                  onClose: () {
+                    debugPrint("⬇️ [EVENT] Slider kapatma butonuna basıldı.");
+                    setState(() {
+                      _isSliderVisible = false;
+                      _selectedLocation = null;
+                    });
+                  },
+                  onShareActivity: _onShareActivityPressed,
+                );
+              },
             ),
         ],
       ),

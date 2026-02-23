@@ -1,4 +1,4 @@
-// lib/social/funciton/activity_card_module.dart
+// lib/social/function/activity_card_optimized.dart
 
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -8,17 +8,12 @@ import 'package:routeappyeni/social/funciton/comment_section.dart';
 import '/flask_request/api_provider.dart';
 import 'package:routeappyeni/auth/user_session.dart';
 
-class ActivityCard extends StatefulWidget {
-  // Sadece MODEL alıyoruz. Map yok.
+class ActivityCardOptimized extends StatefulWidget {
   final ActivityModel activity;
-
-  // Opsiyonel: Karta tıklandığında ne olacağını dışarıdan belirleyebiliriz
   final VoidCallback? onUserTap;
-
-  // ✅ YENİ: Yorumlardaki kullanıcılara tıklandığında
   final void Function(String nickName)? onCommentUserTap;
 
-  const ActivityCard({
+  const ActivityCardOptimized({
     Key? key,
     required this.activity,
     this.onUserTap,
@@ -26,54 +21,101 @@ class ActivityCard extends StatefulWidget {
   }) : super(key: key);
 
   @override
-  State<ActivityCard> createState() => _ActivityCardState();
+  State<ActivityCardOptimized> createState() => _ActivityCardOptimizedState();
 }
 
-class _ActivityCardState extends State<ActivityCard> {
+class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   late List<Comment> _comments;
   late bool _isLiked;
   late int _likesCount;
+  late int _commentCount;
+
   bool _likeLock = false;
+
+  bool _commentsExpanded = false;
+  bool _commentsLoading = false;
+  bool _commentsLoaded = false;
 
   @override
   void initState() {
     super.initState();
-    // Modelden gelen verileri yerel state'e alıyoruz
-    _comments = List.from(widget.activity.comments);
+    _comments = [];
     _isLiked = widget.activity.isLikedByMe;
     _likesCount = widget.activity.likesCount;
+    _commentCount = widget.activity.commentCount;
   }
 
-  // 🔥 EKLENEN KISIM: Veri güncellendiğinde (Refresh yapınca) burası çalışır
   @override
-  void didUpdateWidget(covariant ActivityCard oldWidget) {
+  void didUpdateWidget(covariant ActivityCardOptimized oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Eğer üst katmandan gelen activity verisi değiştiyse, yerel state'i güncelle
     if (widget.activity != oldWidget.activity) {
       setState(() {
         _isLiked = widget.activity.isLikedByMe;
         _likesCount = widget.activity.likesCount;
-        _comments = List.from(widget.activity.comments);
+        _commentCount = widget.activity.commentCount;
+
+        if (widget.activity.id != oldWidget.activity.id) {
+          _comments = [];
+          _commentsLoaded = false;
+          _commentsExpanded = false;
+        }
       });
     }
   }
 
-  // --- ACTIONS ---
+  // ============================================================
+  // 🚀 LAZY LOAD COMMENTS
+  // ============================================================
+
+  Future<void> _loadComments() async {
+    if (_commentsLoaded || _commentsLoading) return;
+
+    setState(() => _commentsLoading = true);
+
+    try {
+      final response = await ApiProvider().getComments(widget.activity.id);
+
+      if (response != null && mounted) {
+        setState(() {
+          _comments = response;
+          _commentsLoaded = true;
+        });
+      }
+    } catch (e) {
+      debugPrint("❌ Comment loading error: $e");
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Yorumlar yüklenemedi")),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _commentsLoading = false);
+      }
+    }
+  }
+
+  void _toggleComments() {
+    setState(() {
+      _commentsExpanded = !_commentsExpanded;
+    });
+
+    if (_commentsExpanded && !_commentsLoaded) {
+      _loadComments();
+    }
+  }
+
+  // ============================================================
+  // LIKE ACTION (Optimistic UI)
+  // ============================================================
 
   Future<void> _toggleLike() async {
-    if (_likeLock) return;
-
-    // 🔥 GÜVENLİK KONTROLÜ: ID 0 ise işlem yapma
-    if (widget.activity.id == 0) {
-      debugPrint("⚠️ Activity ID 0, like işlemi iptal edildi.");
-      return;
-    }
+    if (_likeLock || widget.activity.id == 0) return;
 
     setState(() => _likeLock = true);
 
     final previousState = _isLiked;
 
-    // Optimistik UI: Önce arayüzü güncelle
     setState(() {
       _isLiked = !_isLiked;
       _likesCount += _isLiked ? 1 : -1;
@@ -81,20 +123,25 @@ class _ActivityCardState extends State<ActivityCard> {
 
     try {
       await ApiProvider().toggleLike(widget.activity.id);
-      // Modeli de güncelleyelim ki sayfa değişip geri gelirse tutarlı olsun
       widget.activity.isLikedByMe = _isLiked;
     } catch (e) {
-      // Hata olursa geri al
       setState(() {
         _isLiked = previousState;
         _likesCount += _isLiked ? 1 : -1;
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text("Hata: $e")));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Hata: $e")),
+        );
+      }
     } finally {
       if (mounted) setState(() => _likeLock = false);
     }
   }
+
+  // ============================================================
+  // ADD COMMENT
+  // ============================================================
 
   Future<void> _addComment(String text, String? parentId) async {
     try {
@@ -116,19 +163,26 @@ class _ActivityCardState extends State<ActivityCard> {
           parentId: parentId,
           createdAt: "Şimdi",
         ));
+        _commentCount += 1;
       });
     } catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text("Yorum eklenemedi")));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("Yorum eklenemedi")),
+        );
+      }
     }
   }
 
-  // --- UI ---
+  // ============================================================
+  // UI BUILD
+  // ============================================================
 
   @override
   Widget build(BuildContext context) {
-    // Resim yoksa gösterme
-    if (widget.activity.postImage.isEmpty) return const SizedBox.shrink();
+    // ✅ postImage da postCaption da boşsa kart render etme
+    final bool hasImage = widget.activity.postImage.isNotEmpty;
+    final bool hasCaption = widget.activity.postCaption.isNotEmpty;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
@@ -141,13 +195,20 @@ class _ActivityCardState extends State<ActivityCard> {
           children: [
             _buildHeader(),
             const SizedBox(height: 12),
-            _buildPostImage(),
-            if (widget.activity.postCaption.isNotEmpty)
+
+            // ✅ postImage varsa göster, yoksa atla
+            if (hasImage) _buildPostImage(),
+
+            // ✅ postCaption varsa göster (zaten conditional'dı, korundu)
+            if (hasCaption)
               Padding(
-                padding: const EdgeInsets.only(top: 10.0),
-                child: Text(widget.activity.postCaption,
-                    style: const TextStyle(fontSize: 15, height: 1.4)),
+                padding: EdgeInsets.only(top: hasImage ? 10.0 : 0),
+                child: Text(
+                  widget.activity.postCaption,
+                  style: const TextStyle(fontSize: 15, height: 1.4),
+                ),
               ),
+
             const SizedBox(height: 12),
             const Divider(height: 1),
             Padding(
@@ -157,16 +218,12 @@ class _ActivityCardState extends State<ActivityCard> {
                 children: [
                   _buildLikeButton(),
                   const SizedBox(width: 20),
-                  _buildCommentIndicator(),
+                  _buildCommentButton(),
                 ],
               ),
             ),
-            // ✅ YENİ: onCommentUserTap callback'ini CommentSection'a iletiyoruz
-            CommentSection(
-              comments: _comments,
-              onCommentSubmitted: _addComment,
-              onUserTap: widget.onCommentUserTap, // 👈 YENİ
-            ),
+
+            if (_commentsExpanded) _buildCommentsSection(),
           ],
         ),
       ),
@@ -182,13 +239,15 @@ class _ActivityCardState extends State<ActivityCard> {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.grey.shade200)),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.grey.shade200),
+            ),
             child: ClipOval(
               child: widget.activity.pfpImageUrl.isNotEmpty
                   ? CachedNetworkImage(
                       imageUrl: widget.activity.pfpImageUrl,
                       fit: BoxFit.cover,
+                      memCacheHeight: 100,
                       placeholder: (_, __) =>
                           Container(color: Colors.grey[200]),
                       errorWidget: (_, __, ___) =>
@@ -205,9 +264,13 @@ class _ActivityCardState extends State<ActivityCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(widget.activity.nickName,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 16)),
+                Text(
+                  widget.activity.nickName,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
                 if (widget.activity.placeName.isNotEmpty)
                   Row(
                     children: [
@@ -218,7 +281,9 @@ class _ActivityCardState extends State<ActivityCard> {
                         child: Text(
                           widget.activity.placeName,
                           style: const TextStyle(
-                              fontSize: 12, color: Colors.blueGrey),
+                            fontSize: 12,
+                            color: Colors.blueGrey,
+                          ),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -228,8 +293,10 @@ class _ActivityCardState extends State<ActivityCard> {
             ),
           ),
         ),
-        Text(widget.activity.createdAt,
-            style: const TextStyle(fontSize: 11, color: Colors.grey)),
+        Text(
+          widget.activity.createdAt,
+          style: const TextStyle(fontSize: 11, color: Colors.grey),
+        ),
       ],
     );
   }
@@ -267,29 +334,70 @@ class _ActivityCardState extends State<ActivityCard> {
               size: 22,
             ),
             const SizedBox(width: 6),
-            Text('$_likesCount',
-                style: TextStyle(
-                    color: _isLiked ? Colors.pink : Colors.grey.shade700,
-                    fontWeight: FontWeight.w600)),
+            Text(
+              '$_likesCount',
+              style: TextStyle(
+                color: _isLiked ? Colors.pink : Colors.grey.shade700,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildCommentIndicator() {
-    return Padding(
-      padding: const EdgeInsets.all(4.0),
-      child: Row(
-        children: [
-          Icon(Icons.chat_bubble_outline_rounded,
-              color: Colors.grey.shade600, size: 22),
-          const SizedBox(width: 6),
-          Text('${_comments.length}',
+  Widget _buildCommentButton() {
+    return InkWell(
+      onTap: _toggleComments,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.all(4.0),
+        child: Row(
+          children: [
+            Icon(
+              _commentsExpanded
+                  ? Icons.chat_bubble_rounded
+                  : Icons.chat_bubble_outline_rounded,
+              color:
+                  _commentsExpanded ? Colors.deepPurple : Colors.grey.shade600,
+              size: 22,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '$_commentCount',
               style: TextStyle(
-                  color: Colors.grey.shade700, fontWeight: FontWeight.w600)),
-        ],
+                color: _commentsExpanded
+                    ? Colors.deepPurple
+                    : Colors.grey.shade700,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildCommentsSection() {
+    if (_commentsLoading) {
+      return const Padding(
+        padding: EdgeInsets.all(16.0),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (!_commentsLoaded) {
+      return const Padding(
+        padding: EdgeInsets.all(16.0),
+        child: Center(child: Text("Yorumlar yükleniyor...")),
+      );
+    }
+
+    return CommentSection(
+      comments: _comments,
+      onCommentSubmitted: _addComment,
+      onUserTap: widget.onCommentUserTap,
     );
   }
 }

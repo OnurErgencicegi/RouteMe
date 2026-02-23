@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '/flask_request/api_provider.dart';
-import 'package:routeappyeni/social/funciton/activity_card_module.dart';
+import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
 import 'activity_model.dart';
 
 class VisitProfileScreen extends StatefulWidget {
@@ -443,7 +443,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       padding: const EdgeInsets.only(top: 8),
       itemCount: _activities.length,
       itemBuilder: (context, index) {
-        return ActivityCard(
+        return ActivityCardOptimized(
           activity: _activities[index],
           // Post sahibine tıklanınca - boş fonksiyon (kendi profilinde zaten)
           onUserTap: () {},

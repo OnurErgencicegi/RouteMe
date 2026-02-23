@@ -18,6 +18,9 @@ class ActivityModel {
   final String postCaption;
   final int likesCount;
   bool isLikedByMe;
+
+  // ✅ YENİ: Yorum sayısı (lazy loading için)
+  final int commentCount;
   final List<Comment> comments;
 
   ActivityModel({
@@ -37,6 +40,7 @@ class ActivityModel {
     required this.postCaption,
     required this.likesCount,
     required this.isLikedByMe,
+    this.commentCount = 0, // ✅ YENİ: Default 0
     required this.comments,
   });
 
@@ -57,6 +61,13 @@ class ActivityModel {
       debugPrint("⚠️ ActivityModel: ID bulunamadı veya 0! JSON: $json");
     }
 
+    // ✅ YENİ: Comment count parse
+    int parsedCommentCount = 0;
+    if (json['comment_count'] != null) {
+      parsedCommentCount = _parseInt(json['comment_count']);
+    }
+
+    // ✅ Comments listesi (opsiyonel, lazy loading için)
     var rawComments = json['comments'];
     List<Comment> parsedComments = [];
     if (rawComments != null && rawComments is List) {
@@ -68,7 +79,7 @@ class ActivityModel {
       nickName: json['nick_name'] ?? fallbackName ?? 'Unknown',
       pfpImageUrl: json['pfp_image_url'] ?? fallbackPfp ?? '',
       createdAt: json['created_at'] ?? '',
-      placeName: json['name'] ?? '',
+      placeName: json['name'] ?? json['placeName'] ?? '',
       placeImageUrl: json['imageUrl'] ?? '',
       typeId: _parseInt(json['type_id']) == 0 ? 1 : _parseInt(json['type_id']),
       latitude: _parseDouble(json['latitude']),
@@ -80,6 +91,11 @@ class ActivityModel {
       postCaption: json['postCaption'] ?? '',
       likesCount: _parseInt(json['likes'] ?? json['like_count']),
       isLikedByMe: json['likedByMe'] ?? json['is_liked_by_me'] ?? false,
+
+      // ✅ YENİ: Comment count
+      commentCount: parsedCommentCount,
+
+      // ✅ Comments (lazy loading için başta boş olabilir)
       comments: parsedComments,
     );
   }
@@ -97,5 +113,29 @@ class ActivityModel {
     if (v is num) return v.toDouble();
     if (v is String) return double.tryParse(v);
     return null;
+  }
+
+  // ✅ YENİ: Yorumları güncelleme metodu (lazy loading sonrası)
+  ActivityModel copyWithComments(List<Comment> newComments) {
+    return ActivityModel(
+      id: id,
+      nickName: nickName,
+      pfpImageUrl: pfpImageUrl,
+      createdAt: createdAt,
+      placeName: placeName,
+      placeImageUrl: placeImageUrl,
+      typeId: typeId,
+      latitude: latitude,
+      longitude: longitude,
+      cityId: cityId,
+      countryId: countryId,
+      coordId: coordId,
+      postImage: postImage,
+      postCaption: postCaption,
+      likesCount: likesCount,
+      isLikedByMe: isLikedByMe,
+      commentCount: newComments.length,
+      comments: newComments,
+    );
   }
 }

@@ -5,7 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 // ActivityModel ve ActivityCard importları
 import 'package:routeappyeni/social/funciton/activity_model.dart';
-import 'package:routeappyeni/social/funciton/activity_card_module.dart';
+import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
 
 // UserSession importu (İhtiyaç duyulursa diye bırakıldı, ancak modelden veri geldiği için zorunlu değil)
 
@@ -152,7 +152,7 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
           // Artık elimizdeki nesne zaten ActivityModel.
           // Direkt olarak karta veriyoruz.
 
-          return ActivityCard(
+          return ActivityCardOptimized(
             activity: activity,
             onUserTap: () {
               // Profil detayına gitme veya boş bırakma

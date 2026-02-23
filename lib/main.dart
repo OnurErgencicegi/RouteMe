@@ -1,52 +1,42 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
-import 'social/home.dart';
+import 'package:routeappyeni/social/home.dart';
+import 'package:routeappyeni/social_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_route/create_route.dart';
-import 'social/explore.dart';
 import 'map+directions/map/map.dart';
 import 'profile/profile/profile.dart';
 import 'auth/login.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:hive/hive.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
-// --- MEVCUT IMPORTLAR ---
 import 'package:routeappyeni/auth/user_session.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 
-// ✅ DotEnv
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-
-// ✅ Secure Storage
 import 'auth/secure_storage.dart';
-
-// ✅ Custom Header
 import 'social/custom_header.dart';
-// -----------------------------------------------------------
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 🔁 REFACTOR: .env yükleme ayrı fonksiyona alındı
   await _loadEnv();
-
-  // 🔁 REFACTOR: Supabase init ayrı fonksiyona alındı
+  await Hive.initFlutter();
   await _initSupabase();
 
-  // 🔁 REFACTOR: city init net isimli fonksiyona alındı
   globalCityId = await _getCityIdFromCurrentLocation();
 
   runApp(const ProviderScope(child: MyApp()));
 }
 
-/// 🔁 REFACTOR: .env yükleme fonksiyonu
 Future<void> _loadEnv() async {
   await dotenv.load(fileName: ".env");
 }
 
-/// 🔁 REFACTOR: Supabase başlatma fonksiyonu
 Future<void> _initSupabase() async {
   try {
     await Supabase.initialize(
@@ -60,8 +50,7 @@ Future<void> _initSupabase() async {
     debugPrint("Supabase başlatma sırasında hata yakalandı: $e");
 
     if (e.toString().contains('Refresh token is not valid')) {
-      debugPrint(
-          "GEÇERSİZ REFRESH TOKEN YAKALANDI. Zorunlu Temizlik Yapılıyor.");
+      debugPrint("GEÇERSİZ REFRESH TOKEN YAKALANDI. Zorunlu Temizlik Yapılıyor.");
       await globalSessionCleanup();
     }
   }
@@ -79,7 +68,24 @@ Future<int> _getCityIdFromCurrentLocation() async {
     );
 
     if (placemarks.isNotEmpty) {
-      final cityName = placemarks.first.locality?.toLowerCase() ?? '';
+      final p = placemarks.first;
+
+      final raw = (p.locality?.isNotEmpty == true)
+          ? p.locality!
+          : (p.administrativeArea?.isNotEmpty == true)
+              ? p.administrativeArea!
+              : '';
+
+      final cityName = raw
+          .replaceAll('İ', 'i')
+          .replaceAll('I', 'i')
+          .toLowerCase()
+          .replaceAll('ı', 'i')
+          .replaceAll('ş', 's')
+          .replaceAll('ğ', 'g')
+          .replaceAll('ü', 'u')
+          .replaceAll('ö', 'o')
+          .replaceAll('ç', 'c');
 
       final matchedEntry = cityNameToId.entries.firstWhere(
         (entry) => cityName.contains(entry.key),
@@ -90,7 +96,6 @@ Future<int> _getCityIdFromCurrentLocation() async {
       return matchedEntry.value;
     }
 
-    debugPrint("⚠️ Placemarks empty, default city_id = 1.");
     return 1;
   } catch (e) {
     debugPrint("❌ city couldn't be selected: $e");
@@ -194,63 +199,50 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
 
-  // Sayfalar listesi
   static const List<Widget> _screens = [
-    Home(),
-    Explore(),
-    CreateRouteScreen(),
-    MapScreen(),
-    ProfileScreen(),
+    HomeFeedPage(),      // 0 — Arkadaşların aktiviteleri
+    SocialPage(),        // 1 — Tab: Arkadaşlar + Keşfet
+    CreateRouteScreen(), // 2
+    MapScreen(),         // 3
+    ProfileScreen(),     // 4
   ];
 
-  // Header gösterilecek sayfaların index'leri
-  static const List<int> _pagesWithHeader = [0, 1]; // Home ve Explore
+  static const List<int> _pagesWithHeader = [0, 1];
 
   void _onItemTapped(int index) {
     setState(() => _selectedIndex = index);
   }
 
-  // Header title'ları
   String _getHeaderTitle() {
     switch (_selectedIndex) {
       case 0:
         return 'Ana Sayfa';
       case 1:
-        return 'Keşfet';
+        return 'Sosyal';
       default:
         return 'RouteApp';
     }
   }
 
-  // Arama fonksiyonu
   void _handleSearch(String query) {
     debugPrint('Arama: $query');
-    // TODO: Arama mantığını implement edin
   }
 
-  // Bildirim fonksiyonu
-  void _handleNotifications() {
-    // CustomHeader içinde zaten modal gösteriliyor
-    // Ek bir şey yapmaya gerek yok
-  }
+  void _handleNotifications() {}
 
   @override
   Widget build(BuildContext context) {
-    // Header'ı gösterilmeli mi?
     final bool shouldShowHeader = _pagesWithHeader.contains(_selectedIndex);
 
     return Scaffold(
       body: Column(
         children: [
-          // ✅ Conditional Header - Sadece Home ve Explore'da göster
           if (shouldShowHeader)
             CustomHeader(
               title: _getHeaderTitle(),
               onSearch: _handleSearch,
               onNotificationTap: _handleNotifications,
             ),
-
-          // ✅ Sayfa içeriği
           Expanded(
             child: _screens[_selectedIndex],
           ),
@@ -287,9 +279,9 @@ class _HomeScreenState extends State<HomeScreen> {
             label: 'Ana Sayfa',
           ),
           BottomNavigationBarItem(
-            icon: Icon(Icons.explore_outlined),
-            activeIcon: Icon(Icons.explore),
-            label: 'Keşfet',
+            icon: Icon(Icons.people_outline),
+            activeIcon: Icon(Icons.people),
+            label: 'Sosyal',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.add_location_outlined),

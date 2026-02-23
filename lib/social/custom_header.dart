@@ -369,7 +369,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
   // Gruplandırılmış bildirimler
   Map<String, List<NotificationModel>> _groupedNotifications = {};
 
-  final Map<String, String> _followRequestStates = {};
+  // ❌ ARTIK GEREKMEZ: _followRequestStates local state'i kaldırıldı
   final Set<String> _processingNotifications = {};
 
   @override
@@ -564,6 +564,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
     }
   }
 
+  // ✅ DÜZELTİLDİ: Kabul edilen bildirimi SİL
   Future<void> _handleAcceptFollowRequest(
       NotificationModel notification) async {
     if (_processingNotifications.contains(notification.id)) return;
@@ -580,12 +581,20 @@ class _NotificationPanelState extends State<NotificationPanel> {
           await _apiProvider.acceptFollowRequest(notification.sender.userId);
 
       if (result != null && mounted) {
+        // ✅ YENİ: Kabul edilen bildirimi SİL (tekrar görünmemesi için)
+        final deleteSuccess =
+            await _apiProvider.deleteNotification(notification.id);
+
+        if (deleteSuccess) {
+          debugPrint("✅ [NOTIFICATION] Follow request notification deleted");
+
+          // ✅ Listeyi güncelle
+          await _fetchNotifications();
+        }
+
         setState(() {
-          _followRequestStates[notification.id] = 'accepted';
           _processingNotifications.remove(notification.id);
         });
-
-        await _markAsRead(notification);
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -872,9 +881,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
     );
 
     final isProcessing = _processingNotifications.contains(notification.id);
-    final requestState = _followRequestStates[notification.id];
     final isFollowRequest = notification.type == 'follow_request';
-    final isAccepted = requestState == 'accepted';
 
     return InkWell(
       onTap: () => _handleNotificationContentTap(notification),
@@ -899,9 +906,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isAccepted
-                          ? '${notification.sender.nickName} seni takip ediyor'
-                          : notification.getMessage(),
+                      notification.getMessage(),
                       style: TextStyle(
                         fontWeight: notification.isRead
                             ? FontWeight.normal
@@ -933,7 +938,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
                     ),
 
                     // TAKİP İSTEĞİ BUTONLARI
-                    if (isFollowRequest && !isAccepted) ...[
+                    if (isFollowRequest) ...[
                       const SizedBox(height: 12),
                       Row(
                         children: [

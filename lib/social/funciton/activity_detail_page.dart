@@ -3,7 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
-import 'package:routeappyeni/social/funciton/activity_card_module.dart';
+import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
 /// 🎯 Tek bir activity'yi detaylı gösteren sayfa
@@ -158,7 +158,7 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         child: Padding(
           padding: const EdgeInsets.all(8.0),
-          child: ActivityCard(
+          child: ActivityCardOptimized(
             activity: _activity!,
             onUserTap: () {
               _navigateToUserProfile(_activity!.nickName);

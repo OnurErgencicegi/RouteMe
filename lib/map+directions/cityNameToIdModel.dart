@@ -17,6 +17,7 @@ Map<String, int> cityNameToId = {
   'amsterdam': 10,
   'hamburg': 11,
   'berlin': 12,
+  'izmir': 13,
 };
 
 // 🔥 ÜLKE İSİM -> ID EŞLEŞTİRMESİ (Tablo 1'den)
@@ -35,6 +36,7 @@ Map<String, int> countryNameToId = {
 final Map<String, LatLng> cityNameToCoords = {
   // Türkiye
   'istanbul': const LatLng(41.0082, 28.9784),
+  'izmir': const LatLng(38.4192, 27.1287),
 
   // Bulgaristan
   'plovdiv': const LatLng(42.1354, 24.7453),
