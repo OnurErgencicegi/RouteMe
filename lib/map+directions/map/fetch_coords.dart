@@ -1,3 +1,5 @@
+// 📁 lib/map+directions/map/fetch_coords.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -14,81 +16,73 @@ final apiProvider = ApiProvider();
 final baseUrl = apiProvider.baseUrl;
 
 // ─────────────────────────────────────────────
-// 📦 HIVE CACHE HELPERS
+// Callback tipi — artık async ve visitedIds alıyor
+// ─────────────────────────────────────────────
+
+typedef CreateMarkersCallback = Future<Set<Marker>> Function(
+  List<Map<String, dynamic>> locations,
+  Set<int> visitedIds,
+);
+
+// ─────────────────────────────────────────────
+// HIVE CACHE (coords — 7 gün, değişmedi)
 // ─────────────────────────────────────────────
 
 const _boxName = 'coords_cache';
 const _cacheDuration = Duration(days: 7);
 
-/// Hive'dan koordinatları yükle
 Future<List<Map<String, dynamic>>?> _loadFromHive(int cityId) async {
   try {
     final box = await Hive.openBox(_boxName);
-
     final savedAt = box.get('city_${cityId}_saved_at') as int?;
     final rawList = box.get('city_$cityId');
-
     if (rawList == null || savedAt == null) return null;
 
-    // Süre kontrolü
     final age = DateTime.now().millisecondsSinceEpoch - savedAt;
     if (age > _cacheDuration.inMilliseconds) {
-      debugPrint("⏰ Hive cache süresi dolmuş, yeniden çekilecek.");
       await box.delete('city_$cityId');
       await box.delete('city_${cityId}_saved_at');
       return null;
     }
 
-    // Hive Map<dynamic,dynamic> döndürür → Map<String,dynamic>'e çevir
-    final List<Map<String, dynamic>> result = (rawList as List)
+    return (rawList as List)
         .map((item) => Map<String, dynamic>.from(item as Map))
         .toList();
-
-    debugPrint(
-        "⚡ Hive cache bulundu: ${result.length} kayıt (cityId: $cityId)");
-    return result;
   } catch (e) {
-    debugPrint("❌ Hive okuma hatası: $e");
+    debugPrint('❌ Hive okuma: $e');
     return null;
   }
 }
 
-/// Koordinatları Hive'a kaydet (compute ile arka thread'de)
 Future<void> _saveToHive(int cityId, List<Map<String, dynamic>> coords) async {
   try {
     final box = await Hive.openBox(_boxName);
     await box.put('city_$cityId', coords);
     await box.put(
         'city_${cityId}_saved_at', DateTime.now().millisecondsSinceEpoch);
-    debugPrint(
-        "💾 ${coords.length} koordinat Hive'a kaydedildi (cityId: $cityId)");
   } catch (e) {
-    debugPrint("❌ Hive yazma hatası: $e");
+    debugPrint('❌ Hive yazma: $e');
   }
 }
 
-/// Belirli şehrin cache'ini temizle
 Future<void> clearCoordsCache(int cityId) async {
   final box = await Hive.openBox(_boxName);
   await box.delete('city_$cityId');
   await box.delete('city_${cityId}_saved_at');
-  debugPrint("🗑️ cityId $cityId Hive cache temizlendi.");
 }
 
-/// Tüm cache'i temizle
 Future<void> clearAllCoordsCache() async {
   final box = await Hive.openBox(_boxName);
   await box.clear();
-  debugPrint("🗑️ Tüm Hive cache temizlendi.");
 }
 
 // ─────────────────────────────────────────────
-// 📋 KATEGORİ HELPERı
+// KATEGORİ HELPERı
 // ─────────────────────────────────────────────
 
 Future<List<int>> getSelectedCategoryIds() async {
-  final FlutterSecureStorage storage = const FlutterSecureStorage();
-  List<int> selectedIds = [];
+  const storage = FlutterSecureStorage();
+  final List<int> selectedIds = [];
   for (final category in categories) {
     final value = await storage.read(key: 'category_${category.id}');
     final isSelected = value == null ? true : value == 'true';
@@ -98,7 +92,40 @@ Future<List<int>> getSelectedCategoryIds() async {
 }
 
 // ─────────────────────────────────────────────
-// 🌐 NETWORK'TEN VERİ ÇEK
+// VISITED ID'LERİ ÇEK
+//
+// Statüler kullanıcıya özel ve sık değişir →
+// Hive'a ASLA koyma, her açılışta fresh çek.
+// ─────────────────────────────────────────────
+
+Future<Set<int>> fetchVisitedIds({
+  required int cityId,
+  required Future<String> Function() getToken,
+}) async {
+  try {
+    final token = await getToken();
+    final uri = Uri.parse('$baseUrl/get_coord_statuses?city_id=$cityId');
+    final response = await http.get(uri, headers: {
+      'Authorization': 'Bearer $token'
+    }).timeout(const Duration(seconds: 15));
+
+    if (response.statusCode == 200) {
+      final data = jsonDecode(response.body);
+      final visited = List<int>.from(data['visited'] ?? []);
+      debugPrint('✅ visitedIds: ${visited.length} kayıt');
+      return visited.toSet();
+    }
+
+    debugPrint('⚠️ get_coord_statuses HTTP ${response.statusCode}');
+    return {};
+  } catch (e) {
+    debugPrint('❌ fetchVisitedIds: $e');
+    return {};
+  }
+}
+
+// ─────────────────────────────────────────────
+// NETWORK'TEN COORD ÇEK
 // ─────────────────────────────────────────────
 
 Future<List<Map<String, dynamic>>> _fetchCoordsFromNetwork({
@@ -110,7 +137,7 @@ Future<List<Map<String, dynamic>>> _fetchCoordsFromNetwork({
   String token = await getToken();
   int offset = 0;
   bool hasMore = true;
-  List<Map<String, dynamic>> allLocations = [];
+  final List<Map<String, dynamic>> all = [];
 
   while (hasMore) {
     try {
@@ -119,55 +146,46 @@ Future<List<Map<String, dynamic>>> _fetchCoordsFromNetwork({
       );
 
       var response = await http.get(uri, headers: {
-        'Authorization': 'Bearer $token',
+        'Authorization': 'Bearer $token'
       }).timeout(const Duration(seconds: 60));
 
-      debugPrint("🔍 Sayfa $offset - HTTP status: ${response.statusCode}");
-
-      // 401 → token yenile
       if (response.statusCode == 401) {
-        debugPrint("🔄 401 alındı, token yenileniyor...");
         token = await getToken();
         response = await http.get(uri, headers: {
-          'Authorization': 'Bearer $token',
+          'Authorization': 'Bearer $token'
         }).timeout(const Duration(seconds: 60));
-        debugPrint(
-            "🔍 Sayfa $offset (retry) - HTTP status: ${response.statusCode}");
       }
 
       if (response.statusCode == 200) {
-        // JSON parse → compute() ile arka thread'de
         final locations = await compute(_parseCoords, response.body);
         if (locations.isEmpty) {
           hasMore = false;
           break;
         }
-        allLocations.addAll(locations);
+        all.addAll(locations);
         offset += limit;
       } else if (response.statusCode == 404) {
         hasMore = false;
       } else {
-        debugPrint("❌ HTTP hata: ${response.statusCode} - Tekrar denenecek.");
+        debugPrint('❌ HTTP ${response.statusCode}');
       }
     } catch (e) {
-      debugPrint("❌ Ağ hatası: $e");
+      debugPrint('❌ Ağ hatası: $e');
     }
-
     await Future.delayed(const Duration(milliseconds: 200));
   }
 
-  return allLocations;
+  return all;
 }
 
-/// compute() için top-level parse fonksiyonu
-List<Map<String, dynamic>> _parseCoords(String responseBody) {
-  final data = jsonDecode(responseBody);
+List<Map<String, dynamic>> _parseCoords(String body) {
+  final data = jsonDecode(body);
   if (!data.containsKey('coordinates')) return [];
   return List<Map<String, dynamic>>.from(data['coordinates']);
 }
 
 // ─────────────────────────────────────────────
-// 🚀 ANA FETCH FONKSIYONU
+// ANA FETCH FONKSİYONU
 // ─────────────────────────────────────────────
 
 Future<void> fetchCoords({
@@ -175,64 +193,59 @@ Future<void> fetchCoords({
   required bool isPinsLoaded,
   required Map<int, List<Map<String, dynamic>>> cityCoordsCache,
   required Future<String> Function() getToken,
-  required Set<Marker> Function(List<Map<String, dynamic>>) createMarkers,
+  required CreateMarkersCallback createMarkers,
   required void Function(Set<Marker>, List<Map<String, dynamic>>)
       onMarkersFetched,
   required void Function() markPinsLoaded,
   int limit = 100,
 }) async {
   final int cityId = globalCityId ?? 1;
-  debugPrint("🟢 fetchCoords başladı (cityId: $cityId)");
+  debugPrint('🟢 fetchCoords (cityId: $cityId)');
 
-  // ── Kamera animasyonu ──
+  // Kamera animasyonu
   final String cityName = cityNameToId.entries
       .firstWhere((e) => e.value == cityId, orElse: () => MapEntry('', 0))
       .key;
-
   if (cityName.isNotEmpty) {
-    final LatLng? cityCoords = cityNameToCoords[cityName];
-    debugPrint("🏙️ cityName: $cityName | 📍 cityCoords: $cityCoords");
-
-    if (cityCoords != null && mapController != null) {
+    final LatLng? pos = cityNameToCoords[cityName];
+    if (pos != null && mapController != null) {
       try {
         await mapController.animateCamera(
           CameraUpdate.newCameraPosition(
-            CameraPosition(target: cityCoords, zoom: 11.5),
-          ),
+              CameraPosition(target: pos, zoom: 11.5)),
         );
-        debugPrint("📍 Kamera $cityName konumuna ayarlandı.");
         await Future.delayed(const Duration(milliseconds: 300));
-      } catch (e) {
-        debugPrint("⚠️ Kamera animasyonu başarısız: $e");
-      }
-    } else {
-      debugPrint("⚠️ Controller henüz hazır değil, animasyon atlandı.");
+      } catch (_) {}
     }
   }
 
   if (isPinsLoaded) return;
 
-  // ── 1. In-memory cache ──
+  // Her durumda visited ID'leri fresh çek
+  final Set<int> visitedIds = await fetchVisitedIds(
+    cityId: cityId,
+    getToken: getToken,
+  );
+
+  // 1. In-memory cache
   if (cachedCityIds.contains(cityId) &&
       cityCoordsCache.containsKey(cityId) &&
       cityCoordsCache[cityId]!.isNotEmpty) {
-    debugPrint("📦 In-memory cache'den yükleniyor.");
+    debugPrint('📦 In-memory cache\'den yükleniyor.');
     final locations = cityCoordsCache[cityId]!;
-    onMarkersFetched(createMarkers(locations).toSet(), locations);
+    onMarkersFetched(await createMarkers(locations, visitedIds), locations);
     markPinsLoaded();
     return;
   }
 
-  // ── 2. Hive cache ──
+  // 2. Hive cache
   final hiveCoords = await _loadFromHive(cityId);
   if (hiveCoords != null && hiveCoords.isNotEmpty) {
-    debugPrint("⚡ Hive'dan anında yükleniyor: ${hiveCoords.length} kayıt");
-    onMarkersFetched(createMarkers(hiveCoords).toSet(), hiveCoords);
+    debugPrint('⚡ Hive: ${hiveCoords.length} kayıt');
+    onMarkersFetched(await createMarkers(hiveCoords, visitedIds), hiveCoords);
     cityCoordsCache[cityId] = hiveCoords;
     cachedCityIds.add(cityId);
     markPinsLoaded();
-
-    // Arka planda sessizce güncelle
     _refreshInBackground(
       cityId: cityId,
       cityCoordsCache: cityCoordsCache,
@@ -242,36 +255,34 @@ Future<void> fetchCoords({
     return;
   }
 
-  // ── 3. Network'ten çek ──
-  debugPrint("🌐 Network'ten çekiliyor...");
+  // 3. Network
   final selectedCategoryIds = await getSelectedCategoryIds();
   if (selectedCategoryIds.isEmpty) {
-    debugPrint("🚫 Hiçbir kategori seçilmemiş.");
+    debugPrint('🚫 Kategori yok.');
     return;
   }
 
-  final categoryParam = selectedCategoryIds.join(',');
   final locations = await _fetchCoordsFromNetwork(
     cityId: cityId,
-    categoryParam: categoryParam,
+    categoryParam: selectedCategoryIds.join(','),
     getToken: getToken,
     limit: limit,
   );
 
   if (locations.isNotEmpty) {
-    onMarkersFetched(createMarkers(locations).toSet(), locations);
+    onMarkersFetched(await createMarkers(locations, visitedIds), locations);
     cityCoordsCache[cityId] = locations;
     cachedCityIds.add(cityId);
     markPinsLoaded();
     await _saveToHive(cityId, locations);
-    debugPrint("✅ Tüm koordinatlar yüklendi. Toplam: ${locations.length}");
+    debugPrint('✅ ${locations.length} koordinat yüklendi.');
   } else {
-    debugPrint("⚠️ Hiç veri gelmedi.");
+    debugPrint('⚠️ Hiç veri gelmedi.');
   }
 }
 
 // ─────────────────────────────────────────────
-// 🔄 ARKA PLAN REFRESH
+// ARKA PLAN COORD REFRESH
 // ─────────────────────────────────────────────
 
 Future<void> _refreshInBackground({
@@ -281,23 +292,20 @@ Future<void> _refreshInBackground({
   int limit = 100,
 }) async {
   try {
-    final selectedCategoryIds = await getSelectedCategoryIds();
-    if (selectedCategoryIds.isEmpty) return;
-
-    final categoryParam = selectedCategoryIds.join(',');
+    final selected = await getSelectedCategoryIds();
+    if (selected.isEmpty) return;
     final locations = await _fetchCoordsFromNetwork(
       cityId: cityId,
-      categoryParam: categoryParam,
+      categoryParam: selected.join(','),
       getToken: getToken,
       limit: limit,
     );
-
     if (locations.isNotEmpty) {
       cityCoordsCache[cityId] = locations;
       await _saveToHive(cityId, locations);
-      debugPrint("✅ Arka plan refresh tamamlandı: ${locations.length} kayıt.");
+      debugPrint('✅ Arka plan refresh: ${locations.length}');
     }
   } catch (e) {
-    debugPrint("⚠️ Arka plan refresh hatası: $e");
+    debugPrint('⚠️ Arka plan refresh: $e');
   }
 }

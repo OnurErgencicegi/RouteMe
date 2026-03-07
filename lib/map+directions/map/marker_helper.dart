@@ -2,99 +2,96 @@
 
 import 'package:flutter/material.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'custom_markers.dart';
-
-// ❌ ESKİ IMPORT GİTTİ:
-// import 'package:routeappyeni/profile/activities/activites_model.dart';
-
-// ✅ YENİ IMPORT (Global Model):
+import 'custom_markers.dart'; // CoordStatus buradan geliyor
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 
-typedef OnMarkerTap = void Function(Map<String, dynamic> location);
+typedef OnMarkerTap     = void Function(Map<String, dynamic> location);
 typedef SetStateCallback = void Function(void Function());
 
 class MarkerHelper {
-  static Set<Marker> createMarkers(
+  /// Async — her marker için canvas'ta renkli ikon üretir.
+  ///
+  /// [visitedIds]: backend'den gelen ziyaret edilmiş coord id seti.
+  /// Bu set'te olan coord'lar visited rengiyle, olmayanlar unvisited rengiyle çizilir.
+  static Future<Set<Marker>> createMarkers(
     List<Map<String, dynamic>> locations,
     List<Map<String, dynamic>> cachedLocations,
     OnMarkerTap onMarkerTap,
-    SetStateCallback setState, {
-    // 🔥 Varsayılan false, rota ekranında true yapacağız
+    SetStateCallback setStateCallback,
+    Set<int> visitedIds, {
     bool consumeTapEvents = false,
-  }) {
-    List<Map<String, dynamic>> usedLocations;
+  }) async {
+    final List<Map<String, dynamic>> usedLocations = locations.isNotEmpty
+        ? List<Map<String, dynamic>>.from(locations)
+        : cachedLocations;
 
-    if (locations.isNotEmpty) {
-      usedLocations = List<Map<String, dynamic>>.from(locations);
-    } else if (cachedLocations.isEmpty) {
-      debugPrint("⚠️ Marker oluşturulamadı: Liste boş");
+    if (usedLocations.isEmpty) {
+      debugPrint('⚠️ createMarkers: liste boş');
       return {};
-    } else {
-      usedLocations = cachedLocations;
     }
 
-    return usedLocations.map((loc) {
-      final dynamic rawTypeId = loc['type_id'];
-      final int typeId = (rawTypeId is int) ? rawTypeId : 1;
+    final markers = <Marker>{};
 
-      return Marker(
+    for (final loc in usedLocations) {
+      final int typeId  = (loc['type_id'] is int) ? loc['type_id'] as int : 1;
+      final int coordId = (loc['id']      is int) ? loc['id']      as int : 0;
+
+      final CoordStatus status = visitedIds.contains(coordId)
+          ? CoordStatus.visited
+          : CoordStatus.unvisited;
+
+      final BitmapDescriptor icon = await CustomMarkers.getIcon(typeId, status);
+
+      markers.add(Marker(
         markerId: MarkerId(
           '_${loc['id']}_${loc['name']}_${loc['latitude']}_${loc['longitude']}',
         ),
         position: LatLng(
-          loc['latitude'],
-          loc['longitude'],
+          (loc['latitude']  as num).toDouble(),
+          (loc['longitude'] as num).toDouble(),
         ),
-        icon: CustomMarkers.getIconByTypeId(typeId),
-        anchor: const Offset(0.5, 1.0),
-
-        // 🔥 KRİTİK AYAR: Tıklamayı haritaya geçirme
+        icon:             icon,
+        anchor:           const Offset(0.5, 0.5), // daire → merkez
         consumeTapEvents: consumeTapEvents,
-
         onTap: () {
-          debugPrint("🟡 Marker Helper Tapped: ${loc['name']}");
-          // setState çağrıldığında içindeki fonksiyonu çalıştırır
-          setState(() {
-            onMarkerTap(loc);
-          });
+          debugPrint('🟡 Marker: ${loc['name']} | $status');
+          setStateCallback(() => onMarkerTap(loc));
         },
         infoWindow: InfoWindow.noText,
-      );
-    }).toSet();
+      ));
+    }
+
+    return markers;
   }
 
-  // 🔥 GÜNCELLENDİ: Global ActivityModel Adapter
-  static Set<Marker> createMarkersFromActivities(
+  // ─────────────────────────────────────────────
+  // Activity marker'ları (sosyal feed) — status yok
+  // ─────────────────────────────────────────────
+
+  static Future<Set<Marker>> createMarkersFromActivities(
     List<ActivityModel> activities,
-    SetStateCallback setState, {
+    SetStateCallback setStateCallback, {
     required void Function(ActivityModel activity) onMarkerTap,
-  }) {
+  }) async {
     final filtered = activities
         .where((a) => a.latitude != null && a.longitude != null)
         .toList();
 
-    final List<Map<String, dynamic>> mappedLocations = filtered.map((a) {
-      return {
-        // ⚠️ GÜNCELLEME: activityId -> id
-        'id': a.id,
-        // ⚠️ GÜNCELLEME: name -> placeName
-        'name': a.placeName,
-        'latitude': a.latitude,
-        'longitude': a.longitude,
-        'type_id': a.typeId,
-        'raw_model': a,
-      };
-    }).toList();
+    final List<Map<String, dynamic>> mapped = filtered.map((a) => {
+          'id':        a.id,
+          'name':      a.placeName,
+          'latitude':  a.latitude,
+          'longitude': a.longitude,
+          'type_id':   a.typeId,
+          'raw_model': a,
+        }).toList();
 
     return createMarkers(
-      mappedLocations,
+      mapped,
       const [],
-      (loc) {
-        final ActivityModel activity = loc['raw_model'] as ActivityModel;
-        onMarkerTap(activity);
-      },
-      setState,
-      consumeTapEvents: false, // Normal haritada false kalabilir
+      (loc) => onMarkerTap(loc['raw_model'] as ActivityModel),
+      setStateCallback,
+      const {}, // activity marker'larında visited kontrolü yok
     );
   }
 }

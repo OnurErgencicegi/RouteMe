@@ -1,3 +1,5 @@
+// 📁 lib/profile/activities/activities_tab.dart
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -35,7 +37,7 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
   void initState() {
     super.initState();
     _prepareDataMaps();
-    _initMapMarkers();
+    _initMapMarkers(); // async, await gerekmez — fire and forget
     _groupActivities();
   }
 
@@ -70,13 +72,15 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
     await CustomMarkers.loadIcons();
     if (!mounted) return;
 
-    setState(() {
-      _markers = MarkerHelper.createMarkersFromActivities(
-        widget.activities,
-        setState,
-        onMarkerTap: (_) => _panelController.open(),
-      );
-    });
+    // ✅ createMarkersFromActivities artık async — await gerekiyor
+    final markers = await MarkerHelper.createMarkersFromActivities(
+      widget.activities,
+      setState,
+      onMarkerTap: (_) => _panelController.open(),
+    );
+
+    if (!mounted) return;
+    setState(() => _markers = markers);
 
     _fitBounds();
   }
@@ -84,31 +88,30 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
   void _fitBounds() {
     if (_mapController == null || widget.activities.isEmpty) return;
 
-    final validActivities = widget.activities
+    final valid = widget.activities
         .where((a) => a.latitude != null && a.longitude != null)
         .toList();
 
-    if (validActivities.isEmpty) return;
+    if (valid.isEmpty) return;
 
     double? minLat, maxLat, minLng, maxLng;
-
-    for (var activity in validActivities) {
-      final lat = activity.latitude!;
-      final lng = activity.longitude!;
-
+    for (final a in valid) {
+      final lat = a.latitude!;
+      final lng = a.longitude!;
       if (minLat == null || lat < minLat) minLat = lat;
       if (maxLat == null || lat > maxLat) maxLat = lat;
       if (minLng == null || lng < minLng) minLng = lng;
       if (maxLng == null || lng > maxLng) maxLng = lng;
     }
 
-    final bounds = LatLngBounds(
-      southwest: LatLng(minLat!, minLng!),
-      northeast: LatLng(maxLat!, maxLng!),
-    );
-
     _mapController!.animateCamera(
-      CameraUpdate.newLatLngBounds(bounds, 50.0),
+      CameraUpdate.newLatLngBounds(
+        LatLngBounds(
+          southwest: LatLng(minLat!, minLng!),
+          northeast: LatLng(maxLat!, maxLng!),
+        ),
+        50.0,
+      ),
     );
   }
 
@@ -151,7 +154,7 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
           gestureRecognizers: {
             Factory<OneSequenceGestureRecognizer>(
               () => EagerGestureRecognizer(),
-            )
+            ),
           },
         ),
         collapsed: SafeArea(
@@ -166,7 +169,6 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
     );
   }
 
-  /// 🔒 SADECE HEADER – içerik YOK
   Widget _collapsedHeader() {
     return SizedBox(
       height: _collapsedHeight,
@@ -184,17 +186,13 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
           const SizedBox(height: 8),
           const Text(
             "Places I have been",
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
         ],
       ),
     );
   }
 
-  /// 📂 GERÇEK İÇERİK – HEADER ALTINDAN BAŞLAR
   Widget _panelContent() {
     return Padding(
       padding: const EdgeInsets.only(top: _collapsedHeight),

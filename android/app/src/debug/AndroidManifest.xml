@@ -9,7 +9,7 @@
         <!-- Google Maps API Anahtarı -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"
-            android:value="AIzaSyD_xQJwsP5WZGsFYihJCK3qCzOyevmoku0"/>
+            android:value="AIzaSyCxuegnK1bR_tQeeBMPCoixT7GffunFtZQ"/>
     </application>
 
 </manifest>

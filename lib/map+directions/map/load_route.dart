@@ -35,12 +35,12 @@ Future<void> loadRoute({
     }
     if (permission == LocationPermission.deniedForever) return onError();
 
-    Position position = await Geolocator.getCurrentPosition(
+    final Position position = await Geolocator.getCurrentPosition(
       desiredAccuracy: LocationAccuracy.high,
     );
 
-    String token = await apiProvider.getToken();
-    Uri uri = apiProvider.getPlayRouteUri(
+    final String token = await apiProvider.getToken();
+    final Uri uri = apiProvider.getPlayRouteUri(
       routeId: routeId,
       currentLat: position.latitude,
       currentLng: position.longitude,
@@ -55,45 +55,43 @@ Future<void> loadRoute({
           List<Map<String, dynamic>>.from(data['ordered_coords']);
       orderedCoords.sort((a, b) => a['order'].compareTo(b['order']));
 
-      List<LatLng> routeCoordinates = orderedCoords
-          .map((coord) => LatLng(coord['latitude'], coord['longitude']))
+      final List<LatLng> routeCoordinates = orderedCoords
+          .map((c) => LatLng(c['latitude'], c['longitude']))
           .toList();
 
-      final newPolylines = await RoutePolylines.createPolylines(
+      final Set<Polyline> newPolylines = await RoutePolylines.createPolylines(
         routeCoordinates,
         isWalking ? "walking" : "driving",
       );
 
-      // 🔥 MARKER OLUŞTURMA - DÜZELTİLDİ
-      final newMarkers = MarkerHelper.createMarkers(
+      // ✅ Artık async — await gerekiyor.
+      // Rota marker'larında visited kontrolü yok → visitedIds = const {}
+      final Set<Marker> newMarkers = await MarkerHelper.createMarkers(
         orderedCoords,
-        [],
+        const [], // cachedLocations yok
         onMarkerClick,
-
-        // 🚨 ESKİSİ: (fn) {}, -> Fonksiyonu yutuyordu!
-        // ✅ YENİSİ: (fn) { fn(); } -> Gelen fonksiyonu çalıştırır!
         (fn) {
           fn();
-        },
-
-        // 🔥 Çakışma önleyici
+        }, // setState yerine direkt çalıştır
+        const {}, // visitedIds — rota marker'ları renksiz (unvisited default)
         consumeTapEvents: true,
       );
 
       onRouteLoaded(routeCoordinates, orderedCoords, newPolylines, newMarkers);
 
       if (googleMapController != null) {
-        LatLngBounds bounds = RouteBounders.getRouteBounds(routeCoordinates);
+        final LatLngBounds bounds =
+            RouteBounders.getRouteBounds(routeCoordinates);
         googleMapController.animateCamera(
           CameraUpdate.newLatLngBounds(bounds, 50),
         );
       }
     } else {
-      debugPrint("Failed to get route data: ${response.statusCode}");
+      debugPrint("❌ loadRoute HTTP ${response.statusCode}");
       onError();
     }
   } catch (e) {
-    debugPrint("loadRoute error: $e");
+    debugPrint("❌ loadRoute error: $e");
     onError();
   }
 }

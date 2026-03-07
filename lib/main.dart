@@ -50,7 +50,8 @@ Future<void> _initSupabase() async {
     debugPrint("Supabase başlatma sırasında hata yakalandı: $e");
 
     if (e.toString().contains('Refresh token is not valid')) {
-      debugPrint("GEÇERSİZ REFRESH TOKEN YAKALANDI. Zorunlu Temizlik Yapılıyor.");
+      debugPrint(
+          "GEÇERSİZ REFRESH TOKEN YAKALANDI. Zorunlu Temizlik Yapılıyor.");
       await globalSessionCleanup();
     }
   }
@@ -199,17 +200,26 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
 
-  static const List<Widget> _screens = [
-    HomeFeedPage(),      // 0 — Arkadaşların aktiviteleri
-    SocialPage(),        // 1 — Tab: Arkadaşlar + Keşfet
-    CreateRouteScreen(), // 2
-    MapScreen(),         // 3
-    ProfileScreen(),     // 4
+  // ✅ GlobalKey ile ProfileScreenState'e erişim
+  final GlobalKey<ProfileScreenState> _profileKey =
+      GlobalKey<ProfileScreenState>();
+
+  // ✅ static const değil — late final (GlobalKey için şart)
+  late final List<Widget> _screens = [
+    const HomeFeedPage(),
+    const SocialPage(),
+    const CreateRouteScreen(),
+    const MapScreen(),
+    ProfileScreen(key: _profileKey),
   ];
 
   static const List<int> _pagesWithHeader = [0, 1];
 
+  // ✅ Profil tab'ına geçilince stale ise refresh et
   void _onItemTapped(int index) {
+    if (index == 4) {
+      _profileKey.currentState?.refreshIfNeeded();
+    }
     setState(() => _selectedIndex = index);
   }
 
