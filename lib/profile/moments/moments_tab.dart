@@ -1,31 +1,30 @@
+// lib/profile/moments/moments_tab.dart
+
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
-// 🔥 SİLİNDİ: import 'package:routeappyeni/profile/moments/moments_model.dart';
-
-// ActivityModel ve ActivityCard importları
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
-
-// UserSession importu (İhtiyaç duyulursa diye bırakıldı, ancak modelden veri geldiği için zorunlu değil)
+import 'package:routeappyeni/map+directions/map/map.dart';
 
 class MomentsTab extends StatelessWidget {
-  // TİP DEĞİŞTİ: List<MomentModel> -> List<ActivityModel>
   final List<ActivityModel> moments;
+
+  // Opsiyonel — _MomentDetailScreen zaten kendi navigate eder.
+  // profile.dart gibi dışarıdan callback geçmek isteyen caller'lar için korundu.
+  final void Function(ActivityModel activity)? onPlaceTap;
 
   const MomentsTab({
     super.key,
     required this.moments,
+    this.onPlaceTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    // Ekran genişliği
     final screenWidth = MediaQuery.of(context).size.width;
-    // Cache optimizasyonu (3 sütun, 2.5x piksel yoğunluğu)
     final int optimizedCacheWidth = (screenWidth / 3 * 2.5).toInt();
 
-    // Sadece fotoğrafı olanları filtrele (ActivityModel üzerinden)
     final List<ActivityModel> photoMoments =
         moments.where((m) => m.postImage.isNotEmpty).toList();
 
@@ -54,7 +53,6 @@ class MomentsTab extends StatelessWidget {
       ),
       itemBuilder: (context, index) {
         final activity = photoMoments[index];
-        final imageUrl = activity.postImage;
 
         return InkWell(
           onTap: () {
@@ -64,6 +62,7 @@ class MomentsTab extends StatelessWidget {
                 builder: (_) => _MomentDetailScreen(
                   initialIndex: index,
                   moments: photoMoments,
+                  onPlaceTap: onPlaceTap,
                 ),
               ),
             );
@@ -71,7 +70,7 @@ class MomentsTab extends StatelessWidget {
           child: Container(
             color: Colors.grey[200],
             child: CachedNetworkImage(
-              imageUrl: imageUrl,
+              imageUrl: activity.postImage,
               memCacheWidth: optimizedCacheWidth,
               fit: BoxFit.cover,
               placeholder: (context, url) => Container(color: Colors.grey[300]),
@@ -87,14 +86,17 @@ class MomentsTab extends StatelessWidget {
   }
 }
 
+// ── Detay ekranı ──────────────────────────────────────────────────────────────
+
 class _MomentDetailScreen extends StatefulWidget {
   final int initialIndex;
-  // TİP DEĞİŞTİ: List<ActivityModel>
   final List<ActivityModel> moments;
+  final void Function(ActivityModel activity)? onPlaceTap;
 
   const _MomentDetailScreen({
     required this.initialIndex,
     required this.moments,
+    this.onPlaceTap,
   });
 
   @override
@@ -102,35 +104,54 @@ class _MomentDetailScreen extends StatefulWidget {
 }
 
 class _MomentDetailScreenState extends State<_MomentDetailScreen> {
-  late ScrollController _scrollController;
+  late final PageController _pageController;
 
   @override
   void initState() {
     super.initState();
-    _scrollController = ScrollController();
-
-    // İlk açılışta tıklanan fotoğrafa kaydır
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (widget.initialIndex > 0 && _scrollController.hasClients) {
-        // Basit bir hesaplama ile yaklaşık konuma git
-        const double estimatedItemHeight = 550.0;
-        _scrollController.jumpTo(widget.initialIndex * estimatedItemHeight);
-      }
-    });
+    // PageController ile her kart tam sayfa → her zaman doğru konuma atlar.
+    _pageController = PageController(initialPage: widget.initialIndex);
   }
 
   @override
   void dispose() {
-    _scrollController.dispose();
+    _pageController.dispose();
     super.dispose();
+  }
+
+  void _navigateToPlace(ActivityModel activity) {
+    // Dışarıdan callback geldiyse onu kullan, yoksa kendi MapScreen navigate'i.
+    if (widget.onPlaceTap != null) {
+      widget.onPlaceTap!(activity);
+      return;
+    }
+
+    final coordId = activity.coordId ?? 0;
+    if (coordId == 0 ||
+        activity.latitude == null ||
+        activity.longitude == null) {
+      return;
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MapScreen(
+          singleCoordData: {
+            'id': coordId,
+            'name': activity.placeName,
+            'latitude': activity.latitude!,
+            'longitude': activity.longitude!,
+            'imageUrl': activity.placeImageUrl,
+            'type_id': activity.typeId,
+          },
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    // Session'dan veri çekme işlemi opsiyoneldir.
-    // Veriler ActivityModel içinde zaten parse edildiği için burada tekrar
-    // UserSession kullanmak zorunda değilsin, ancak özel bir durum varsa tutabilirsin.
-
     return Scaffold(
       appBar: AppBar(
         title: const Text("Anılar"),
@@ -138,25 +159,20 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
         foregroundColor: Colors.black,
         elevation: 0.5,
       ),
-      body: ListView.separated(
-        controller: _scrollController,
-        padding: const EdgeInsets.only(bottom: 50),
-        cacheExtent: 1500,
+      body: PageView.builder(
+        controller: _pageController,
+        scrollDirection: Axis.vertical,
         itemCount: widget.moments.length,
-        separatorBuilder: (_, __) =>
-            const Divider(height: 30, thickness: 10, color: Colors.black12),
         itemBuilder: (context, index) {
           final activity = widget.moments[index];
 
-          // 🔥 OPTİMİZASYON: Uzun manuel dönüşüm kodu SİLİNDİ.
-          // Artık elimizdeki nesne zaten ActivityModel.
-          // Direkt olarak karta veriyoruz.
-
-          return ActivityCardOptimized(
-            activity: activity,
-            onUserTap: () {
-              // Profil detayına gitme veya boş bırakma
-            },
+          return SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: ActivityCardOptimized(
+              activity: activity,
+              onUserTap: () {},
+              onPlaceTap: _navigateToPlace,
+            ),
           );
         },
       ),

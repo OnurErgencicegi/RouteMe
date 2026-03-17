@@ -1,3 +1,11 @@
+// 📁 lib/profile/profile/profile_screen.dart
+//
+// Değişiklikler:
+//   • _outerScrollController eklendi — NestedScrollView outer scroll'u kontrol eder
+//   • SliverPersistentHeader(pinned: false) yapıldı — tab bar artık kayabilir
+//   • ActivitiesTab'a outerScrollController geçildi
+//   • Panel sürüklenince tab bar da birlikte yukarı kayar
+
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -6,14 +14,26 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../flask_request/api_provider.dart';
 import 'package:routeappyeni/auth/logout.dart';
-import 'package:routeappyeni/map+directions/map/map.dart';
 
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/profile/routes/routes_model.dart';
+import 'package:routeappyeni/profile/routes/routes_tab.dart';
 
 import '../moments/moments_tab.dart';
 import '../activities/activities_tab.dart';
 import 'profile_parser.dart';
+
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _tealDark = Color(0xFF1E8C7E);
+const _bgColor = Color(0xFFF7F5F2);
+const _cardColor = Color(0xFFFFFFFF);
+const _border = Color(0xFFEDEBE6);
+const _textPrimary = Color(0xFF1C1C1C);
+const _textMuted = Color(0xFF9B9B9B);
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -41,11 +61,17 @@ class ProfileScreenState extends State<ProfileScreen>
 
   late TabController _tabController;
 
-  // Son başarılı fetch zamanı — 5 dakika geçmediyse API'ye gitme
+  /// ActivitiesTab içindeki SlidingUpPanel'in dışarıdaki scroll'u sürüklemesi
+  /// için paylaşılan controller. Panel yukarı çekilince bu controller üzerinden
+  /// NestedScrollView'ın outer scroll'u ilerletilir, tab bar görünümden kayar.
+  final ScrollController _outerScrollController = ScrollController();
+
+  ActivityModel? _pendingOpenActivity;
+
   DateTime? _lastFetchTime;
   static const _refetchThreshold = Duration(minutes: 5);
 
-  final Color primaryColor = Colors.deepPurple;
+  final Color primaryColor = _teal;
 
   @override
   void initState() {
@@ -58,31 +84,26 @@ class ProfileScreenState extends State<ProfileScreen>
   @override
   void dispose() {
     _tabController.dispose();
+    _outerScrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  // ─── App arka plandan öne gelince refresh ────────────────────────────────
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _fetchIfStale();
-    }
+    if (state == AppLifecycleState.resumed) _fetchIfStale();
   }
 
-  // main.dart'tan tab değişince çağrılır
   void refreshIfNeeded() => _fetchIfStale();
 
   void _fetchIfStale() {
     final now = DateTime.now();
     if (_lastFetchTime == null ||
         now.difference(_lastFetchTime!) > _refetchThreshold) {
-      debugPrint("🔄 Profile stale, yeniden çekiliyor...");
       _fetchProfileData();
     }
   }
 
-  // ─── Token refresh + veri çekme ─────────────────────────────────────────
   Future<void> _fetchProfileData() async {
     if (!mounted) return;
     setState(() => _isLoading = true);
@@ -91,22 +112,12 @@ class ProfileScreenState extends State<ProfileScreen>
       await _ensureValidSession();
 
       final profileData = await _apiProvider.getUserProfile();
-
       if (profileData == null) {
-        debugPrint("⚠️ getUserProfile null döndü — token geçersiz olabilir");
         if (mounted) setState(() => _isLoading = false);
         return;
       }
 
-      final routesJson = profileData['routes'] as List? ?? [];
-      final activitiesJson = profileData['recent_activities'] as List? ?? [];
-      debugPrint(
-          "👤 PROFILE RAW -> routes:${routesJson.length}, activities:${activitiesJson.length}");
-
       final parsedResult = await parseProfileDataInIsolate(profileData);
-
-      debugPrint(
-          "📊 PROFILE MODELS -> routes:${parsedResult.routes.length}, activities:${parsedResult.userActivities.length}");
 
       if (mounted) {
         setState(() {
@@ -126,36 +137,39 @@ class ProfileScreenState extends State<ProfileScreen>
     }
   }
 
-  /// Access token expire olduysa Supabase'den refresh eder.
   Future<void> _ensureValidSession() async {
     try {
       final session = Supabase.instance.client.auth.currentSession;
       if (session == null) return;
-
       final expiresAt = session.expiresAt;
       if (expiresAt == null) return;
-
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      const bufferSeconds = 60;
-
-      if (expiresAt - now < bufferSeconds) {
-        debugPrint("🔄 Token expire yakın, refresh ediliyor...");
+      if (expiresAt - now < 60) {
         await Supabase.instance.client.auth.refreshSession();
-        debugPrint("✅ Token refresh başarılı");
       }
     } catch (e) {
       debugPrint("⚠️ Session refresh hatası: $e");
     }
   }
 
-  // ─── Fotoğraf Seçme ve Yükleme ──────────────────────────────────────────
+  // ─── MomentsTab → ActivitiesTab slider ───────────────────────────────────
+
+  void _handleMomentPlaceTap(ActivityModel activity) {
+    _tabController.animateTo(1);
+    setState(() => _pendingOpenActivity = activity);
+    Future.delayed(const Duration(milliseconds: 600), () {
+      if (mounted) setState(() => _pendingOpenActivity = null);
+    });
+  }
+
+  // ─── Photo upload helpers ─────────────────────────────────────────────────
 
   Future<File?> _showImageSourceSheet({required String title}) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: _cardColor,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (_) => SafeArea(
         child: Padding(
@@ -168,7 +182,7 @@ class ProfileScreenState extends State<ProfileScreen>
                 height: 4,
                 margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: _border,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -176,24 +190,23 @@ class ProfileScreenState extends State<ProfileScreen>
                 title,
                 style: const TextStyle(
                   fontSize: 16,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
+                  color: _textPrimary,
                 ),
               ),
               const SizedBox(height: 16),
               ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFFEDE7F6),
-                  child: Icon(Icons.photo_library_outlined,
-                      color: Colors.deepPurple),
+                leading: CircleAvatar(
+                  backgroundColor: _teal.withOpacity(0.10),
+                  child: const Icon(Icons.photo_library_outlined, color: _teal),
                 ),
                 title: const Text("Galeriden Seç"),
                 onTap: () => Navigator.pop(context, ImageSource.gallery),
               ),
               ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Color(0xFFEDE7F6),
-                  child:
-                      Icon(Icons.camera_alt_outlined, color: Colors.deepPurple),
+                leading: CircleAvatar(
+                  backgroundColor: _teal.withOpacity(0.10),
+                  child: const Icon(Icons.camera_alt_outlined, color: _teal),
                 ),
                 title: const Text("Kamera ile Çek"),
                 onTap: () => Navigator.pop(context, ImageSource.camera),
@@ -206,32 +219,23 @@ class ProfileScreenState extends State<ProfileScreen>
     );
 
     if (source == null) return null;
-
     final XFile? picked = await _picker.pickImage(
-      source: source,
-      imageQuality: 85,
-      maxWidth: 1080,
-    );
-
+        source: source, imageQuality: 85, maxWidth: 1080);
     return picked != null ? File(picked.path) : null;
   }
 
   Future<void> _updateProfilePicture() async {
     final file = await _showImageSourceSheet(title: "Profil Fotoğrafı");
     if (file == null) return;
-
     setState(() => _isUploadingPfp = true);
     try {
       final newUrl = await _apiProvider.updateProfileImage(
-        imageFile: file,
-        imageType: "pfp",
-      );
+          imageFile: file, imageType: "pfp");
       if (newUrl != null && mounted) {
         setState(() => _profileImageUrl = newUrl);
         _showSnackBar("Profil fotoğrafı güncellendi ✅");
       }
-    } catch (e) {
-      debugPrint("❌ PFP update error: $e");
+    } catch (_) {
       _showSnackBar("Güncelleme başarısız 😞");
     } finally {
       if (mounted) setState(() => _isUploadingPfp = false);
@@ -241,19 +245,15 @@ class ProfileScreenState extends State<ProfileScreen>
   Future<void> _updateWallpaper() async {
     final file = await _showImageSourceSheet(title: "Kapak Fotoğrafı");
     if (file == null) return;
-
     setState(() => _isUploadingWp = true);
     try {
       final newUrl = await _apiProvider.updateProfileImage(
-        imageFile: file,
-        imageType: "wp",
-      );
+          imageFile: file, imageType: "wp");
       if (newUrl != null && mounted) {
         setState(() => _wallpaperImageUrl = newUrl);
         _showSnackBar("Kapak fotoğrafı güncellendi ✅");
       }
-    } catch (e) {
-      debugPrint("❌ WP update error: $e");
+    } catch (_) {
       _showSnackBar("Güncelleme başarısız 😞");
     } finally {
       if (mounted) setState(() => _isUploadingWp = false);
@@ -262,47 +262,58 @@ class ProfileScreenState extends State<ProfileScreen>
 
   void _showSnackBar(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: _textPrimary,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
   }
 
-  // ─── Build ──────────────────────────────────────────────────────────────
+  // ─── Build ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final headerHeight = MediaQuery.of(context).size.height * 0.40;
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: _bgColor,
       body: RefreshIndicator(
         onRefresh: _fetchProfileData,
-        color: primaryColor,
+        color: _teal,
         child: _isLoading
-            ? Center(
-                child: CircularProgressIndicator(color: primaryColor),
-              )
+            ? const Center(child: CircularProgressIndicator(color: _teal))
             : NestedScrollView(
+                // ── Outer scroll controller — ActivitiesTab ile paylaşılır ──
+                controller: _outerScrollController,
                 headerSliverBuilder: (_, __) => [
                   SliverAppBar(
                     expandedHeight: headerHeight,
                     pinned: true,
-                    backgroundColor: primaryColor,
+                    backgroundColor: _teal,
                     flexibleSpace: FlexibleSpaceBar(
                       background: _buildProfileHeader(),
                     ),
                     actions: [_buildLogoutButton(context)],
                   ),
+
+                  // ── Tab Bar — pinned: false ──────────────────────────────
+                  // pinned: false yapıldı; artık panel sürüklenince
+                  // outer scroll ilerleyerek tab bar görünümden kayabilir.
                   SliverPersistentHeader(
-                    pinned: true,
-                    delegate: _SliverAppBarDelegate(
+                    pinned: false,
+                    floating: true,
+                    delegate: _SliverTabBarDelegate(
                       TabBar(
                         controller: _tabController,
-                        indicatorColor: primaryColor,
+                        indicatorColor: _teal,
+                        indicatorWeight: 2.5,
+                        labelColor: _teal,
+                        unselectedLabelColor: _textMuted,
+                        labelStyle: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
                         tabs: const [
                           Tab(text: "Rotalar"),
                           Tab(text: "Activities"),
@@ -316,9 +327,28 @@ class ProfileScreenState extends State<ProfileScreen>
                   controller: _tabController,
                   physics: const NeverScrollableScrollPhysics(),
                   children: [
-                    _buildRoutesTab(),
-                    ActivitiesTab(activities: _userActivities),
-                    MomentsTab(moments: _userActivities),
+                    // ── Tab 0: Routes ──────────────────────────────────────
+                    RoutesTab(
+                      routes: _routes
+                          .map((r) => {
+                                'route_id': r.routeId,
+                                'route_name': r.routeName,
+                              })
+                          .toList(),
+                    ),
+
+                    // ── Tab 1: Activities ──────────────────────────────────
+                    ActivitiesTab(
+                      activities: _userActivities,
+                      pendingOpenActivity: _pendingOpenActivity,
+                      outerScrollController: _outerScrollController,
+                    ),
+
+                    // ── Tab 2: Moments (grid) ──────────────────────────────
+                    MomentsTab(
+                      moments: _userActivities,
+                      onPlaceTap: _handleMomentPlaceTap,
+                    ),
                   ],
                 ),
               ),
@@ -326,7 +356,7 @@ class ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ─── Profile Header ──────────────────────────────────────────────────────
+  // ─── Profile Header ───────────────────────────────────────────────────────
 
   Widget _buildProfileHeader() {
     return Stack(
@@ -337,20 +367,19 @@ class ProfileScreenState extends State<ProfileScreen>
                 imageUrl: _wallpaperImageUrl!,
                 fit: BoxFit.cover,
                 memCacheHeight: 800,
-                placeholder: (_, __) => Container(
-                  color: Colors.deepPurple.shade800,
-                  child: const Center(
-                    child: CircularProgressIndicator(color: Colors.white24),
+                placeholder: (_, __) => Container(color: _tealDark),
+                errorWidget: (_, __, ___) => Container(color: _tealDark),
+              )
+            : Container(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [_teal, _tealDark],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
                   ),
                 ),
-                errorWidget: (_, __, ___) =>
-                    Container(color: Colors.deepPurple.shade800),
-              )
-            : Container(color: Colors.deepPurple.shade800),
-
-        Container(color: Colors.black38),
-
-        // Kapak düzenle butonu
+              ),
+        Container(color: Colors.black.withOpacity(0.28)),
         Positioned(
           top: 12,
           right: 12,
@@ -366,7 +395,7 @@ class ProfileScreenState extends State<ProfileScreen>
                   child: Container(
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
-                      color: Colors.black45,
+                      color: Colors.black.withOpacity(0.35),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: const Row(
@@ -374,17 +403,14 @@ class ProfileScreenState extends State<ProfileScreen>
                       children: [
                         Icon(Icons.wallpaper, color: Colors.white, size: 16),
                         SizedBox(width: 4),
-                        Text(
-                          "Kapak",
-                          style: TextStyle(color: Colors.white, fontSize: 12),
-                        ),
+                        Text("Kapak",
+                            style:
+                                TextStyle(color: Colors.white, fontSize: 12)),
                       ],
                     ),
                   ),
                 ),
         ),
-
-        // Profil bilgileri
         Positioned(
           bottom: 24,
           left: 20,
@@ -400,7 +426,7 @@ class ProfileScreenState extends State<ProfileScreen>
                         : (_wallpaperImageUrl?.isNotEmpty == true)
                             ? CachedNetworkImageProvider(_wallpaperImageUrl!)
                             : null,
-                    backgroundColor: Colors.grey[300],
+                    backgroundColor: Colors.white.withOpacity(0.20),
                     child: _isUploadingPfp
                         ? const CircularProgressIndicator(
                             color: Colors.white, strokeWidth: 2)
@@ -415,15 +441,12 @@ class ProfileScreenState extends State<ProfileScreen>
                         child: Container(
                           padding: const EdgeInsets.all(5),
                           decoration: BoxDecoration(
-                            color: Colors.deepPurple,
+                            color: _teal,
                             shape: BoxShape.circle,
                             border: Border.all(color: Colors.white, width: 2),
                           ),
-                          child: const Icon(
-                            Icons.camera_alt,
-                            color: Colors.white,
-                            size: 12,
-                          ),
+                          child: const Icon(Icons.camera_alt,
+                              color: Colors.white, size: 12),
                         ),
                       ),
                     ),
@@ -452,31 +475,7 @@ class ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  // ─── Diğer Widgetlar ─────────────────────────────────────────────────────
-
-  Widget _buildRoutesTab() {
-    if (_routes.isEmpty) {
-      return _buildEmptyState(Icons.map_outlined, "Henüz rota yok.");
-    }
-
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: _routes.length,
-      itemBuilder: (_, i) {
-        final route = _routes[i];
-        return ListTile(
-          title: Text(route.routeName),
-          subtitle: Text('Rota ID: ${route.routeId}'),
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => MapScreen(routeId: route.routeId),
-            ),
-          ),
-        );
-      },
-    );
-  }
+  // ─── Visited country flags ────────────────────────────────────────────────
 
   Widget _buildVisitedCountries() {
     if (_visitedCountryIds.isEmpty) return const SizedBox.shrink();
@@ -490,19 +489,19 @@ class ProfileScreenState extends State<ProfileScreen>
         itemCount: _visitedCountryIds.length,
         separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (_, i) {
-          final countryId = _visitedCountryIds[i];
+          final id = _visitedCountryIds[i];
           return ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: Image.asset(
-              'assets/country_flags/$countryId.png',
+              'assets/country_flags/$id.png',
               width: 36,
               height: 24,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
                 width: 36,
                 height: 24,
-                color: Colors.grey.shade300,
-                child: const Icon(Icons.flag, size: 16, color: Colors.grey),
+                color: Colors.white.withOpacity(0.20),
+                child: const Icon(Icons.flag, size: 16, color: Colors.white54),
               ),
             ),
           );
@@ -511,18 +510,7 @@ class ProfileScreenState extends State<ProfileScreen>
     );
   }
 
-  Widget _buildEmptyState(IconData icon, String msg) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 50),
-          const SizedBox(height: 8),
-          Text(msg),
-        ],
-      ),
-    );
-  }
+  // ─── Logout button ────────────────────────────────────────────────────────
 
   Widget _buildLogoutButton(BuildContext context) {
     return PopupMenuButton<String>(
@@ -533,11 +521,11 @@ class ProfileScreenState extends State<ProfileScreen>
   }
 }
 
-// ─── Sliver Delegate ─────────────────────────────────────────────────────────
+// ─── Sliver Tab Bar Delegate ──────────────────────────────────────────────────
 
-class _SliverAppBarDelegate extends SliverPersistentHeaderDelegate {
+class _SliverTabBarDelegate extends SliverPersistentHeaderDelegate {
   final TabBar tabBar;
-  _SliverAppBarDelegate(this.tabBar);
+  const _SliverTabBarDelegate(this.tabBar);
 
   @override
   double get minExtent => tabBar.preferredSize.height;
@@ -545,10 +533,11 @@ class _SliverAppBarDelegate extends SliverPersistentHeaderDelegate {
   double get maxExtent => tabBar.preferredSize.height;
 
   @override
-  Widget build(_, __, ___) => Container(color: Colors.white, child: tabBar);
+  Widget build(_, __, ___) => Container(
+        color: _cardColor,
+        child: tabBar,
+      );
 
   @override
-  bool shouldRebuild(_) => false;
+  bool shouldRebuild(_SliverTabBarDelegate old) => false;
 }
-
-

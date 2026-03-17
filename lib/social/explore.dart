@@ -1,8 +1,18 @@
+// lib/social/explore_optimized.dart
+
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/map+directions/map/map.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
+
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _bgColor = Color(0xFFF7F5F2);
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 class ExploreOptimized extends StatefulWidget {
   const ExploreOptimized({Key? key}) : super(key: key);
@@ -35,10 +45,6 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
     super.dispose();
   }
 
-  // ============================================================
-  // 📥 İLK VERİ YÜKLEME
-  // ============================================================
-
   Future<void> _loadInitialData() async {
     if (_isLoading) return;
 
@@ -55,20 +61,6 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
       );
 
       if (mounted) {
-        // ✅ DEBUG: Gelen veriyi kontrol et
-        debugPrint("📥 EXPLORE DEBUG: Loaded ${data.length} activities");
-
-        if (data.isEmpty) {
-          debugPrint("⚠️ EXPLORE DEBUG: Data is EMPTY!");
-        } else {
-          debugPrint("📊 EXPLORE DEBUG: First 3 activities:");
-          for (var i = 0; i < data.length && i < 3; i++) {
-            debugPrint("  [$i] ID=${data[i].id}, nickName=${data[i].nickName}");
-            debugPrint("  [$i] postImage=${data[i].postImage}");
-            debugPrint("  [$i] postImage.isEmpty=${data[i].postImage.isEmpty}");
-          }
-        }
-
         setState(() {
           _activities.clear();
           _activities.addAll(data);
@@ -76,21 +68,12 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
           _hasMore = data.length >= _pageSize;
           _isLoading = false;
         });
-
-        debugPrint(
-            "✅ EXPLORE DEBUG: State updated, _activities.length=${_activities.length}");
       }
     } catch (e) {
-      debugPrint("❌ EXPLORE DEBUG: Initial load error: $e");
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      debugPrint("❌ EXPLORE initial load error: $e");
+      if (mounted) setState(() => _isLoading = false);
     }
   }
-
-  // ============================================================
-  // 📥 DAHA FAZLA VERİ YÜKLEME (Infinite Scroll)
-  // ============================================================
 
   Future<void> _loadMoreData() async {
     if (_isLoadingMore || !_hasMore || _isLoading) return;
@@ -99,9 +82,6 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
 
     try {
       final offset = _currentPage * _pageSize;
-
-      debugPrint("📥 Loading more: page $_currentPage, offset $offset");
-
       final data = await ApiProvider().fetchExploreFeed(
         limit: _pageSize,
         offset: offset,
@@ -114,21 +94,12 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
           _hasMore = data.length >= _pageSize;
           _isLoadingMore = false;
         });
-
-        debugPrint(
-            "✅ Loaded ${data.length} more activities. Total: ${_activities.length}");
       }
     } catch (e) {
-      debugPrint("❌ Load more error: $e");
-      if (mounted) {
-        setState(() => _isLoadingMore = false);
-      }
+      debugPrint("❌ EXPLORE load more error: $e");
+      if (mounted) setState(() => _isLoadingMore = false);
     }
   }
-
-  // ============================================================
-  // 🎯 SCROLL LİSTENER (Infinite Scroll Trigger)
-  // ============================================================
 
   void _onScroll() {
     if (_scrollController.position.pixels >=
@@ -137,17 +108,7 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
     }
   }
 
-  // ============================================================
-  // 🔄 PULL TO REFRESH
-  // ============================================================
-
-  Future<void> _handleRefresh() async {
-    await _loadInitialData();
-  }
-
-  // ============================================================
-  // 🧭 NAVİGATİON
-  // ============================================================
+  Future<void> _handleRefresh() async => _loadInitialData();
 
   void _navigateToUserProfile(String nickName) {
     Navigator.push(
@@ -158,58 +119,58 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
     );
   }
 
-  // ============================================================
-  // 🎨 UI BUILD
-  // ============================================================
+  void _navigateToPlace(ActivityModel activity) {
+    final coordId = activity.coordId ?? 0;
+    if (coordId == 0 || activity.latitude == null || activity.longitude == null)
+      return;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MapScreen(
+          singleCoordData: {
+            'id': coordId,
+            'name': activity.placeName,
+            'latitude': activity.latitude!,
+            'longitude': activity.longitude!,
+            'imageUrl': activity.placeImageUrl,
+            'type_id': activity.typeId,
+          },
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    debugPrint(
-        "🎨 EXPLORE DEBUG: Building UI, _activities.length=${_activities.length}, _isLoading=$_isLoading");
-
     return Container(
-      color: Colors.grey.shade50,
+      color: _bgColor,
       child: _buildBody(),
     );
   }
 
   Widget _buildBody() {
-    // İlk yükleme
     if (_isLoading && _activities.isEmpty) {
-      debugPrint("🔄 EXPLORE DEBUG: Showing loading indicator");
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: CircularProgressIndicator(color: _teal));
     }
 
-    // Hata durumu
     if (!_isLoading && _activities.isEmpty) {
-      debugPrint("⚠️ EXPLORE DEBUG: Showing empty state");
       return _buildEmptyState();
     }
 
-    // Liste
-    debugPrint(
-        "📋 EXPLORE DEBUG: Building ListView with ${_activities.length} items");
-
     return RefreshIndicator(
       onRefresh: _handleRefresh,
-      color: Colors.deepPurple,
+      color: _teal,
       child: ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: _activities.length + (_hasMore ? 1 : 0),
         itemBuilder: (context, index) {
-          // Son öğede loading indicator göster
           if (index == _activities.length) {
             return _buildLoadingIndicator();
           }
 
           final activity = _activities[index];
-
-          // ✅ DEBUG: Her kart için log
-          if (index < 3) {
-            debugPrint(
-                "🃏 EXPLORE DEBUG: Building card $index, postImage=${activity.postImage}");
-          }
 
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -226,6 +187,7 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
                   _navigateToUserProfile(nickName);
                 }
               },
+              onPlaceTap: _navigateToPlace,
             ),
           );
         },
@@ -238,27 +200,30 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.explore_off,
-            size: 80,
-            color: Colors.grey.shade400,
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEAF7F5),
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFFC2EDE7), width: 1.5),
+            ),
+            child: const Icon(Icons.explore_off, size: 40, color: _teal),
           ),
-          const SizedBox(height: 16),
-          Text(
+          const SizedBox(height: 20),
+          const Text(
             'Henüz aktivite yok',
             style: TextStyle(
               fontSize: 18,
-              color: Colors.grey.shade600,
-              fontWeight: FontWeight.w500,
+              color: Color(0xFF1C1C1C),
+              fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 8),
-          Text(
+          const Text(
             'İlk aktiviteyi paylaşan siz olun!',
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.grey.shade500,
-            ),
+            style:
+                TextStyle(fontSize: 14, color: Color(0xFF9B9B9B), height: 1.5),
           ),
           const SizedBox(height: 24),
           ElevatedButton.icon(
@@ -266,11 +231,12 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
             icon: const Icon(Icons.refresh),
             label: const Text('Yenile'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.deepPurple,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 24,
-                vertical: 12,
-              ),
+              backgroundColor: _teal,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 13),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
             ),
           ),
         ],
@@ -284,9 +250,7 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 16),
       alignment: Alignment.center,
-      child: const CircularProgressIndicator(
-        color: Colors.deepPurple,
-      ),
+      child: const CircularProgressIndicator(color: _teal),
     );
   }
 }

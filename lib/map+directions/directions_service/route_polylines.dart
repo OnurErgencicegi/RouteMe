@@ -1,205 +1,108 @@
+// 📁 lib/map+directions/directions_service/route_polylines.dart
+//
+// Değişiklik: createPolylines'a skipTomTom parametresi eklendi.
+// Cache'ten gelen noktalara TomTom isteği atılmaması için kullanılır.
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart' as fmap;
+import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
-// ✅ YENİ: DotEnv paketi eklendi
 import 'package:flutter_dotenv/flutter_dotenv.dart';
-// ❌ SİLİNDİ: ApiProvider importu kaldırıldı.
 
 class RoutePolylines {
-  // ---------------------------------------------------------------------------
-  // 1. ADIM: DETAYLI ROTA HESAPLAMA (Sadece LatLng Listesi Döndürür)
-  // ---------------------------------------------------------------------------
+  static String _toTomTomMode(String mode) =>
+      mode == 'walking' ? 'pedestrian' : 'car';
+
   static Future<List<LatLng>> _getDetailedRoute(
-      String mode, List<Map<String, dynamic>> orderedCoords) async {
-    // Koordinatları sıraya diz
+    String mode,
+    List<Map<String, dynamic>> orderedCoords,
+  ) async {
     orderedCoords.sort((a, b) {
-      if (a['order'] == null || b['order'] == null) {
-        return 1; // Hata durumunda sona at
-      }
-      return a['order'].compareTo(b['order']);
+      if (a['order'] == null || b['order'] == null) return 1;
+      return (a['order'] as int).compareTo(b['order'] as int);
     });
 
-    // En az 2 nokta yoksa, olduğu gibi geri döndür
-    if (orderedCoords.length < 2) {
-      return orderedCoords
-          .map((c) => LatLng(c['latitude'], c['longitude']))
-          .toList();
-    }
+    final List<LatLng> fallback = orderedCoords
+        .map((c) => LatLng(
+              (c['latitude'] as num).toDouble(),
+              (c['longitude'] as num).toDouble(),
+            ))
+        .toList();
 
-    List<LatLng> routeCoordinates = orderedCoords.map((coord) {
-      return LatLng(coord['latitude'], coord['longitude']);
-    }).toList();
+    if (fallback.length < 2) return fallback;
 
-    // ✅ DEĞİŞİKLİK BURADA:
-    // ApiProvider yerine doğrudan .env dosyasından okuyoruz.
-    final apiKey = dotenv.env['GOOGLE_MAPS_API_KEY'];
-
-    // Güvenlik kontrolü: Key yoksa boşuna istek atma
+    final apiKey = dotenv.env['TOMTOM_API_KEY'];
     if (apiKey == null || apiKey.isEmpty) {
-      debugPrint("❌ HATA: .env dosyasında 'GOOGLE_MAPS_API_KEY' bulunamadı!");
-      return routeCoordinates; // Fallback (Düz çizgi)
+      debugPrint("❌ TOMTOM_API_KEY bulunamadı");
+      return fallback;
     }
 
-    String avoid = "";
-    if (mode == "driving") {
-      avoid = "&avoid=ferries";
-    } else if (mode == "walking") {
-      avoid = "&avoid=highways,tolls,ferries";
-    }
-
-    // Origin (Başlangıç), Destination (Bitiş) ve Waypoints (Aradakiler)
-    final String origin =
-        "${routeCoordinates.first.latitude},${routeCoordinates.first.longitude}";
-    final String destination =
-        "${routeCoordinates.last.latitude},${routeCoordinates.last.longitude}";
-
-    String waypoints = "";
-
-    // Başlangıç ve bitiş haricindeki noktaları 'waypoints' olarak ekle
-    if (routeCoordinates.length > 2) {
-      final intermediates =
-          routeCoordinates.sublist(1, routeCoordinates.length - 1);
-      waypoints = "&waypoints=" +
-          intermediates.map((e) => "${e.latitude},${e.longitude}").join('|');
-    }
-
-    // Temiz URL yapısı
-    String url = "https://maps.googleapis.com/maps/api/directions/json?"
-        "origin=$origin"
-        "&destination=$destination"
-        "&mode=$mode"
-        "$waypoints"
-        "&key=$apiKey$avoid";
-
-    debugPrint(
-        "🌐 Google API İsteği Atılıyor... (Nokta Sayısı: ${routeCoordinates.length})");
+    final String locs =
+        fallback.map((p) => '${p.latitude},${p.longitude}').join(':');
+    final Uri uri = Uri.parse(
+      'https://api.tomtom.com/routing/1/calculateRoute/$locs/json'
+      '?key=$apiKey&travelMode=${_toTomTomMode(mode)}&routeRepresentation=polyline',
+    );
 
     try {
-      final response =
-          await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
-
-      if (response.statusCode == 200) {
-        final jsonData = json.decode(response.body);
-
-        // API'den "OK" dışında bir cevap gelirse (örn: ZERO_RESULTS, REQUEST_DENIED)
-        if (jsonData["status"] != "OK") {
-          debugPrint("⚠️ Google API Uyarısı: ${jsonData['status']}");
-          // Eğer REQUEST_DENIED gelirse, hatayı console'a bas ama uygulamayı çökertme
-          if (jsonData["status"] == "REQUEST_DENIED") {
-            debugPrint("⚠️ Hata Mesajı: ${jsonData['error_message']}");
-          }
-          throw Exception("Google API Status: ${jsonData['status']}");
+      final res = await http.get(uri).timeout(const Duration(seconds: 20));
+      if (res.statusCode != 200) return fallback;
+      final json = jsonDecode(res.body) as Map<String, dynamic>;
+      final routes = json['routes'] as List?;
+      if (routes == null || routes.isEmpty) return fallback;
+      final pts = <LatLng>[];
+      for (final leg in routes[0]['legs'] as List) {
+        for (final pt in leg['points'] as List) {
+          pts.add(LatLng(
+            (pt['latitude'] as num).toDouble(),
+            (pt['longitude'] as num).toDouble(),
+          ));
         }
-
-        if ((jsonData["routes"] as List).isNotEmpty) {
-          final route = jsonData["routes"][0];
-
-          // 🔥 PERFORMANS OPTİMİZASYONU:
-          if (route["overview_polyline"] != null) {
-            return decodePolyline(route["overview_polyline"]["points"]);
-          } else {
-            // Yedek yöntem: Parça parça birleştir
-            List<LatLng> fullPolyline = [];
-            for (var leg in route["legs"]) {
-              for (var step in leg["steps"]) {
-                fullPolyline.addAll(decodePolyline(step["polyline"]["points"]));
-              }
-            }
-            return fullPolyline;
-          }
-        } else {
-          throw Exception("Rota bulunamadı.");
-        }
-      } else {
-        throw Exception("HTTP Hatası: ${response.statusCode}");
       }
+      debugPrint('✅ TomTom: ${pts.length} nokta');
+      return pts.isEmpty ? fallback : pts;
     } catch (e) {
-      debugPrint("❌ Rota Çizim Hatası (Fallback: Düz Çizgi): $e");
-      // Hata durumunda harita boş kalmasın diye düz çizgileri döndür
-      return routeCoordinates;
+      debugPrint('❌ TomTom Routing: $e');
+      return fallback;
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // 2. ADIM: MESAFE HESAPLAMA (Gerekirse kullanılır)
-  // ---------------------------------------------------------------------------
+  /// [skipTomTom] = true → verilen noktaları direkt polyline'a çevirir,
+  /// TomTom isteği ATMAZ. DB cache'ten gelen noktalarda kullanılır.
+  static Future<List<fmap.Polyline>> createPolylines(
+    List<LatLng> routeCoordinates,
+    String mode, {
+    bool skipTomTom = false,
+  }) async {
+    List<LatLng> finalCoords = routeCoordinates;
 
-
-
-
-  // ---------------------------------------------------------------------------
-  // 3. ADIM: POLYLINE DECODE (Sadece Koordinat Çözer)
-  // ---------------------------------------------------------------------------
-  static List<LatLng> decodePolyline(String encoded) {
-    List<LatLng> polylineCoords = [];
-    int index = 0, len = encoded.length;
-    int lat = 0, lng = 0;
-
-    while (index < len) {
-      int b, shift = 0, result = 0;
-      do {
-        b = encoded.codeUnitAt(index++) - 63;
-        result |= (b & 0x1F) << shift;
-        shift += 5;
-      } while (b >= 0x20);
-      int dlat = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-      lat += dlat;
-
-      shift = 0;
-      result = 0;
-      do {
-        b = encoded.codeUnitAt(index++) - 63;
-        result |= (b & 0x1F) << shift;
-        shift += 5;
-      } while (b >= 0x20);
-      int dlng = (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
-      lng += dlng;
-
-      polylineCoords.add(LatLng(lat / 1E5, lng / 1E5));
-    }
-    return polylineCoords;
-  }
-
-  // ---------------------------------------------------------------------------
-  // 4. ADIM: MAIN FONKSİYON (Sadece Polyline Döndürür)
-  // ---------------------------------------------------------------------------
-  static Future<Set<Polyline>> createPolylines(
-      List<LatLng> routeCoordinates, String mode) async {
-    List<LatLng> finalCoordinates = routeCoordinates;
-
-    if (mode == "walking" || mode == "driving") {
+    if (!skipTomTom && (mode == 'walking' || mode == 'driving')) {
       try {
-        // Map formatına çevir
-        List<Map<String, dynamic>> orderedCoords = [];
-        for (int i = 0; i < routeCoordinates.length; i++) {
-          orderedCoords.add({
-            'order': i,
-            'latitude': routeCoordinates[i].latitude,
-            'longitude': routeCoordinates[i].longitude,
-          });
-        }
-
-        finalCoordinates = await _getDetailedRoute(mode, orderedCoords);
+        final ordered = [
+          for (int i = 0; i < routeCoordinates.length; i++)
+            {
+              'order': i,
+              'latitude': routeCoordinates[i].latitude,
+              'longitude': routeCoordinates[i].longitude,
+            }
+        ];
+        finalCoords = await _getDetailedRoute(mode, ordered);
       } catch (e) {
-        debugPrint("Detaylı rota ana fonksiyon hatası: $e");
-        // Hata olsa bile finalCoordinates = routeCoordinates olduğu için düz çizgi çizilir (Fallback).
+        debugPrint('Polyline hatası: $e');
       }
     }
 
-    Color polylineColor = mode == "walking" ? Colors.green : Colors.blue;
-
-    return {
-      Polyline(
-        polylineId: const PolylineId('route'),
-        color: polylineColor,
-        width: 5,
-        points: finalCoordinates,
-        jointType: JointType.round,
-        startCap: Cap.roundCap,
-        endCap: Cap.roundCap,
+    return [
+      fmap.Polyline(
+        points: finalCoords,
+        color: mode == 'walking'
+            ? const Color(0xFF2BAE9A)
+            : const Color(0xFF4A9CC8),
+        strokeWidth: 5,
+        strokeJoin: StrokeJoin.round,
+        strokeCap: StrokeCap.round,
       ),
-    };
+    ];
   }
 }
-

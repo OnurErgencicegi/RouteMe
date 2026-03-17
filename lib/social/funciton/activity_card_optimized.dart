@@ -8,16 +8,32 @@ import 'package:routeappyeni/social/funciton/comment_section.dart';
 import '/flask_request/api_provider.dart';
 import 'package:routeappyeni/auth/user_session.dart';
 
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _tealPale = Color(0xFFEAF7F5);
+const _tealMid = Color(0xFFC2EDE7);
+const _bgColor = Color(0xFFF7F5F2);
+const _cardColor = Color(0xFFFFFFFF);
+const _border = Color(0xFFEDEBE6);
+const _textPrimary = Color(0xFF1C1C1C);
+const _textMuted = Color(0xFF9B9B9B);
+const _likeColor = Color(0xFFF07070);
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 class ActivityCardOptimized extends StatefulWidget {
   final ActivityModel activity;
   final VoidCallback? onUserTap;
   final void Function(String nickName)? onCommentUserTap;
+  final void Function(ActivityModel activity)? onPlaceTap;
 
   const ActivityCardOptimized({
     Key? key,
     required this.activity,
     this.onUserTap,
     this.onCommentUserTap,
+    this.onPlaceTap,
   }) : super(key: key);
 
   @override
@@ -31,7 +47,6 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   late int _commentCount;
 
   bool _likeLock = false;
-
   bool _commentsExpanded = false;
   bool _commentsLoading = false;
   bool _commentsLoaded = false;
@@ -53,7 +68,6 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         _isLiked = widget.activity.isLikedByMe;
         _likesCount = widget.activity.likesCount;
         _commentCount = widget.activity.commentCount;
-
         if (widget.activity.id != oldWidget.activity.id) {
           _comments = [];
           _commentsLoaded = false;
@@ -63,18 +77,13 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     }
   }
 
-  // ============================================================
-  // 🚀 LAZY LOAD COMMENTS
-  // ============================================================
+  // ─── Lazy load comments ───────────────────────────────────────────────────
 
   Future<void> _loadComments() async {
     if (_commentsLoaded || _commentsLoading) return;
-
     setState(() => _commentsLoading = true);
-
     try {
       final response = await ApiProvider().getComments(widget.activity.id);
-
       if (response != null && mounted) {
         setState(() {
           _comments = response;
@@ -89,59 +98,43 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         );
       }
     } finally {
-      if (mounted) {
-        setState(() => _commentsLoading = false);
-      }
+      if (mounted) setState(() => _commentsLoading = false);
     }
   }
 
   void _toggleComments() {
-    setState(() {
-      _commentsExpanded = !_commentsExpanded;
-    });
-
-    if (_commentsExpanded && !_commentsLoaded) {
-      _loadComments();
-    }
+    setState(() => _commentsExpanded = !_commentsExpanded);
+    if (_commentsExpanded && !_commentsLoaded) _loadComments();
   }
 
-  // ============================================================
-  // LIKE ACTION (Optimistic UI)
-  // ============================================================
+  // ─── Like (optimistic UI) ─────────────────────────────────────────────────
 
   Future<void> _toggleLike() async {
     if (_likeLock || widget.activity.id == 0) return;
-
     setState(() => _likeLock = true);
-
-    final previousState = _isLiked;
-
+    final prev = _isLiked;
     setState(() {
       _isLiked = !_isLiked;
       _likesCount += _isLiked ? 1 : -1;
     });
-
     try {
       await ApiProvider().toggleLike(widget.activity.id);
       widget.activity.isLikedByMe = _isLiked;
     } catch (e) {
       setState(() {
-        _isLiked = previousState;
+        _isLiked = prev;
         _likesCount += _isLiked ? 1 : -1;
       });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Hata: $e")),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text("Hata: $e")));
       }
     } finally {
       if (mounted) setState(() => _likeLock = false);
     }
   }
 
-  // ============================================================
-  // ADD COMMENT
-  // ============================================================
+  // ─── Add comment ─────────────────────────────────────────────────────────
 
   Future<void> _addComment(String text, String? parentId) async {
     try {
@@ -150,10 +143,8 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         text: text,
         parentId: parentId,
       );
-
       if (!mounted) return;
       final session = UserSession();
-
       setState(() {
         _comments.add(Comment(
           id: "temp_${DateTime.now().millisecondsSinceEpoch}",
@@ -174,20 +165,21 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     }
   }
 
-  // ============================================================
-  // UI BUILD
-  // ============================================================
+  // ─── Build ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    // ✅ postImage da postCaption da boşsa kart render etme
     final bool hasImage = widget.activity.postImage.isNotEmpty;
     final bool hasCaption = widget.activity.postCaption.isNotEmpty;
 
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-      elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: 0,
+      color: _cardColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: _border, width: 1),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(12.0),
         child: Column(
@@ -195,22 +187,18 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
           children: [
             _buildHeader(),
             const SizedBox(height: 12),
-
-            // ✅ postImage varsa göster, yoksa atla
             if (hasImage) _buildPostImage(),
-
-            // ✅ postCaption varsa göster (zaten conditional'dı, korundu)
             if (hasCaption)
               Padding(
                 padding: EdgeInsets.only(top: hasImage ? 10.0 : 0),
                 child: Text(
                   widget.activity.postCaption,
-                  style: const TextStyle(fontSize: 15, height: 1.4),
+                  style: const TextStyle(
+                      fontSize: 15, height: 1.4, color: _textPrimary),
                 ),
               ),
-
             const SizedBox(height: 12),
-            const Divider(height: 1),
+            const Divider(height: 1, color: _border),
             Padding(
               padding:
                   const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
@@ -222,7 +210,6 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
                 ],
               ),
             ),
-
             if (_commentsExpanded) _buildCommentsSection(),
           ],
         ),
@@ -230,9 +217,19 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     );
   }
 
+  // ─── Header ───────────────────────────────────────────────────────────────
+
   Widget _buildHeader() {
+    final bool showPlaceChip = widget.onPlaceTap != null &&
+        widget.activity.placeImageUrl.isNotEmpty &&
+        (widget.activity.coordId ?? 0) != 0 &&
+        widget.activity.latitude != null &&
+        widget.activity.longitude != null;
+
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Avatar
         GestureDetector(
           onTap: widget.onUserTap,
           child: Container(
@@ -240,7 +237,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
             height: 44,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              border: Border.all(color: Colors.grey.shade200),
+              border: Border.all(color: _tealMid, width: 1.5),
             ),
             child: ClipOval(
               child: widget.activity.pfpImageUrl.isNotEmpty
@@ -248,16 +245,17 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
                       imageUrl: widget.activity.pfpImageUrl,
                       fit: BoxFit.cover,
                       memCacheHeight: 100,
-                      placeholder: (_, __) =>
-                          Container(color: Colors.grey[200]),
+                      placeholder: (_, __) => Container(color: _tealPale),
                       errorWidget: (_, __, ___) =>
-                          const Icon(Icons.person, color: Colors.grey),
+                          const Icon(Icons.person, color: _textMuted),
                     )
-                  : const Icon(Icons.person, color: Colors.grey),
+                  : const Icon(Icons.person, color: _textMuted),
             ),
           ),
         ),
         const SizedBox(width: 10),
+
+        // Name + place
         Expanded(
           child: GestureDetector(
             onTap: widget.onUserTap,
@@ -267,23 +265,20 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
                 Text(
                   widget.activity.nickName,
                   style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                    color: _textPrimary,
                   ),
                 ),
                 if (widget.activity.placeName.isNotEmpty)
                   Row(
                     children: [
-                      const Icon(Icons.location_on,
-                          size: 12, color: Colors.blueGrey),
+                      const Icon(Icons.location_on, size: 12, color: _teal),
                       const SizedBox(width: 2),
                       Flexible(
                         child: Text(
                           widget.activity.placeName,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Colors.blueGrey,
-                          ),
+                          style: const TextStyle(fontSize: 12, color: _teal),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -293,11 +288,63 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
             ),
           ),
         ),
-        Text(
-          widget.activity.createdAt,
-          style: const TextStyle(fontSize: 11, color: Colors.grey),
+        const SizedBox(width: 8),
+
+        // Trailing: date + optional place chip
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.activity.createdAt,
+              style: const TextStyle(fontSize: 11, color: _textMuted),
+            ),
+            if (showPlaceChip) ...[
+              const SizedBox(height: 6),
+              _buildPlaceChip(),
+            ],
+          ],
         ),
       ],
+    );
+  }
+
+  Widget _buildPlaceChip() {
+    return GestureDetector(
+      onTap: () => widget.onPlaceTap?.call(widget.activity),
+      child: Stack(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: CachedNetworkImage(
+              imageUrl: widget.activity.placeImageUrl,
+              width: 44,
+              height: 44,
+              fit: BoxFit.cover,
+              placeholder: (_, __) =>
+                  Container(width: 44, height: 44, color: _tealPale),
+              errorWidget: (_, __, ___) => Container(
+                width: 44,
+                height: 44,
+                color: _tealPale,
+                child: const Icon(Icons.map, size: 20, color: _teal),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 3,
+            right: 3,
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.90),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.location_on, size: 10, color: _teal),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -311,8 +358,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
           width: double.infinity,
           fit: BoxFit.cover,
           memCacheHeight: 800,
-          placeholder: (context, url) =>
-              Container(height: 200, color: Colors.grey[200]),
+          placeholder: (_, __) => Container(height: 200, color: _tealPale),
           errorWidget: (_, __, ___) =>
               const SizedBox(height: 200, child: Icon(Icons.broken_image)),
         ),
@@ -330,14 +376,14 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
           children: [
             Icon(
               _isLiked ? Icons.favorite : Icons.favorite_border,
-              color: _isLiked ? Colors.pink : Colors.grey.shade600,
+              color: _isLiked ? _likeColor : _textMuted,
               size: 22,
             ),
             const SizedBox(width: 6),
             Text(
               '$_likesCount',
               style: TextStyle(
-                color: _isLiked ? Colors.pink : Colors.grey.shade700,
+                color: _isLiked ? _likeColor : _textMuted,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -359,17 +405,14 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
               _commentsExpanded
                   ? Icons.chat_bubble_rounded
                   : Icons.chat_bubble_outline_rounded,
-              color:
-                  _commentsExpanded ? Colors.deepPurple : Colors.grey.shade600,
+              color: _commentsExpanded ? _teal : _textMuted,
               size: 22,
             ),
             const SizedBox(width: 6),
             Text(
               '$_commentCount',
               style: TextStyle(
-                color: _commentsExpanded
-                    ? Colors.deepPurple
-                    : Colors.grey.shade700,
+                color: _commentsExpanded ? _teal : _textMuted,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -383,17 +426,15 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     if (_commentsLoading) {
       return const Padding(
         padding: EdgeInsets.all(16.0),
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: CircularProgressIndicator(color: _teal)),
       );
     }
-
     if (!_commentsLoaded) {
       return const Padding(
         padding: EdgeInsets.all(16.0),
         child: Center(child: Text("Yorumlar yükleniyor...")),
       );
     }
-
     return CommentSection(
       comments: _comments,
       onCommentSubmitted: _addComment,

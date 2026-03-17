@@ -1,8 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:http/http.dart' as http;
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:latlong2/latlong.dart' hide Path;
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/map/category/types.dart';
 
@@ -23,27 +22,17 @@ Future<List<LatLng>?> sendRouteRequestToApi({
 }) async {
   final apiProvider = ApiProvider();
 
-  // Supabase token’ını al
-  String token;
-  try {
-    token = await apiProvider.getToken();
-  } catch (e) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-          content: Text("Giriş yapılmamış. Lütfen tekrar giriş yapın.")),
-    );
-    return null;
-  }
-
-  // Kategorileri storage'dan oku
+  // Kategori tercihlerini paralel oku
   const FlutterSecureStorage secureStorage = FlutterSecureStorage();
-  List<int> categoryIds = [];
-  for (var category in categories) {
-    String? val = await secureStorage.read(key: 'category_${category.id}');
-    if (val == 'true') {
-      categoryIds.add(category.id);
-    }
-  }
+  final List<Future<MapEntry<int, bool>>> reads =
+      categories.map((category) async {
+    final val = await secureStorage.read(key: 'category_${category.id}');
+    return MapEntry(category.id, val == 'true');
+  }).toList();
+
+  final results = await Future.wait(reads);
+  final List<int> categoryIds =
+      results.where((e) => e.value).map((e) => e.key).toList();
 
   final Map<String, dynamic> requestBody = {
     "city_id": cityId,
@@ -69,23 +58,21 @@ Future<List<LatLng>?> sendRouteRequestToApi({
   }
 
   try {
-    final response = await http.post(
-      Uri.parse('$baseUrl/calculate_route'),
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'application/json',
-      },
-      body: json.encode(requestBody),
-    );
-
     debugPrint("🚀 API'ye gönderilen body: ${json.encode(requestBody)}");
+
+    final uri = Uri.parse('$baseUrl/calculate_route');
+    // authorizedPost içinde getToken() çağrılıyor — token ayrıca almaya gerek yok
+    final response = await apiProvider.authorizedPost(uri, body: requestBody);
 
     if (response.statusCode == 200) {
       final responseData = json.decode(response.body);
       if (responseData.containsKey("route")) {
-        List<dynamic> routeData = responseData["route"];
+        final List<dynamic> routeData = responseData["route"];
         return routeData
-            .map<LatLng>((point) => LatLng(point["lat"], point["lng"]))
+            .map<LatLng>((point) => LatLng(
+                  (point["lat"] as num).toDouble(),
+                  (point["lng"] as num).toDouble(),
+                ))
             .toList();
       } else {
         throw Exception("API'den geçerli rota verisi alınamadı.");
@@ -95,9 +82,12 @@ Future<List<LatLng>?> sendRouteRequestToApi({
     }
   } catch (e) {
     debugPrint("❌ Hata: $e");
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Bir hata oluştu. Lütfen tekrar deneyin.")),
-    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text("Bir hata oluştu. Lütfen tekrar deneyin.")),
+      );
+    }
     return null;
   }
 }

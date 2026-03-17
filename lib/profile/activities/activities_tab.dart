@@ -1,45 +1,370 @@
 // 📁 lib/profile/activities/activities_tab.dart
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:intl/intl.dart';
+import 'package:routeappyeni/profile/profile/wishlist/wishlist_item_model.dart';
 import 'package:sliding_up_panel/sliding_up_panel.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
 import 'package:routeappyeni/map+directions/map/marker_helper.dart';
+import 'package:routeappyeni/map+directions/map/micro_marker_painter.dart';
+import 'package:routeappyeni/map+directions/map/importance_scorer.dart';
+import 'package:routeappyeni/map+directions/slider.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
+import 'package:routeappyeni/flask_request/api_provider.dart';
+
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _tealLight = Color(0xFF3EC9B4);
+const _tealPale = Color(0xFFEAF7F5);
+const _tealMid = Color(0xFFC2EDE7);
+const _bgColor = Color(0xFFF7F5F2);
+const _cardColor = Color(0xFFFFFFFF);
+const _border = Color(0xFFEDEBE6);
+const _textPrimary = Color(0xFF1C1C1C);
+const _textMuted = Color(0xFF9B9B9B);
+const _wishlistRed = Color(0xFFFF6B6B);
+
+const _accents = [
+  Color(0xFF2BAE9A),
+  Color(0xFF4A9CC8),
+  Color(0xFF5BA85A),
+  Color(0xFFD4845A),
+  Color(0xFF9B7FD4),
+  Color(0xFFD4A843),
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 class ActivitiesTab extends StatefulWidget {
   final List<ActivityModel> activities;
+  final ActivityModel? pendingOpenActivity;
+  final ScrollController? outerScrollController;
 
-  const ActivitiesTab({super.key, required this.activities});
+  const ActivitiesTab({
+    super.key,
+    required this.activities,
+    this.pendingOpenActivity,
+    this.outerScrollController,
+  });
 
   @override
   State<ActivitiesTab> createState() => _ActivitiesTabState();
 }
 
-class _ActivitiesTabState extends State<ActivitiesTab> {
+class _ActivitiesTabState extends State<ActivitiesTab>
+    with TickerProviderStateMixin {
+  // ── Controllers ─────────────────────────────────────────────────────────────
   final PanelController _panelController = PanelController();
-  GoogleMapController? _mapController;
-  Set<Marker> _markers = {};
+  final MapController _mapController = MapController();
+  late final TabController _tabController;
+  final ApiProvider _apiProvider = ApiProvider();
 
-  static const double _collapsedHeight = 64;
-
+  // ── Visited state ────────────────────────────────────────────────────────────
+  List<Marker> _visitedMarkers = [];
   Map<String, Map<String, List<ActivityModel>>> _groupedActivities = {};
   Map<int, String> _cityIdToNameMap = {};
   Map<int, String> _countryIdToNameMap = {};
   Map<String, int> _countryNameToIdMap = {};
 
+  // ── Wishlist state ───────────────────────────────────────────────────────────
+  List<WishlistItemModel> _wishlistItems = [];
+  List<Marker> _wishlistMarkers = [];
+  Set<int> _wishlistCoordIds = {}; // ← eklendi
+  bool _wishlistLoaded = false;
+  bool _wishlistLoading = false;
+
+  // ── Shared ───────────────────────────────────────────────────────────────────
+  ActivityModel? _selectedActivity;
+  WishlistItemModel? _selectedWishlistItem;
+  bool _isSliderOpen = false;
+
+  static const double _collapsedHeight = 72;
+
+  String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
+
+  List<Marker> get _activeMarkers =>
+      _tabController.index == 0 ? _visitedMarkers : _wishlistMarkers;
+
+  // ─── Outer scroll helpers ────────────────────────────────────────────────────
+
+  void _syncOuterScroll(double pos) {
+    final ctrl = widget.outerScrollController;
+    if (ctrl == null || !ctrl.hasClients) return;
+    try {
+      final max = ctrl.position.maxScrollExtent;
+      if (max <= 0) return;
+      ctrl.jumpTo(pos * max);
+    } catch (_) {}
+  }
+
+  void _scrollOuterToMax() {
+    final ctrl = widget.outerScrollController;
+    if (ctrl == null || !ctrl.hasClients) return;
+    try {
+      final max = ctrl.position.maxScrollExtent;
+      if (max <= 0) return;
+      ctrl.animateTo(
+        max,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubic,
+      );
+    } catch (_) {}
+  }
+
+  void _scrollOuterToZero() {
+    final ctrl = widget.outerScrollController;
+    if (ctrl == null || !ctrl.hasClients) return;
+    try {
+      ctrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOutCubic,
+      );
+    } catch (_) {}
+  }
+
+  // ────────────────────────────────────────────────────────────────────────────
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: 2, vsync: this)
+      ..addListener(_onTabChanged);
+
     _prepareDataMaps();
-    _initMapMarkers(); // async, await gerekmez — fire and forget
     _groupActivities();
+    _initVisitedMarkers();
+
+    if (widget.pendingOpenActivity != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSliderForActivity(widget.pendingOpenActivity!);
+      });
+    }
   }
+
+  @override
+  void didUpdateWidget(covariant ActivitiesTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pendingOpenActivity != null &&
+        widget.pendingOpenActivity != oldWidget.pendingOpenActivity) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSliderForActivity(widget.pendingOpenActivity!);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabController
+      ..removeListener(_onTabChanged)
+      ..dispose();
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  // ── Tab değişimi ─────────────────────────────────────────────────────────────
+
+  void _onTabChanged() {
+    if (!_tabController.indexIsChanging) return;
+    setState(() => _isSliderOpen = false);
+
+    if (_tabController.index == 1 && !_wishlistLoaded) {
+      _loadWishlist();
+    } else {
+      setState(() {});
+      _fitBoundsForActiveTab();
+    }
+  }
+
+  // ── Visited markers ──────────────────────────────────────────────────────────
+
+  Future<void> _initVisitedMarkers() async {
+    if (widget.activities.isEmpty) return;
+    await CustomMarkers.loadIcons();
+    if (!mounted) return;
+    await _rebuildVisitedMarkers();
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => _fitBoundsForActiveTab());
+  }
+
+  /// Wishlist bilgisi değişince de çağrılır — marker'lar güncellenir.
+  Future<void> _rebuildVisitedMarkers() async {
+    if (!mounted) return;
+
+    final markers = await MarkerHelper.createMarkersFromActivities(
+      widget.activities,
+      setState,
+      wishlistIds: _wishlistCoordIds, // ← wishlist durumu geçiliyor
+      onMarkerTap: (activity) {
+        setState(() => _isSliderOpen = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          setState(() {
+            _selectedActivity = activity;
+            _selectedWishlistItem = null;
+            _isSliderOpen = true;
+          });
+          _scrollOuterToMax();
+        });
+      },
+    );
+
+    if (!mounted) return;
+    setState(() => _visitedMarkers = markers);
+  }
+
+  // ── Wishlist ─────────────────────────────────────────────────────────────────
+
+  Future<void> _loadWishlist() async {
+    if (_wishlistLoading) return;
+    setState(() => _wishlistLoading = true);
+
+    try {
+      final raw = await _apiProvider.fetchMyWishlist(limit: 200);
+      if (!mounted) return;
+
+      final items = raw
+          .map((j) => WishlistItemModel.fromJson(j))
+          .where((w) => w.hasCoords)
+          .toList();
+
+      // Wishlist coord ID set'ini çıkar
+      final coordIds = items.map((w) => w.coordId).toSet();
+
+      await CustomMarkers.loadIcons();
+      if (!mounted) return;
+
+      final markers = _buildWishlistMarkers(items);
+
+      setState(() {
+        _wishlistItems = items;
+        _wishlistMarkers = markers;
+        _wishlistCoordIds = coordIds; // ← kaydet
+        _wishlistLoaded = true;
+        _wishlistLoading = false;
+      });
+
+      // Visited marker'ları wishlist bilgisiyle yeniden oluştur
+      await _rebuildVisitedMarkers();
+
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _fitBoundsForActiveTab());
+    } catch (e) {
+      debugPrint('❌ [WISHLIST TAB] load error: $e');
+      if (mounted) setState(() => _wishlistLoading = false);
+    }
+  }
+
+  List<Marker> _buildWishlistMarkers(List<WishlistItemModel> items) {
+    return items.map((item) {
+      return Marker(
+        point: LatLng(item.latitude!, item.longitude!),
+        width: 100,
+        height: 100,
+        alignment: Alignment.center,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            setState(() => _isSliderOpen = false);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                setState(() {
+                  _selectedWishlistItem = item;
+                  _selectedActivity = null;
+                  _isSliderOpen = true;
+                });
+                _scrollOuterToMax();
+              }
+            });
+          },
+          child: MicroMarkerPainter.get(
+            CoordStatus.wishlist,
+            MarkerTier.hero,
+            typeId: item.typeId ?? 1,
+            score: 100,
+          ),
+        ),
+      );
+    }).toList();
+  }
+
+  // ── Fit bounds ───────────────────────────────────────────────────────────────
+
+  void _fitBoundsForActiveTab() {
+    if (_tabController.index == 0) {
+      _fitBoundsVisited();
+    } else {
+      _fitBoundsWishlist();
+    }
+  }
+
+  void _fitBoundsVisited() {
+    final valid = widget.activities
+        .where((a) => a.latitude != null && a.longitude != null)
+        .toList();
+    if (valid.isEmpty) return;
+    _fitToPoints(valid.map((a) => LatLng(a.latitude!, a.longitude!)).toList());
+  }
+
+  void _fitBoundsWishlist() {
+    final pts = _wishlistItems
+        .where((w) => w.hasCoords)
+        .map((w) => LatLng(w.latitude!, w.longitude!))
+        .toList();
+    if (pts.isEmpty) return;
+    _fitToPoints(pts);
+  }
+
+  void _fitToPoints(List<LatLng> points) {
+    if (points.isEmpty) return;
+    if (points.length == 1) {
+      _mapController.move(points.first, 12);
+      return;
+    }
+    double minLat = points.first.latitude, maxLat = points.first.latitude;
+    double minLng = points.first.longitude, maxLng = points.first.longitude;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLng) minLng = p.longitude;
+      if (p.longitude > maxLng) maxLng = p.longitude;
+    }
+    _mapController.fitCamera(
+      CameraFit.bounds(
+        bounds: LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng)),
+        padding: const EdgeInsets.all(50),
+      ),
+    );
+  }
+
+  // ── Slider helpers ───────────────────────────────────────────────────────────
+
+  void _openSliderForActivity(ActivityModel activity) {
+    setState(() => _isSliderOpen = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        setState(() {
+          _selectedActivity = activity;
+          _selectedWishlistItem = null;
+          _isSliderOpen = true;
+        });
+        _scrollOuterToMax();
+      }
+    });
+  }
+
+  void _closeSlider() {
+    setState(() => _isSliderOpen = false);
+    _scrollOuterToZero();
+  }
+
+  // ── Data helpers ─────────────────────────────────────────────────────────────
 
   void _prepareDataMaps() {
     _cityIdToNameMap = cityNameToId.map((k, v) => MapEntry(v, _cap(k)));
@@ -48,71 +373,19 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
   }
 
   String _cap(String s) =>
-      s.isEmpty ? s : "${s[0].toUpperCase()}${s.substring(1).toLowerCase()}";
+      s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1).toLowerCase()}';
 
   void _groupActivities() {
     final temp = <String, Map<String, List<ActivityModel>>>{};
-
     for (final a in widget.activities) {
       final country =
-          _countryIdToNameMap[a.countryId ?? 0] ?? "Unknown Country";
-      final city = _cityIdToNameMap[a.cityId ?? 0] ?? "Unknown City";
-
+          _countryIdToNameMap[a.countryId ?? 0] ?? 'Unknown Country';
+      final city = _cityIdToNameMap[a.cityId ?? 0] ?? 'Unknown City';
       temp.putIfAbsent(country, () => {});
       temp[country]!.putIfAbsent(city, () => []);
       temp[country]![city]!.add(a);
     }
-
     setState(() => _groupedActivities = temp);
-  }
-
-  Future<void> _initMapMarkers() async {
-    if (widget.activities.isEmpty) return;
-
-    await CustomMarkers.loadIcons();
-    if (!mounted) return;
-
-    // ✅ createMarkersFromActivities artık async — await gerekiyor
-    final markers = await MarkerHelper.createMarkersFromActivities(
-      widget.activities,
-      setState,
-      onMarkerTap: (_) => _panelController.open(),
-    );
-
-    if (!mounted) return;
-    setState(() => _markers = markers);
-
-    _fitBounds();
-  }
-
-  void _fitBounds() {
-    if (_mapController == null || widget.activities.isEmpty) return;
-
-    final valid = widget.activities
-        .where((a) => a.latitude != null && a.longitude != null)
-        .toList();
-
-    if (valid.isEmpty) return;
-
-    double? minLat, maxLat, minLng, maxLng;
-    for (final a in valid) {
-      final lat = a.latitude!;
-      final lng = a.longitude!;
-      if (minLat == null || lat < minLat) minLat = lat;
-      if (maxLat == null || lat > maxLat) maxLat = lat;
-      if (minLng == null || lng < minLng) minLng = lng;
-      if (maxLng == null || lng > maxLng) maxLng = lng;
-    }
-
-    _mapController!.animateCamera(
-      CameraUpdate.newLatLngBounds(
-        LatLngBounds(
-          southwest: LatLng(minLat!, minLng!),
-          northeast: LatLng(maxLat!, maxLng!),
-        ),
-        50.0,
-      ),
-    );
   }
 
   String _formatDate(String d) {
@@ -123,119 +396,1111 @@ class _ActivitiesTabState extends State<ActivitiesTab> {
     }
   }
 
+  // ─── Build ────────────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB),
-      body: SlidingUpPanel(
-        controller: _panelController,
-        minHeight: _collapsedHeight,
-        maxHeight: MediaQuery.of(context).size.height * 0.8,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        parallaxEnabled: true,
-        parallaxOffset: 0.25,
-        body: GoogleMap(
-          padding: EdgeInsets.only(
-            bottom: _collapsedHeight + kBottomNavigationBarHeight + 65,
-          ),
-          initialCameraPosition: CameraPosition(
-            target: cityNameToCoords['istanbul'] ?? const LatLng(39.1, 35.2),
-            zoom: 5,
-          ),
-          markers: _markers,
-          onMapCreated: (c) {
-            _mapController = c;
-            Future.delayed(const Duration(milliseconds: 200), _fitBounds);
-          },
-          zoomControlsEnabled: false,
-          myLocationButtonEnabled: false,
-          mapToolbarEnabled: false,
-          compassEnabled: false,
-          gestureRecognizers: {
-            Factory<OneSequenceGestureRecognizer>(
-              () => EagerGestureRecognizer(),
-            ),
-          },
-        ),
-        collapsed: SafeArea(
-          top: false,
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: _collapsedHeader(),
-          ),
-        ),
-        panel: _panelContent(),
-      ),
-    );
-  }
+    final screenHeight = MediaQuery.of(context).size.height;
+    final panelMaxHeight = screenHeight - kToolbarHeight;
 
-  Widget _collapsedHeader() {
-    return SizedBox(
-      height: _collapsedHeight,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+    final sliderCoordId =
+        _selectedActivity?.coordId ?? _selectedWishlistItem?.coordId ?? 0;
+    final sliderTitle =
+        _selectedActivity?.placeName ?? _selectedWishlistItem?.name ?? '';
+    final sliderImageUrl = _selectedActivity?.placeImageUrl ??
+        _selectedWishlistItem?.imageUrl ??
+        '';
+
+    return Scaffold(
+      backgroundColor: _bgColor,
+      body: Stack(
         children: [
-          Container(
-            width: 32,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey.shade400,
-              borderRadius: BorderRadius.circular(10),
+          SlidingUpPanel(
+            controller: _panelController,
+            minHeight: _collapsedHeight,
+            maxHeight: panelMaxHeight,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+            parallaxEnabled: true,
+            parallaxOffset: 0.25,
+            color: _cardColor,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.08),
+                blurRadius: 24,
+                offset: const Offset(0, -6),
+              ),
+            ],
+            onPanelSlide: _syncOuterScroll,
+            body: FlutterMap(
+              mapController: _mapController,
+              options: const MapOptions(
+                initialCenter: LatLng(41.0082, 28.9784),
+                initialZoom: 5,
+              ),
+              children: [
+                TileLayer(
+                  urlTemplate:
+                      'https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png'
+                      '?key={apiKey}&tileSize=256',
+                  additionalOptions: {'apiKey': _tomtomKey},
+                  userAgentPackageName: 'com.yourcompany.routeapp',
+                ),
+                if (_activeMarkers.isNotEmpty)
+                  MarkerLayer(markers: _activeMarkers),
+              ],
             ),
+            collapsed: _collapsedHeader(),
+            panel: _panelContent(),
           ),
-          const SizedBox(height: 8),
-          const Text(
-            "Places I have been",
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
+          if (sliderCoordId > 0 &&
+              (_selectedActivity != null || _selectedWishlistItem != null))
+            SliderWidget(
+              isOpen: _isSliderOpen,
+              coordId: sliderCoordId,
+              title: sliderTitle,
+              imageUrl: sliderImageUrl,
+              onClose: _closeSlider,
+            ),
         ],
       ),
     );
   }
 
-  Widget _panelContent() {
-    return Padding(
-      padding: const EdgeInsets.only(top: _collapsedHeight),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: _groupedActivities.entries.map((country) {
-          final countryId = _countryNameToIdMap[country.key];
+  // ─── Collapsed Header ─────────────────────────────────────────────────────
 
-          return ExpansionTile(
-            initiallyExpanded: true,
-            leading: countryId != null
-                ? Image.asset(
-                    'assets/country_flags/$countryId.png',
-                    width: 32,
-                  )
-                : const Icon(Icons.flag),
-            title: Text(
-              country.key,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+  Widget _collapsedHeader() {
+    return Container(
+      height: _collapsedHeight,
+      decoration: const BoxDecoration(
+        color: _cardColor,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      child: Column(
+        children: [
+          const SizedBox(height: 10),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: _border,
+              borderRadius: BorderRadius.circular(2),
             ),
-            children: country.value.entries.map((city) {
-              return ExpansionTile(
-                title: Text(city.key),
-                children: city.value.map((a) {
-                  return ListTile(
-                    leading: const Icon(Icons.place_outlined),
-                    title: Text(a.placeName),
-                    subtitle: Text(_formatDate(a.createdAt)),
-                    onTap: () {
-                      _panelController.close();
-                      _mapController?.animateCamera(
-                        CameraUpdate.newLatLngZoom(
-                          LatLng(a.latitude!, a.longitude!),
-                          16,
+          ),
+          const SizedBox(height: 8),
+          _MiniTabBar(controller: _tabController),
+        ],
+      ),
+    );
+  }
+
+  // ─── Panel Content ────────────────────────────────────────────────────────
+
+  Widget _panelContent() {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 3,
+                    height: 44,
+                    margin: const EdgeInsets.only(top: 4),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [_teal, _tealLight],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'MY PLACES',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 3.2,
+                          color: _teal.withOpacity(0.7),
                         ),
-                      );
-                    },
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Visited',
+                        style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w900,
+                          color: _textPrimary,
+                          letterSpacing: -1.0,
+                          height: 1.0,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              const Spacer(),
+              AnimatedBuilder(
+                animation: _tabController,
+                builder: (_, __) {
+                  final count = _tabController.index == 0
+                      ? widget.activities.length
+                      : _wishlistItems.length;
+                  final isWishlistTab = _tabController.index == 1;
+                  return Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: isWishlistTab
+                          ? _wishlistRed.withOpacity(0.10)
+                          : _tealPale,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: isWishlistTab
+                            ? _wishlistRed.withOpacity(0.28)
+                            : _tealMid,
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: isWishlistTab ? _wishlistRed : _teal,
+                      ),
+                    ),
                   );
-                }).toList(),
-              );
-            }).toList(),
-          );
-        }).toList(),
+                },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: _FullTabBar(controller: _tabController),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+          child: Container(
+            height: 1,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [_tealMid, _tealMid.withOpacity(0.0)],
+              ),
+            ),
+          ),
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: _tabController,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              _buildVisitedList(),
+              _buildWishlistContent(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ─── Visited list ─────────────────────────────────────────────────────────
+
+  Widget _buildVisitedList() {
+    if (widget.activities.isEmpty) {
+      return const _EmptyState(
+        icon: Icons.explore_off_rounded,
+        title: 'No places visited yet',
+        subtitle: 'Start exploring to see your\nvisited places here.',
+        color: _teal,
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      children: _buildCountryGroups(),
+    );
+  }
+
+  List<Widget> _buildCountryGroups() {
+    final entries = _groupedActivities.entries.toList();
+    return List.generate(entries.length, (ci) {
+      final country = entries[ci];
+      final countryId = _countryNameToIdMap[country.key];
+      final accent = _accents[ci % _accents.length];
+      return _CountrySection(
+        countryName: country.key,
+        countryId: countryId,
+        accent: accent,
+        cities: country.value,
+        formatDate: _formatDate,
+        onPlaceTap: (a) {
+          _panelController.close();
+          _mapController.move(LatLng(a.latitude!, a.longitude!), 16);
+          _openSliderForActivity(a);
+        },
+      );
+    });
+  }
+
+  // ─── Wishlist content ─────────────────────────────────────────────────────
+
+  Widget _buildWishlistContent() {
+    if (_wishlistLoading) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            CircularProgressIndicator(color: _wishlistRed),
+            SizedBox(height: 16),
+            Text(
+              'Loading wishlist...',
+              style: TextStyle(color: _textMuted, fontSize: 14),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_wishlistLoaded && _wishlistItems.isEmpty) {
+      return const _EmptyState(
+        icon: Icons.favorite_border_rounded,
+        title: 'No places saved yet',
+        subtitle: 'Tap the heart button on any\nlocation to save it here.',
+        color: _wishlistRed,
+      );
+    }
+
+    if (!_wishlistLoaded) return const SizedBox.shrink();
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      itemCount: _wishlistItems.length,
+      itemBuilder: (_, index) {
+        final item = _wishlistItems[index];
+        return _WishlistRow(
+          item: item,
+          formatDate: _formatDate,
+          onTap: () {
+            _panelController.close();
+            if (item.hasCoords) {
+              _mapController.move(LatLng(item.latitude!, item.longitude!), 16);
+            }
+          },
+        );
+      },
+    );
+  }
+}
+
+// ─── Mini Tab Bar ─────────────────────────────────────────────────────────────
+
+class _MiniTabBar extends StatelessWidget {
+  final TabController controller;
+  const _MiniTabBar({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (_, __) {
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            _MiniTab(
+              label: 'Visited',
+              icon: Icons.place_rounded,
+              selected: controller.index == 0,
+              color: _teal,
+              onTap: () => controller.animateTo(0),
+            ),
+            const SizedBox(width: 10),
+            _MiniTab(
+              label: 'Wishlist',
+              icon: Icons.favorite_rounded,
+              selected: controller.index == 1,
+              color: _wishlistRed,
+              onTap: () => controller.animateTo(1),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MiniTab extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _MiniTab({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? color.withOpacity(0.12) : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? color.withOpacity(0.30) : _border,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: selected ? color : _textMuted),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: selected ? color : _textMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Full Tab Bar ─────────────────────────────────────────────────────────────
+
+class _FullTabBar extends StatelessWidget {
+  final TabController controller;
+  const _FullTabBar({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (_, __) {
+        return Container(
+          height: 42,
+          decoration: BoxDecoration(
+            color: _bgColor,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _border, width: 1),
+          ),
+          child: TabBar(
+            controller: controller,
+            indicator: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              gradient: const LinearGradient(colors: [_teal, _tealLight]),
+              boxShadow: [
+                BoxShadow(
+                  color: _teal.withOpacity(0.30),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            indicatorSize: TabBarIndicatorSize.tab,
+            dividerColor: Colors.transparent,
+            labelPadding: EdgeInsets.zero,
+            tabs: [
+              _TabItem(
+                label: 'Places I Visited',
+                icon: Icons.place_rounded,
+                isSelected: controller.index == 0,
+              ),
+              _TabItem(
+                label: 'I Want to Visit',
+                icon: Icons.favorite_rounded,
+                isSelected: controller.index == 1,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TabItem extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool isSelected;
+
+  const _TabItem({
+    required this.label,
+    required this.icon,
+    required this.isSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isSelected ? Colors.white : _textMuted;
+    return Tab(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Wishlist Row ─────────────────────────────────────────────────────────────
+
+class _WishlistRow extends StatefulWidget {
+  final WishlistItemModel item;
+  final String Function(String) formatDate;
+  final VoidCallback onTap;
+
+  const _WishlistRow({
+    required this.item,
+    required this.formatDate,
+    required this.onTap,
+  });
+
+  @override
+  State<_WishlistRow> createState() => _WishlistRowState();
+}
+
+class _WishlistRowState extends State<_WishlistRow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _press;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _press = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 130));
+    _scale = Tween(begin: 1.0, end: 0.97)
+        .animate(CurvedAnimation(parent: _press, curve: Curves.easeOut));
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  Widget _thumbnail() {
+    final url = widget.item.imageUrl.trim();
+    if (url.isEmpty) {
+      return Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(
+          color: _wishlistRed.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _wishlistRed.withOpacity(0.20), width: 1),
+        ),
+        child:
+            const Icon(Icons.favorite_rounded, color: _wishlistRed, size: 22),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: CachedNetworkImage(
+        imageUrl: url,
+        width: 52,
+        height: 52,
+        fit: BoxFit.cover,
+        placeholder: (_, __) => Container(
+          width: 52,
+          height: 52,
+          color: _wishlistRed.withOpacity(0.08),
+          child: const Center(
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: _wishlistRed),
+            ),
+          ),
+        ),
+        errorWidget: (_, __, ___) => Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            color: _wishlistRed.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child:
+              const Icon(Icons.favorite_rounded, color: _wishlistRed, size: 22),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => _press.forward(),
+      onTapUp: (_) {
+        _press.reverse();
+        widget.onTap();
+      },
+      onTapCancel: () => _press.reverse(),
+      child: AnimatedBuilder(
+        animation: _press,
+        builder: (_, child) =>
+            Transform.scale(scale: _scale.value, child: child),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _border, width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              _thumbnail(),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.item.name,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: _textPrimary,
+                        letterSpacing: -0.2,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Icon(Icons.bookmark_added_rounded,
+                            size: 11, color: _wishlistRed),
+                        const SizedBox(width: 4),
+                        Text(
+                          widget.formatDate(widget.item.addedAt),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: _textMuted,
+                            fontWeight: FontWeight.w400,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: _wishlistRed.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: _wishlistRed.withOpacity(0.20), width: 1),
+                ),
+                child: const Icon(Icons.my_location_rounded,
+                    color: _wishlistRed, size: 16),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Empty State ──────────────────────────────────────────────────────────────
+
+class _EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color color;
+
+  const _EmptyState({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 80,
+            height: 80,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.10),
+              shape: BoxShape.circle,
+              border: Border.all(color: color.withOpacity(0.20), width: 1.5),
+            ),
+            child: Icon(icon, size: 36, color: color),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 17,
+              color: _textPrimary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            subtitle,
+            textAlign: TextAlign.center,
+            style:
+                const TextStyle(fontSize: 14, color: _textMuted, height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Country Section ──────────────────────────────────────────────────────────
+
+class _CountrySection extends StatefulWidget {
+  final String countryName;
+  final int? countryId;
+  final Color accent;
+  final Map<String, List<ActivityModel>> cities;
+  final String Function(String) formatDate;
+  final void Function(ActivityModel) onPlaceTap;
+
+  const _CountrySection({
+    required this.countryName,
+    required this.countryId,
+    required this.accent,
+    required this.cities,
+    required this.formatDate,
+    required this.onPlaceTap,
+  });
+
+  @override
+  State<_CountrySection> createState() => _CountrySectionState();
+}
+
+class _CountrySectionState extends State<_CountrySection> {
+  bool _expanded = true;
+
+  int get _totalPlaces =>
+      widget.cities.values.fold(0, (s, list) => s + list.length);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        decoration: BoxDecoration(
+          color: _cardColor,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: _border, width: 1),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Column(
+            children: [
+              GestureDetector(
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Container(
+                  color: _cardColor,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: _border, width: 1),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(5),
+                          child: widget.countryId != null
+                              ? Image.asset(
+                                  'assets/country_flags/${widget.countryId}.png',
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => Container(
+                                    color: widget.accent.withOpacity(0.12),
+                                    child: Icon(Icons.flag_rounded,
+                                        size: 16, color: widget.accent),
+                                  ),
+                                )
+                              : Container(
+                                  color: widget.accent.withOpacity(0.12),
+                                  child: Icon(Icons.flag_rounded,
+                                      size: 16, color: widget.accent),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.countryName,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: _textPrimary,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: widget.accent.withOpacity(0.10),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                              color: widget.accent.withOpacity(0.22), width: 1),
+                        ),
+                        child: Text(
+                          '$_totalPlaces',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: widget.accent,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      AnimatedRotation(
+                        turns: _expanded ? 0.0 : -0.25,
+                        duration: const Duration(milliseconds: 220),
+                        child: Icon(Icons.keyboard_arrow_down_rounded,
+                            color: _textMuted, size: 22),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              AnimatedCrossFade(
+                firstChild: Column(
+                  children: widget.cities.entries.map((city) {
+                    return _CityGroup(
+                      cityName: city.key,
+                      places: city.value,
+                      accent: widget.accent,
+                      formatDate: widget.formatDate,
+                      onPlaceTap: widget.onPlaceTap,
+                    );
+                  }).toList(),
+                ),
+                secondChild: const SizedBox.shrink(),
+                crossFadeState: _expanded
+                    ? CrossFadeState.showFirst
+                    : CrossFadeState.showSecond,
+                duration: const Duration(milliseconds: 220),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── City Group ───────────────────────────────────────────────────────────────
+
+class _CityGroup extends StatefulWidget {
+  final String cityName;
+  final List<ActivityModel> places;
+  final Color accent;
+  final String Function(String) formatDate;
+  final void Function(ActivityModel) onPlaceTap;
+
+  const _CityGroup({
+    required this.cityName,
+    required this.places,
+    required this.accent,
+    required this.formatDate,
+    required this.onPlaceTap,
+  });
+
+  @override
+  State<_CityGroup> createState() => _CityGroupState();
+}
+
+class _CityGroupState extends State<_CityGroup> {
+  bool _expanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Divider(height: 1, color: _border),
+        ),
+        GestureDetector(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Container(
+            color: _bgColor,
+            padding: const EdgeInsets.fromLTRB(20, 10, 16, 10),
+            child: Row(
+              children: [
+                Icon(Icons.location_city_rounded,
+                    size: 15, color: widget.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.cityName,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: widget.accent,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                ),
+                Text(
+                  '${widget.places.length}',
+                  style: const TextStyle(
+                      fontSize: 12,
+                      color: _textMuted,
+                      fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(width: 6),
+                AnimatedRotation(
+                  turns: _expanded ? 0.0 : -0.25,
+                  duration: const Duration(milliseconds: 200),
+                  child: const Icon(Icons.keyboard_arrow_down_rounded,
+                      color: _textMuted, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_expanded)
+          ...widget.places.map((a) => _PlaceRow(
+                activity: a,
+                accent: widget.accent,
+                date: widget.formatDate(a.createdAt),
+                onTap: () => widget.onPlaceTap(a),
+              )),
+      ],
+    );
+  }
+}
+
+// ─── Place Row ────────────────────────────────────────────────────────────────
+
+class _PlaceRow extends StatefulWidget {
+  final ActivityModel activity;
+  final Color accent;
+  final String date;
+  final VoidCallback onTap;
+
+  const _PlaceRow({
+    required this.activity,
+    required this.accent,
+    required this.date,
+    required this.onTap,
+  });
+
+  @override
+  State<_PlaceRow> createState() => _PlaceRowState();
+}
+
+class _PlaceRowState extends State<_PlaceRow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _press;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _press = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 130));
+    _scale = Tween(begin: 1.0, end: 0.97)
+        .animate(CurvedAnimation(parent: _press, curve: Curves.easeOut));
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  Widget _thumbnail() {
+    final url = widget.activity.placeImageUrl.trim();
+    if (url.isEmpty) {
+      return Container(
+        width: 52,
+        height: 52,
+        decoration: BoxDecoration(
+          color: widget.accent.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: widget.accent.withOpacity(0.20), width: 1),
+        ),
+        child: Icon(Icons.place_rounded, color: widget.accent, size: 22),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: CachedNetworkImage(
+        imageUrl: url,
+        width: 52,
+        height: 52,
+        fit: BoxFit.cover,
+        placeholder: (_, __) => Container(
+          width: 52,
+          height: 52,
+          color: widget.accent.withOpacity(0.08),
+          child: Center(
+            child: SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2, color: widget.accent),
+            ),
+          ),
+        ),
+        errorWidget: (_, __, ___) => Container(
+          width: 52,
+          height: 52,
+          decoration: BoxDecoration(
+            color: widget.accent.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(Icons.place_rounded, color: widget.accent, size: 22),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTapDown: (_) => _press.forward(),
+      onTapUp: (_) {
+        _press.reverse();
+        widget.onTap();
+      },
+      onTapCancel: () => _press.reverse(),
+      child: AnimatedBuilder(
+        animation: _press,
+        builder: (_, child) =>
+            Transform.scale(scale: _scale.value, child: child),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: _cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _border, width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              _thumbnail(),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.activity.placeName,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: _textPrimary,
+                        letterSpacing: -0.2,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Icon(Icons.calendar_today_outlined,
+                            size: 11, color: _textMuted),
+                        const SizedBox(width: 4),
+                        Text(
+                          widget.date,
+                          style: const TextStyle(
+                              fontSize: 12,
+                              color: _textMuted,
+                              fontWeight: FontWeight.w400),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: widget.accent.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: widget.accent.withOpacity(0.20), width: 1),
+                ),
+                child: Icon(Icons.my_location_rounded,
+                    color: widget.accent, size: 16),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

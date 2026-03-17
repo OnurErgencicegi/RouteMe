@@ -5,6 +5,20 @@ import 'package:routeappyeni/flask_request/notification_model.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import 'package:routeappyeni/social/funciton/activity_detail_page.dart';
 
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _tealLight = Color(0xFF3EC9B4);
+const _tealPale = Color(0xFFEAF7F5);
+const _tealMid = Color(0xFFC2EDE7);
+const _bgColor = Color(0xFFF7F5F2);
+const _cardColor = Color(0xFFFFFFFF);
+const _border = Color(0xFFEDEBE6);
+const _textPrimary = Color(0xFF1C1C1C);
+const _textMuted = Color(0xFF9B9B9B);
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 /// Modern, özelleştirilebilir header widget
 class CustomHeader extends StatefulWidget {
   final String title;
@@ -84,19 +98,12 @@ class _CustomHeaderState extends State<CustomHeader>
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Colors.blue.shade600,
-            Colors.blue.shade800,
-          ],
-        ),
+        color: _cardColor,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: Colors.black.withOpacity(0.06),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -116,10 +123,10 @@ class _CustomHeaderState extends State<CustomHeader>
                       child: Text(
                         widget.title,
                         style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 24,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
+                          color: _textPrimary,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.5,
                         ),
                       ),
                     ),
@@ -144,7 +151,7 @@ class _CustomHeaderState extends State<CustomHeader>
                 ],
               ),
               if (!_isSearchExpanded) ...[
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 _buildCompactSearchBar(),
               ],
             ],
@@ -156,40 +163,40 @@ class _CustomHeaderState extends State<CustomHeader>
 
   Widget _buildLogo() {
     return Container(
-      width: 40,
-      height: 40,
+      width: 38,
+      height: 38,
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(12),
+        gradient: const LinearGradient(
+          colors: [_teal, _tealLight],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(11),
       ),
-      child: const Icon(
-        Icons.route,
-        color: Colors.white,
-        size: 24,
-      ),
+      child: const Icon(Icons.route_rounded, color: Colors.white, size: 20),
     );
   }
 
   Widget _buildSearchBar() {
     return Container(
-      height: 45,
+      height: 42,
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(25),
+        color: _bgColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _tealMid),
       ),
       child: TextField(
         controller: _searchController,
         autofocus: true,
         onChanged: widget.onSearch,
-        decoration: InputDecoration(
+        style: const TextStyle(
+            fontSize: 14, color: _textPrimary, fontWeight: FontWeight.w500),
+        decoration: const InputDecoration(
           hintText: 'Rotalar, kullanıcılar ara...',
-          hintStyle: TextStyle(color: Colors.grey.shade400),
-          prefixIcon: Icon(Icons.search, color: Colors.grey.shade600),
+          hintStyle: TextStyle(color: _textMuted, fontSize: 14),
+          prefixIcon: Icon(Icons.search_rounded, color: _teal, size: 18),
           border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 12,
-          ),
+          contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
         ),
       ),
     );
@@ -199,29 +206,20 @@ class _CustomHeaderState extends State<CustomHeader>
     return GestureDetector(
       onTap: _toggleSearch,
       child: Container(
-        height: 45,
+        height: 42,
         decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.9),
-          borderRadius: BorderRadius.circular(25),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          color: _bgColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _border),
         ),
         child: Row(
           children: [
-            const SizedBox(width: 16),
-            Icon(Icons.search, color: Colors.grey.shade600, size: 20),
-            const SizedBox(width: 12),
-            Text(
+            const SizedBox(width: 14),
+            const Icon(Icons.search_rounded, color: _textMuted, size: 17),
+            const SizedBox(width: 10),
+            const Text(
               'Rotalar, kullanıcılar ara...',
-              style: TextStyle(
-                color: Colors.grey.shade600,
-                fontSize: 15,
-              ),
+              style: TextStyle(color: _textMuted, fontSize: 14),
             ),
           ],
         ),
@@ -240,19 +238,16 @@ class _CustomHeaderState extends State<CustomHeader>
           debugPrint("🔔 [HEADER] Button tapped!");
           onTap();
         },
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         child: Container(
-          width: 44,
-          height: 44,
+          width: 38,
+          height: 38,
           decoration: BoxDecoration(
-            color: Colors.white.withOpacity(0.2),
-            borderRadius: BorderRadius.circular(12),
+            color: _tealPale,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: _tealMid, width: 1),
           ),
-          child: Icon(
-            icon,
-            color: Colors.white,
-            size: 22,
-          ),
+          child: Icon(icon, color: _teal, size: 18),
         ),
       ),
     );
@@ -260,6 +255,7 @@ class _CustomHeaderState extends State<CustomHeader>
 
   Widget _buildNotificationButton() {
     return Stack(
+      clipBehavior: Clip.none,
       children: [
         GestureDetector(
           onTap: () {
@@ -267,40 +263,43 @@ class _CustomHeaderState extends State<CustomHeader>
             _showNotifications();
           },
           child: Container(
-            width: 44,
-            height: 44,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.2),
-              borderRadius: BorderRadius.circular(12),
+              color: _unreadCount > 0 ? _tealPale : _bgColor,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: _unreadCount > 0 ? _tealMid : _border,
+                width: 1,
+              ),
             ),
-            child: const Icon(
-              Icons.notifications_outlined,
-              color: Colors.white,
-              size: 22,
+            child: Icon(
+              _unreadCount > 0
+                  ? Icons.notifications_rounded
+                  : Icons.notifications_outlined,
+              color: _unreadCount > 0 ? _teal : _textMuted,
+              size: 18,
             ),
           ),
         ),
         if (_unreadCount > 0)
           Positioned(
-            right: 8,
-            top: 8,
+            right: -4,
+            top: -4,
             child: Container(
-              padding: const EdgeInsets.all(4),
+              padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
-                color: Colors.red.shade500,
+                color: const Color(0xFFE53935),
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
+                border: Border.all(color: _cardColor, width: 2),
               ),
-              constraints: const BoxConstraints(
-                minWidth: 18,
-                minHeight: 18,
-              ),
+              constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
               child: Text(
                 _unreadCount > 99 ? '99+' : _unreadCount.toString(),
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 9,
+                  fontWeight: FontWeight.w800,
                 ),
                 textAlign: TextAlign.center,
               ),
@@ -366,10 +365,8 @@ class _NotificationPanelState extends State<NotificationPanel> {
   bool _isLoading = true;
   int _unreadCount = 0;
 
-  // Gruplandırılmış bildirimler
   Map<String, List<NotificationModel>> _groupedNotifications = {};
 
-  // ❌ ARTIK GEREKMEZ: _followRequestStates local state'i kaldırıldı
   final Set<String> _processingNotifications = {};
 
   @override
@@ -445,34 +442,34 @@ class _NotificationPanelState extends State<NotificationPanel> {
   IconData _getCategoryIcon(String categoryName) {
     switch (categoryName) {
       case 'Beğeniler':
-        return Icons.favorite;
+        return Icons.favorite_rounded;
       case 'Yorumlar':
-        return Icons.comment;
+        return Icons.comment_rounded;
       case 'Yanıtlar':
-        return Icons.reply;
+        return Icons.reply_rounded;
       case 'Takip İstekleri':
-        return Icons.person_add;
+        return Icons.person_add_rounded;
       case 'Kabul Edilen Takipler':
-        return Icons.check_circle;
+        return Icons.check_circle_rounded;
       default:
-        return Icons.notifications;
+        return Icons.notifications_rounded;
     }
   }
 
   Color _getCategoryColor(String categoryName) {
     switch (categoryName) {
       case 'Beğeniler':
-        return Colors.pink;
+        return const Color(0xFFE53935);
       case 'Yorumlar':
-        return Colors.blue;
+        return const Color(0xFF4A9CC8);
       case 'Yanıtlar':
-        return Colors.green;
+        return const Color(0xFF5BA85A);
       case 'Takip İstekleri':
-        return Colors.orange;
+        return const Color(0xFFD4845A);
       case 'Kabul Edilen Takipler':
-        return Colors.teal;
+        return _teal;
       default:
-        return Colors.grey;
+        return _textMuted;
     }
   }
 
@@ -486,7 +483,13 @@ class _NotificationPanelState extends State<NotificationPanel> {
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tüm bildirimler okundu işaretlendi')),
+          SnackBar(
+            content: const Text('Tüm bildirimler okundu işaretlendi'),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: _textPrimary,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
         );
       }
     }
@@ -564,7 +567,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
     }
   }
 
-  // ✅ DÜZELTİLDİ: Kabul edilen bildirimi SİL
   Future<void> _handleAcceptFollowRequest(
       NotificationModel notification) async {
     if (_processingNotifications.contains(notification.id)) return;
@@ -581,14 +583,11 @@ class _NotificationPanelState extends State<NotificationPanel> {
           await _apiProvider.acceptFollowRequest(notification.sender.userId);
 
       if (result != null && mounted) {
-        // ✅ YENİ: Kabul edilen bildirimi SİL (tekrar görünmemesi için)
         final deleteSuccess =
             await _apiProvider.deleteNotification(notification.id);
 
         if (deleteSuccess) {
           debugPrint("✅ [NOTIFICATION] Follow request notification deleted");
-
-          // ✅ Listeyi güncelle
           await _fetchNotifications();
         }
 
@@ -601,7 +600,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
             SnackBar(
               content: Text(
                   '${notification.sender.nickName} artık seni takip ediyor'),
-              backgroundColor: Colors.green,
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: _teal,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
             ),
           );
         }
@@ -612,9 +614,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('İstek kabul edilemedi'),
-              backgroundColor: Colors.red,
+            SnackBar(
+              content: const Text('İstek kabul edilemedi'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: _textPrimary,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
             ),
           );
         }
@@ -630,7 +635,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Hata: $e'),
-            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: _textPrimary,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         );
       }
@@ -656,9 +664,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('İstek reddedildi'),
-              backgroundColor: Colors.grey,
+            SnackBar(
+              content: const Text('İstek reddedildi'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: _textMuted,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
             ),
           );
         }
@@ -669,9 +680,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('İstek reddedilemedi'),
-              backgroundColor: Colors.red,
+            SnackBar(
+              content: const Text('İstek reddedilemedi'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: _textPrimary,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
             ),
           );
         }
@@ -687,7 +701,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Hata: $e'),
-            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: _textPrimary,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         );
       }
@@ -701,10 +718,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
       decoration: const BoxDecoration(
-        color: Color(0xFFF9FAFB),
+        color: _bgColor,
         borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(25),
-          topRight: Radius.circular(25),
+          topLeft: Radius.circular(28),
+          topRight: Radius.circular(28),
         ),
       ),
       child: Column(
@@ -712,18 +729,18 @@ class _NotificationPanelState extends State<NotificationPanel> {
           // Handle bar
           Container(
             margin: const EdgeInsets.only(top: 12),
-            width: 40,
+            width: 36,
             height: 4,
             decoration: BoxDecoration(
-              color: Colors.grey.shade300,
+              color: _border,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
 
           // Header
           Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(20),
+            color: _cardColor,
+            padding: const EdgeInsets.fromLTRB(24, 20, 20, 16),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -733,25 +750,26 @@ class _NotificationPanelState extends State<NotificationPanel> {
                       'Bildirimler',
                       style: TextStyle(
                         fontSize: 24,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w900,
+                        color: _textPrimary,
+                        letterSpacing: -0.5,
                       ),
                     ),
                     if (_unreadCount > 0) ...[
                       const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
+                            horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
-                          color: Colors.blue.shade100,
-                          borderRadius: BorderRadius.circular(12),
+                          color: _tealPale,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: _tealMid, width: 1),
                         ),
                         child: Text(
                           _unreadCount.toString(),
-                          style: TextStyle(
-                            color: Colors.blue.shade700,
-                            fontWeight: FontWeight.bold,
+                          style: const TextStyle(
+                            color: _teal,
+                            fontWeight: FontWeight.w700,
                             fontSize: 12,
                           ),
                         ),
@@ -760,24 +778,42 @@ class _NotificationPanelState extends State<NotificationPanel> {
                   ],
                 ),
                 if (_unreadCount > 0)
-                  TextButton(
-                    onPressed: _markAllAsRead,
-                    child: const Text('Tümünü Oku'),
+                  GestureDetector(
+                    onTap: _markAllAsRead,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: _teal,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        'Tümünü Oku',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),
           ),
 
+          Container(height: 1, color: _border),
+
           // Bildirim listesi (Gruplandırılmış)
           Expanded(
             child: _isLoading
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: CircularProgressIndicator(color: _teal))
                 : _notifications.isEmpty
                     ? _buildEmptyState()
                     : RefreshIndicator(
                         onRefresh: _onRefresh,
+                        color: _teal,
                         child: ListView(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
                           children:
                               _groupedNotifications.entries.map((category) {
                             return _buildCategoryGroup(
@@ -798,55 +834,71 @@ class _NotificationPanelState extends State<NotificationPanel> {
     final icon = _getCategoryIcon(categoryName);
     final color = _getCategoryColor(categoryName);
 
-    return Card(
+    return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
+      decoration: BoxDecoration(
+        color: _cardColor,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: _border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
-      child: ExpansionTile(
-        initiallyExpanded: categoryName == 'Takip İstekleri',
-        leading: Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: color.withOpacity(0.1),
-            borderRadius: BorderRadius.circular(8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: ExpansionTile(
+          initiallyExpanded: categoryName == 'Takip İstekleri',
+          leading: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: color.withOpacity(0.22), width: 1),
+            ),
+            child: Icon(icon, color: color, size: 17),
           ),
-          child: Icon(icon, color: color, size: 20),
-        ),
-        title: Text(
-          categoryName,
-          style: const TextStyle(
-            fontWeight: FontWeight.w600,
-            fontSize: 16,
+          title: Text(
+            categoryName,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 15,
+              color: _textPrimary,
+              letterSpacing: -0.3,
+            ),
           ),
-        ),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                '${notifications.length}',
-                style: TextStyle(
-                  color: color,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: color.withOpacity(0.22), width: 1),
+                ),
+                child: Text(
+                  '${notifications.length}',
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 8),
-            const Icon(Icons.expand_more),
-          ],
+              const SizedBox(width: 6),
+              const Icon(Icons.keyboard_arrow_down_rounded,
+                  color: _textMuted, size: 20),
+            ],
+          ),
+          children: notifications.map((notification) {
+            return _buildNotificationItem(notification);
+          }).toList(),
         ),
-        children: notifications.map((notification) {
-          return _buildNotificationItem(notification);
-        }).toList(),
       ),
     );
   }
@@ -856,18 +908,30 @@ class _NotificationPanelState extends State<NotificationPanel> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(
-            Icons.notifications_off_outlined,
-            size: 64,
-            color: Colors.grey.shade400,
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              color: _tealPale,
+              shape: BoxShape.circle,
+              border: Border.all(color: _tealMid, width: 1.5),
+            ),
+            child: const Icon(Icons.notifications_off_outlined,
+                size: 40, color: _teal),
           ),
-          const SizedBox(height: 16),
-          Text(
+          const SizedBox(height: 20),
+          const Text(
             'Henüz bildiriminiz yok',
             style: TextStyle(
               fontSize: 18,
-              color: Colors.grey.shade600,
+              color: _textPrimary,
+              fontWeight: FontWeight.w700,
             ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Yeni aktiviteler burada görünecek',
+            style: TextStyle(fontSize: 14, color: _textMuted),
           ),
         ],
       ),
@@ -875,10 +939,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
   }
 
   Widget _buildNotificationItem(NotificationModel notification) {
-    final timeAgo = timeago.format(
-      notification.createdAt,
-      locale: 'tr',
-    );
+    final timeAgo = timeago.format(notification.createdAt, locale: 'tr');
 
     final isProcessing = _processingNotifications.contains(notification.id);
     final isFollowRequest = notification.type == 'follow_request';
@@ -887,10 +948,8 @@ class _NotificationPanelState extends State<NotificationPanel> {
       onTap: () => _handleNotificationContentTap(notification),
       child: Container(
         decoration: BoxDecoration(
-          color: notification.isRead ? Colors.white : Colors.blue.shade50,
-          border: Border(
-            bottom: BorderSide(color: Colors.grey.shade100),
-          ),
+          color: notification.isRead ? _cardColor : _tealPale.withOpacity(0.55),
+          border: Border(bottom: BorderSide(color: _border)),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -911,7 +970,9 @@ class _NotificationPanelState extends State<NotificationPanel> {
                         fontWeight: notification.isRead
                             ? FontWeight.normal
                             : FontWeight.bold,
-                        fontSize: 15,
+                        fontSize: 14,
+                        color: _textPrimary,
+                        height: 1.35,
                       ),
                     ),
 
@@ -919,22 +980,25 @@ class _NotificationPanelState extends State<NotificationPanel> {
                       const SizedBox(height: 4),
                       Text(
                         notification.text!,
-                        style: TextStyle(
-                          color: Colors.grey.shade700,
-                          fontSize: 14,
-                        ),
+                        style: const TextStyle(
+                            color: _textMuted, fontSize: 13, height: 1.4),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
 
-                    const SizedBox(height: 4),
-                    Text(
-                      timeAgo,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        const Icon(Icons.access_time_rounded,
+                            size: 11, color: _textMuted),
+                        const SizedBox(width: 4),
+                        Text(
+                          timeAgo,
+                          style:
+                              const TextStyle(fontSize: 11, color: _textMuted),
+                        ),
+                      ],
                     ),
 
                     // TAKİP İSTEĞİ BUTONLARI
@@ -949,12 +1013,13 @@ class _NotificationPanelState extends State<NotificationPanel> {
                                   : () =>
                                       _handleAcceptFollowRequest(notification),
                               style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.blue,
+                                backgroundColor: _teal,
                                 foregroundColor: Colors.white,
+                                elevation: 0,
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 10),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
                               ),
                               child: isProcessing
@@ -971,8 +1036,8 @@ class _NotificationPanelState extends State<NotificationPanel> {
                                   : const Text(
                                       'Kabul Et',
                                       style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
                                       ),
                                     ),
                             ),
@@ -985,20 +1050,20 @@ class _NotificationPanelState extends State<NotificationPanel> {
                                   : () =>
                                       _handleRejectFollowRequest(notification),
                               style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.grey.shade700,
+                                foregroundColor: _textMuted,
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 10),
-                                side: BorderSide(
-                                    color: Colors.grey.shade400, width: 1),
+                                side:
+                                    const BorderSide(color: _border, width: 1),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(10),
                                 ),
                               ),
                               child: const Text(
                                 'Reddet',
                                 style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
@@ -1012,11 +1077,11 @@ class _NotificationPanelState extends State<NotificationPanel> {
 
               if (!notification.isRead && !isFollowRequest)
                 Container(
-                  width: 10,
-                  height: 10,
-                  margin: const EdgeInsets.only(top: 4, left: 8),
+                  width: 8,
+                  height: 8,
+                  margin: const EdgeInsets.only(top: 5, left: 6),
                   decoration: const BoxDecoration(
-                    color: Colors.blue,
+                    color: _teal,
                     shape: BoxShape.circle,
                   ),
                 ),
@@ -1028,35 +1093,32 @@ class _NotificationPanelState extends State<NotificationPanel> {
   }
 
   Widget _buildNotificationAvatars(NotificationModel notification) {
-    // Like bildirimleri için birden fazla avatar göster
     if (notification.type == 'like' && notification.likeCount > 1) {
       return SizedBox(
         width: 48,
         height: 48,
         child: Stack(
           children: [
-            // Ana avatar
             Positioned(
               left: 0,
               top: 0,
               child: Container(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
+                  border: Border.all(color: _cardColor, width: 2),
                 ),
                 child: CircleAvatar(
                   radius: 16,
                   backgroundImage: notification.sender.pfpImageUrl != null
                       ? NetworkImage(notification.sender.pfpImageUrl!)
                       : null,
-                  backgroundColor: Colors.blue.shade100,
+                  backgroundColor: _tealPale,
                   child: notification.sender.pfpImageUrl == null
-                      ? const Icon(Icons.person, size: 16)
+                      ? const Icon(Icons.person, size: 16, color: _teal)
                       : null,
                 ),
               ),
             ),
-            // İkinci avatar (varsa)
             if (notification.otherLikers.isNotEmpty)
               Positioned(
                 right: 0,
@@ -1064,7 +1126,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
                 child: Container(
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
+                    border: Border.all(color: _cardColor, width: 2),
                   ),
                   child: CircleAvatar(
                     radius: 16,
@@ -1072,9 +1134,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
                             null
                         ? NetworkImage(notification.otherLikers[0].pfpImageUrl!)
                         : null,
-                    backgroundColor: Colors.pink.shade100,
+                    backgroundColor: const Color(0xFFFFEBEE),
                     child: notification.otherLikers[0].pfpImageUrl == null
-                        ? const Icon(Icons.person, size: 16)
+                        ? const Icon(Icons.person,
+                            size: 16, color: Color(0xFFE53935))
                         : null,
                   ),
                 ),
@@ -1084,7 +1147,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
       );
     }
 
-    // Tek avatar (normal)
     return GestureDetector(
       onTap: () => _handleAvatarTap(notification),
       child: _buildSingleAvatar(notification),
@@ -1100,46 +1162,16 @@ class _NotificationPanelState extends State<NotificationPanel> {
       );
     }
 
-    IconData iconData;
-    Color backgroundColor;
-    Color iconColor;
-
-    switch (notification.type) {
-      case 'like':
-        iconData = Icons.favorite;
-        backgroundColor = Colors.pink.shade100;
-        iconColor = Colors.pink.shade700;
-        break;
-      case 'comment':
-        iconData = Icons.comment;
-        backgroundColor = Colors.blue.shade100;
-        iconColor = Colors.blue.shade700;
-        break;
-      case 'reply':
-        iconData = Icons.reply;
-        backgroundColor = Colors.green.shade100;
-        iconColor = Colors.green.shade700;
-        break;
-      case 'follow_request':
-        iconData = Icons.person_add;
-        backgroundColor = Colors.orange.shade100;
-        iconColor = Colors.orange.shade700;
-        break;
-      case 'follow_accepted':
-        iconData = Icons.check_circle;
-        backgroundColor = Colors.teal.shade100;
-        iconColor = Colors.teal.shade700;
-        break;
-      default:
-        iconData = Icons.notifications;
-        backgroundColor = Colors.grey.shade100;
-        iconColor = Colors.grey.shade700;
-    }
+    final color = _getCategoryColor(_getCategoryName(notification.type));
 
     return CircleAvatar(
       radius: 24,
-      backgroundColor: backgroundColor,
-      child: Icon(iconData, color: iconColor, size: 24),
+      backgroundColor: color.withOpacity(0.12),
+      child: Icon(
+        _getCategoryIcon(_getCategoryName(notification.type)),
+        color: color,
+        size: 22,
+      ),
     );
   }
 }

@@ -1,6 +1,6 @@
 name: routeappyeni
 description: "A new Flutter project."
-publish_to: 'none' 
+publish_to: 'none'
 version: 1.0.0+1
 
 environment:
@@ -12,12 +12,11 @@ dependencies:
     sdk: flutter
 
   # --- HARİTA VE GÖRSELLİK ---
-  
-  flutter_cube: ^0.1.1 
+  flutter_cube: ^0.1.1
   cupertino_icons: ^1.0.8
   cached_network_image: ^3.3.1
-  google_maps_flutter: ^2.2.0
-  flutter_polyline_points: ^2.0.0
+  # google_maps_flutter KALDIRILDI → flutter_map kullanılıyor
+  # flutter_polyline_points KALDIRILDI → TomTom API points[] direkt LatLng veriyor
   sliding_up_panel: ^2.0.0+1
 
   # --- State Management & Storage ---
@@ -32,12 +31,12 @@ dependencies:
   supabase_flutter: ^2.9.0
   http_parser: ^4.1.2
   mime: ^2.0.0
-  
+
   # --- Location & Maps ---
   geolocator: ^13.0.2
   geocoding: ^3.0.0
   location: ^8.0.0
-  
+
   # --- Utils ---
   intl: ^0.18.1
   timeago: ^3.5.0
@@ -47,9 +46,14 @@ dependencies:
   image_picker: ^1.1.2
   sign_in_with_apple: ^7.0.1
   vector_math: ^2.1.4
-  
+
   # --- Environment ---
   flutter_dotenv: ^6.0.0
+
+  # --- Harita (TomTom tiles) ---
+  flutter_map: ^8.2.2
+  latlong2: ^0.9.1
+  google_maps_flutter: ^2.14.0
 
 dev_dependencies:
   flutter_test:
@@ -60,7 +64,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/iconimages/
-    - assets/earth/
-    - assets/textures/
     - assets/country_flags/
     - .env

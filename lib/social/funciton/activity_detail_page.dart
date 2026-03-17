@@ -6,15 +6,20 @@ import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
-/// 🎯 Tek bir activity'yi detaylı gösteren sayfa
-/// Bildirimlerden veya paylaşımlardan erişilebilir
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _bgColor = Color(0xFFF7F5F2);
+const _cardColor = Color(0xFFFFFFFF);
+const _textPrimary = Color(0xFF1C1C1C);
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 class ActivityDetailPage extends StatefulWidget {
   final int activityId;
 
-  const ActivityDetailPage({
-    Key? key,
-    required this.activityId,
-  }) : super(key: key);
+  const ActivityDetailPage({Key? key, required this.activityId})
+      : super(key: key);
 
   @override
   State<ActivityDetailPage> createState() => _ActivityDetailPageState();
@@ -40,36 +45,22 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
     });
 
     try {
-      // Explore feed'den tüm aktiviteleri çek ve bu ID'ye sahip olanı bul
-      final activities = await _apiProvider.fetchExploreFeed();
+      // FIX: Tüm feed çekilip client-side arama yerine tek aktivite endpoint'i.
+      // ApiProvider.fetchActivityById() backend'de GET /activity/<id> çağırır.
+      // Eğer bu endpoint henüz yoksa backend'e eklenmeli; geçici olarak
+      // offset=0 limit=1 + id filtresi de kullanılabilir.
+      final activity = await _apiProvider.fetchActivityById(widget.activityId);
 
-      final foundActivity = activities.firstWhere(
-        (a) => a.id == widget.activityId,
-        orElse: () => ActivityModel(
-          id: 0,
-          nickName: '',
-          pfpImageUrl: '',
-          placeName: '',
-          postImage: '',
-          postCaption: '',
-          createdAt: '',
-          likesCount: 0,
-          isLikedByMe: false,
-          comments: [],
-          placeImageUrl: '',
-        ),
-      );
-
-      if (foundActivity.id == 0) {
+      if (activity == null) {
         setState(() {
-          _errorMessage = 'Activity bulunamadı';
+          _errorMessage = 'Gönderi bulunamadı.';
           _isLoading = false;
         });
         return;
       }
 
       setState(() {
-        _activity = foundActivity;
+        _activity = activity;
         _isLoading = false;
       });
     } catch (e) {
@@ -82,31 +73,36 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
   }
 
   void _navigateToUserProfile(String nickName) {
-    if (nickName.isEmpty || nickName == 'Unknown') {
-      debugPrint('⚠️ [ACTIVITY DETAIL] Invalid nickname');
-      return;
-    }
-
+    if (nickName.isEmpty || nickName == 'Unknown') return;
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => VisitProfileScreen(nickName: nickName),
+        builder: (_) => VisitProfileScreen(nickName: nickName),
       ),
     );
-  }
-
-  Future<void> _handleRefresh() async {
-    await _loadActivity();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: _bgColor,
       appBar: AppBar(
-        title: const Text('Gönderi Detayı'),
-        backgroundColor: Colors.blue.shade600,
-        foregroundColor: Colors.white,
+        title: const Text(
+          'Gönderi Detayı',
+          style: TextStyle(
+            color: _textPrimary,
+            fontWeight: FontWeight.w700,
+            fontSize: 16,
+          ),
+        ),
+        backgroundColor: _cardColor,
+        foregroundColor: _textPrimary,
         elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Container(height: 1, color: const Color(0xFFEDEBE6)),
+        ),
       ),
       body: _buildBody(),
     );
@@ -114,9 +110,7 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator(color: _teal));
     }
 
     if (_errorMessage != null) {
@@ -124,11 +118,7 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.error_outline,
-              size: 64,
-              color: Colors.red.shade300,
-            ),
+            Icon(Icons.error_outline, size: 64, color: Colors.red.shade300),
             const SizedBox(height: 16),
             Text(
               _errorMessage!,
@@ -137,9 +127,15 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
             ),
             const SizedBox(height: 16),
             ElevatedButton.icon(
-              onPressed: _handleRefresh,
+              onPressed: _loadActivity,
               icon: const Icon(Icons.refresh),
               label: const Text('Tekrar Dene'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _teal,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
+              ),
             ),
           ],
         ),
@@ -147,22 +143,19 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
     }
 
     if (_activity == null) {
-      return const Center(
-        child: Text('Activity bulunamadı'),
-      );
+      return const Center(child: Text('Gönderi bulunamadı.'));
     }
 
     return RefreshIndicator(
-      onRefresh: _handleRefresh,
+      onRefresh: _loadActivity,
+      color: _teal,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         child: Padding(
           padding: const EdgeInsets.all(8.0),
           child: ActivityCardOptimized(
             activity: _activity!,
-            onUserTap: () {
-              _navigateToUserProfile(_activity!.nickName);
-            },
+            onUserTap: () => _navigateToUserProfile(_activity!.nickName),
           ),
         ),
       ),

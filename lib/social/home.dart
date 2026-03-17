@@ -2,9 +2,17 @@
 
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/map+directions/map/map.dart';
 import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
+
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _bgColor = Color(0xFFF7F5F2);
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 class HomeFeedPage extends StatefulWidget {
   const HomeFeedPage({Key? key}) : super(key: key);
@@ -25,7 +33,6 @@ class _HomeFeedPageState extends State<HomeFeedPage>
   int _currentOffset = 0;
   static const int _pageSize = 20;
 
-  // Tab değiştiğinde scroll pozisyonu korunsun
   @override
   bool get wantKeepAlive => true;
 
@@ -114,12 +121,34 @@ class _HomeFeedPageState extends State<HomeFeedPage>
     );
   }
 
+  void _navigateToPlace(ActivityModel activity) {
+    final coordId = activity.coordId ?? 0;
+    if (coordId == 0 || activity.latitude == null || activity.longitude == null)
+      return;
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MapScreen(
+          singleCoordData: {
+            'id': coordId,
+            'name': activity.placeName,
+            'latitude': activity.latitude!,
+            'longitude': activity.longitude!,
+            'imageUrl': activity.placeImageUrl,
+            'type_id': activity.typeId,
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
 
     if (_isLoading && _activities.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: CircularProgressIndicator(color: _teal));
     }
 
     if (!_isLoading && _activities.isEmpty) {
@@ -128,7 +157,7 @@ class _HomeFeedPageState extends State<HomeFeedPage>
 
     return RefreshIndicator(
       onRefresh: _loadInitialData,
-      color: Colors.deepPurple,
+      color: _teal,
       child: ListView.builder(
         controller: _scrollController,
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -138,7 +167,7 @@ class _HomeFeedPageState extends State<HomeFeedPage>
             return const Padding(
               padding: EdgeInsets.symmetric(vertical: 16),
               child: Center(
-                child: CircularProgressIndicator(color: Colors.deepPurple),
+                child: CircularProgressIndicator(color: _teal),
               ),
             );
           }
@@ -149,6 +178,7 @@ class _HomeFeedPageState extends State<HomeFeedPage>
             activity: activity,
             onUserTap: () => _navigateToUserProfile(activity.nickName),
             onCommentUserTap: (nickName) => _navigateToUserProfile(nickName),
+            onPlaceTap: _navigateToPlace,
           );
         },
       ),
@@ -160,21 +190,31 @@ class _HomeFeedPageState extends State<HomeFeedPage>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.people_outline, size: 80, color: Colors.grey.shade400),
-          const SizedBox(height: 16),
-          Text(
+          Container(
+            width: 88,
+            height: 88,
+            decoration: BoxDecoration(
+              color: const Color(0xFFEAF7F5),
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFFC2EDE7), width: 1.5),
+            ),
+            child: const Icon(Icons.people_outline, size: 40, color: _teal),
+          ),
+          const SizedBox(height: 20),
+          const Text(
             'Henüz aktivite yok',
             style: TextStyle(
               fontSize: 18,
-              color: Colors.grey.shade600,
-              fontWeight: FontWeight.w500,
+              color: Color(0xFF1C1C1C),
+              fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 8),
-          Text(
+          const Text(
             'Takip ettiğin kişiler bir yere gittiğinde\nburada görünecek',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 14, color: Colors.grey.shade500),
+            style:
+                TextStyle(fontSize: 14, color: Color(0xFF9B9B9B), height: 1.5),
           ),
           const SizedBox(height: 24),
           ElevatedButton.icon(
@@ -182,9 +222,12 @@ class _HomeFeedPageState extends State<HomeFeedPage>
             icon: const Icon(Icons.refresh),
             label: const Text('Yenile'),
             style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.deepPurple,
+              backgroundColor: _teal,
               foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 13),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14)),
             ),
           ),
         ],

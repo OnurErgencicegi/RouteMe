@@ -1,12 +1,22 @@
-import 'dart:async'; // Timer için gerekli
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
-
-// ❗ FIX: Relative import yerine package import
-// Aksi halde release build'de sorun çıkarabilir
 import 'package:routeappyeni/auth/user_session.dart';
+
+// ─── Design Tokens ────────────────────────────────────────────────────────────
+
+const _teal = Color(0xFF2BAE9A);
+const _tealPale = Color(0xFFEAF7F5);
+const _tealMid = Color(0xFFC2EDE7);
+const _bgColor = Color(0xFFF7F5F2);
+const _cardColor = Color(0xFFFFFFFF);
+const _border = Color(0xFFEDEBE6);
+const _textPrimary = Color(0xFF1C1C1C);
+const _textMuted = Color(0xFF9B9B9B);
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 class VerifyScreen extends StatefulWidget {
   final String email;
@@ -31,17 +41,15 @@ class _VerifyScreenState extends State<VerifyScreen> {
   final _apiProvider = ApiProvider();
 
   bool _isLoading = false;
-
-  // --- SAYAÇ VE RETRY İÇİN DEĞİŞKENLER ---
   Timer? _timer;
-  int _start = 60; // Başlangıç süresi
+  int _start = 60;
   bool _canResend = false;
-  int _retryCount = 0; // Kaç kere tekrar denendi
+  int _retryCount = 0;
 
   @override
   void initState() {
     super.initState();
-    startTimer(); // İlk açılışta 60sn
+    startTimer();
   }
 
   @override
@@ -51,73 +59,62 @@ class _VerifyScreenState extends State<VerifyScreen> {
     super.dispose();
   }
 
-  // --- DİNAMİK SAYAÇ ---
   void startTimer({int duration = 60}) {
     if (!mounted) return;
-
     setState(() {
       _canResend = false;
       _start = duration;
     });
-
-    const oneSec = Duration(seconds: 1);
     _timer?.cancel();
-
-    _timer = Timer.periodic(oneSec, (timer) {
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) {
-        timer.cancel();
+        t.cancel();
         return;
       }
-
       if (_start == 0) {
         setState(() {
-          timer.cancel();
+          t.cancel();
           _canResend = true;
         });
       } else {
-        setState(() {
-          _start--;
-        });
+        setState(() => _start--);
       }
     });
   }
 
-  // --- AKILLI TEKRAR GÖNDERME (BACKOFF) ---
+  void _showSnackBar(String message, {Color color = const Color(0xFFE05C5C)}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message),
+      backgroundColor: color,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
+  }
+
   Future<void> _resendCode() async {
     setState(() => _isLoading = true);
     try {
       await _apiProvider.resendCode(widget.email);
-
       _retryCount++;
       final int newDuration = 60 * (_retryCount + 1);
-
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              "Kod gönderildi. Güvenlik nedeniyle sonraki bekleme süresi: $newDuration sn",
-            ),
-            backgroundColor: Colors.blue,
-          ),
+        _showSnackBar(
+          "Kod gönderildi. Sonraki bekleme: $newDuration sn",
+          color: _teal,
         );
-
         startTimer(duration: newDuration);
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-            backgroundColor: Colors.orange,
-          ),
-        );
+        _showSnackBar(e.toString().replaceAll('Exception: ', ''),
+            color: Colors.orange);
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-// --- VERIFY FONKSİYONU (DÜZELTİLMİŞ) ---
   Future<void> _verify() async {
     final code = _codeController.text.trim();
     if (code.length < 6) return;
@@ -125,7 +122,6 @@ class _VerifyScreenState extends State<VerifyScreen> {
     setState(() => _isLoading = true);
 
     try {
-      // 1️⃣ BACKEND DOĞRULAMA
       debugPrint("🟡 Backend'e verification request gönderiliyor...");
       final data = await _apiProvider.verifyEmailCode(
         email: widget.email,
@@ -136,43 +132,28 @@ class _VerifyScreenState extends State<VerifyScreen> {
 
       final profile = data['profile'];
       final sessionData = data['session'];
-
       debugPrint("✅ Backend yanıt verdi: ${data['message']}");
 
-      // 2️⃣ SESSION KONTROLÜ
       if (sessionData == null || sessionData['refresh_token'] == null) {
         throw Exception("Backend session döndürmedi.");
       }
 
-      // 3️⃣ SUPABASE SESSION KURULUMU
       try {
         final refreshToken = sessionData['refresh_token'];
-
         debugPrint("🟡 Supabase session kuruluyor...");
         await Supabase.instance.client.auth.setSession(refreshToken);
         debugPrint("✅ Supabase session başarıyla kuruldu.");
 
-        // 4️⃣ LOCAL SESSION (KOZMETİK)
         if (profile != null) {
           UserSession().saveSession(
             id: profile['user_id'],
             nick: profile['nick_name'] ?? widget.nickname,
             pfp: profile['pfp_image_url'] ?? "",
           );
-          debugPrint("✅ Local session kaydedildi.");
         }
 
-        // 5️⃣ BAŞARI MESAJI
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text("Doğrulama başarılı! Giriş yapılıyor..."),
-              backgroundColor: Colors.green,
-              duration: Duration(seconds: 2),
-            ),
-          );
-
-          // 6️⃣ GERİ DÖN (Auth Listener devreye girer)
+          _showSnackBar("Doğrulama başarılı! Giriş yapılıyor...", color: _teal);
           await Future.delayed(const Duration(milliseconds: 500));
           if (mounted) {
             Navigator.pop(context);
@@ -180,33 +161,19 @@ class _VerifyScreenState extends State<VerifyScreen> {
           }
         }
       } catch (supabaseError) {
-        // Supabase session hatası
         debugPrint("🛑 Supabase session hatası: $supabaseError");
-
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                "Doğrulama başarılı ancak oturum açılamadı. Lütfen giriş yapın.",
-              ),
-              backgroundColor: Colors.orange,
-            ),
+          _showSnackBar(
+            "Doğrulama başarılı ancak oturum açılamadı. Lütfen giriş yapın.",
+            color: Colors.orange,
           );
-
           Navigator.pop(context);
         }
       }
     } catch (e) {
       debugPrint("❌ Verification hatası: $e");
-
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content:
-                Text("Hata: ${e.toString().replaceAll('Exception: ', '')}"),
-            backgroundColor: Colors.red,
-          ),
-        );
+        _showSnackBar("Hata: ${e.toString().replaceAll('Exception: ', '')}");
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -216,80 +183,200 @@ class _VerifyScreenState extends State<VerifyScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("Hesabı Doğrula"), centerTitle: true),
+      backgroundColor: _bgColor,
+      appBar: AppBar(
+        backgroundColor: _bgColor,
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded,
+              color: _textPrimary, size: 18),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text(
+          "Hesabı Doğrula",
+          style: TextStyle(
+              color: _textPrimary, fontWeight: FontWeight.w700, fontSize: 16),
+        ),
+        centerTitle: true,
+      ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.fromLTRB(28, 16, 28, 32),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 20),
-            const Icon(Icons.mark_email_read_outlined,
-                size: 80, color: Colors.blueAccent),
-            const SizedBox(height: 20),
-            Text(
-              "Doğrulama Kodu Gönderildi",
-              style: Theme.of(context)
-                  .textTheme
-                  .headlineSmall
-                  ?.copyWith(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              "${widget.email}\nadresine gelen kodu giriniz.",
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.grey),
-            ),
-            const SizedBox(height: 30),
-            TextField(
-              controller: _codeController,
-              keyboardType: TextInputType.number,
-              maxLength: 6,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 32,
-                letterSpacing: 8,
-                fontWeight: FontWeight.bold,
-              ),
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: InputDecoration(
-                filled: true,
-                fillColor: Colors.grey.shade100,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+            const SizedBox(height: 24),
+
+            // Icon ring
+            Center(
+              child: Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: _tealPale,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _tealMid, width: 2),
                 ),
-                counterText: "",
-                hintText: "------",
-              ),
-            ),
-            const SizedBox(height: 30),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                onPressed: _isLoading ? null : _verify,
-                child: _isLoading
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text("ONAYLA"),
+                child: const Icon(
+                  Icons.mark_email_read_outlined,
+                  size: 40,
+                  color: _teal,
+                ),
               ),
             ),
             const SizedBox(height: 24),
-            TextButton(
-              onPressed: (_canResend && !_isLoading) ? _resendCode : null,
-              child: Text(
-                _canResend
-                    ? "Kodu Tekrar Gönder"
-                    : "Tekrar göndermek için $_start sn bekleyin",
-                style: TextStyle(
-                  color: _canResend ? Colors.blue : Colors.grey,
-                  fontWeight: FontWeight.bold,
+
+            // Title
+            const Text(
+              "Doğrulama Kodu Gönderildi",
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                color: _textPrimary,
+                letterSpacing: -0.5,
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // Subtitle
+            Text(
+              "${widget.email}\nadresine gelen 6 haneli kodu girin.",
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(fontSize: 13, color: _textMuted, height: 1.5),
+            ),
+            const SizedBox(height: 36),
+
+            // Code input
+            Container(
+              decoration: BoxDecoration(
+                color: _cardColor,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: _tealMid, width: 1.5),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x08000000),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: TextField(
+                controller: _codeController,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 32,
+                  letterSpacing: 12,
+                  fontWeight: FontWeight.w800,
+                  color: _textPrimary,
+                ),
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  border: InputBorder.none,
+                  counterText: "",
+                  hintText: "------",
+                  hintStyle: TextStyle(
+                    fontSize: 28,
+                    letterSpacing: 10,
+                    color: _tealMid,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  contentPadding: EdgeInsets.symmetric(vertical: 20),
+                ),
+                onChanged: (v) {
+                  if (v.length == 6) _verify();
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              "6 hane dolunca otomatik doğrulanır",
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11, color: _textMuted),
+            ),
+            const SizedBox(height: 28),
+
+            // Verify button
+            GestureDetector(
+              onTap: _isLoading ? null : _verify,
+              child: Container(
+                height: 52,
+                decoration: BoxDecoration(
+                  color: _isLoading ? _teal.withOpacity(0.6) : _teal,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _teal.withOpacity(0.28),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: _isLoading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                              color: Colors.white, strokeWidth: 2.5),
+                        )
+                      : const Text(
+                          "Onayla",
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text(
-                "E-postayı yanlış mı girdiniz? Geri Dön",
-                style: TextStyle(color: Colors.grey),
+            const SizedBox(height: 24),
+
+            // Resend
+            Center(
+              child: GestureDetector(
+                onTap: (_canResend && !_isLoading) ? _resendCode : null,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: _canResend ? _tealPale : _bgColor,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _canResend ? _tealMid : _border,
+                    ),
+                  ),
+                  child: Text(
+                    _canResend
+                        ? "Kodu Tekrar Gönder"
+                        : "Tekrar göndermek için $_start sn bekleyin",
+                    style: TextStyle(
+                      color: _canResend ? _teal : _textMuted,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Back
+            Center(
+              child: GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: const Text(
+                  "E-postayı yanlış mı girdiniz? Geri Dön",
+                  style: TextStyle(
+                    color: _textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ),
           ],
@@ -298,3 +385,4 @@ class _VerifyScreenState extends State<VerifyScreen> {
     );
   }
 }
+

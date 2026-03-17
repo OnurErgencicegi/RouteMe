@@ -5,9 +5,32 @@ class SupabaseAuthService {
 
   Session? get currentSession => _client.auth.currentSession;
 
-  // 🔧 async kaldırıldı
+  // Senkron getter — hâlâ kullanılabilir (cache'den okur)
   String? get accessToken {
     return _client.auth.currentSession?.accessToken;
+  }
+
+  // ✅ Async getter — expire kontrolü + otomatik refresh
+  Future<String?> getValidAccessToken() async {
+    final session = _client.auth.currentSession;
+    if (session == null) return null;
+
+    final expiresAt = session.expiresAt;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    if (expiresAt != null && expiresAt - now < 300) {
+      // 5 dakikadan az kalmışsa refresh et
+      try {
+        final refreshed = await _client.auth.refreshSession();
+        return refreshed.session?.accessToken;
+      } catch (e) {
+        // Refresh başarısız — oturumu sonlandır
+        await _client.auth.signOut();
+        return null;
+      }
+    }
+
+    return session.accessToken;
   }
 
   // --------------------------------------------------

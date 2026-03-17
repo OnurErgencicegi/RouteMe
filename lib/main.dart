@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
-import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/social/home.dart';
 import 'package:routeappyeni/social_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,9 +9,6 @@ import 'map+directions/map/map.dart';
 import 'profile/profile/profile.dart';
 import 'auth/login.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:hive/hive.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:geocoding/geocoding.dart';
 
 import 'package:routeappyeni/auth/user_session.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -28,7 +24,9 @@ Future<void> main() async {
   await Hive.initFlutter();
   await _initSupabase();
 
-  globalCityId = await _getCityIdFromCurrentLocation();
+  // İzin henüz alınmamış olabilir — null gelirse globalCityId null kalır.
+  // MapScreen izni aldıktan sonra tekrar tespit edip günceller.
+  globalCityId = await detectCityIdFromLocation();
 
   runApp(const ProviderScope(child: MyApp()));
 }
@@ -57,53 +55,6 @@ Future<void> _initSupabase() async {
   }
 }
 
-Future<int> _getCityIdFromCurrentLocation() async {
-  try {
-    final position = await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
-    );
-
-    final placemarks = await placemarkFromCoordinates(
-      position.latitude,
-      position.longitude,
-    );
-
-    if (placemarks.isNotEmpty) {
-      final p = placemarks.first;
-
-      final raw = (p.locality?.isNotEmpty == true)
-          ? p.locality!
-          : (p.administrativeArea?.isNotEmpty == true)
-              ? p.administrativeArea!
-              : '';
-
-      final cityName = raw
-          .replaceAll('İ', 'i')
-          .replaceAll('I', 'i')
-          .toLowerCase()
-          .replaceAll('ı', 'i')
-          .replaceAll('ş', 's')
-          .replaceAll('ğ', 'g')
-          .replaceAll('ü', 'u')
-          .replaceAll('ö', 'o')
-          .replaceAll('ç', 'c');
-
-      final matchedEntry = cityNameToId.entries.firstWhere(
-        (entry) => cityName.contains(entry.key),
-        orElse: () => const MapEntry('istanbul', 1),
-      );
-
-      debugPrint("City found: $cityName -> id: ${matchedEntry.value}");
-      return matchedEntry.value;
-    }
-
-    return 1;
-  } catch (e) {
-    debugPrint("❌ city couldn't be selected: $e");
-    return 1;
-  }
-}
-
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
@@ -119,6 +70,21 @@ class _MyAppState extends State<MyApp> {
   void initState() {
     super.initState();
     _setupAuthListener();
+    _startLoadingTimeout();
+  }
+
+  /// Auth stream 10 saniye içinde tetiklenmezse (network yok, timeout vs.)
+  /// spinner'dan çıkıp login ekranına düşülür.
+  void _startLoadingTimeout() {
+    Future.delayed(const Duration(seconds: 10), () {
+      if (_isLoading && mounted) {
+        debugPrint("⚠️ Auth stream timeout — login ekranına yönlendiriliyor.");
+        setState(() {
+          _isLoading = false;
+          _isLoggedIn = false;
+        });
+      }
+    });
   }
 
   void _setupAuthListener() {
@@ -200,11 +166,9 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
 
-  // ✅ GlobalKey ile ProfileScreenState'e erişim
   final GlobalKey<ProfileScreenState> _profileKey =
       GlobalKey<ProfileScreenState>();
 
-  // ✅ static const değil — late final (GlobalKey için şart)
   late final List<Widget> _screens = [
     const HomeFeedPage(),
     const SocialPage(),
@@ -215,7 +179,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   static const List<int> _pagesWithHeader = [0, 1];
 
-  // ✅ Profil tab'ına geçilince stale ise refresh et
   void _onItemTapped(int index) {
     if (index == 4) {
       _profileKey.currentState?.refreshIfNeeded();
