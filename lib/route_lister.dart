@@ -1,11 +1,12 @@
+// 📁 lib/route_lister.dart
+//
+// DEĞİŞİKLİKLER:
+//   • creatorPfpUrl, creatorNickname, onCreatorTap parametreleri eklendi.
+//   • Header: sol = pfp + nickname (tıklanabilir), orta = rota adı, sağ = kalp butonu.
+
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-
-// Bu dart dosyası, orderedCoords listesini alır ve bunu kaydırılabilir bir görünümde gösterir.
-// Bu işlem play_route fonksiyonunda çalışır, profile.dart içinde rotaya tıklandığında çalışır.
-// Tıklanınca onCoordTapped callback'i tetiklenir → parent (MapScreen) davranışı belirler:
-//   - is_current_location == true  → slider açılmaz, kamera o konuma taşınır
-//   - diğer coord'lar              → SliderWidget açılır
+import 'package:routeappyeni/flask_request/api_provider.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -32,15 +33,36 @@ const _accents = [
 
 class RouteLister extends StatefulWidget {
   final List<Map<String, dynamic>> orderedCoords;
-
-  /// Parent (MapScreen) bu callback ile coord verilerini alır ve davranışı belirler.
-  /// is_current_location == true olan entry için kamera taşınır, slider açılmaz.
   final void Function(Map<String, dynamic> coord) onCoordTapped;
+
+  /// Rota ID — like endpoint için gerekli.
+  final int routeId;
+
+  /// Rota adı — header ortasında gösterilir.
+  final String routeName;
+
+  /// API erişimi için provider.
+  final ApiProvider apiProvider;
+
+  /// Rotayı oluşturan kişinin profil fotoğrafı URL'si.
+  final String? creatorPfpUrl;
+
+  /// Rotayı oluşturan kişinin kullanıcı adı.
+  final String? creatorNickname;
+
+  /// Profil fotoğrafı veya isme tıklandığında çağrılır.
+  final void Function(String nickname)? onCreatorTap;
 
   const RouteLister({
     super.key,
     required this.orderedCoords,
     required this.onCoordTapped,
+    required this.routeId,
+    required this.routeName,
+    required this.apiProvider,
+    this.creatorPfpUrl,
+    this.creatorNickname,
+    this.onCreatorTap,
   });
 
   @override
@@ -54,8 +76,12 @@ class _RouteListerState extends State<RouteLister>
 
   late AnimationController _animController;
   late Animation<double> _heightFactor;
-
   double _currentFactor = _snapExpanded;
+
+  // ── Like state ─────────────────────────────────────────────────────────────
+  bool _isLiked = false;
+  int _likeCount = 0;
+  bool _likeLoading = true;
 
   @override
   void initState() {
@@ -71,6 +97,8 @@ class _RouteListerState extends State<RouteLister>
       parent: _animController,
       curve: Curves.easeOutCubic,
     ));
+
+    _fetchLikeStatus();
   }
 
   @override
@@ -78,6 +106,56 @@ class _RouteListerState extends State<RouteLister>
     _animController.dispose();
     super.dispose();
   }
+
+  // ── Like ───────────────────────────────────────────────────────────────────
+
+  Future<void> _fetchLikeStatus() async {
+    try {
+      final result = await widget.apiProvider.checkRouteLike(widget.routeId);
+      if (!mounted) return;
+      setState(() {
+        _isLiked = result['liked'] as bool? ?? false;
+        _likeCount = (result['like_count'] as num?)?.toInt() ?? 0;
+        _likeLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _likeLoading = false);
+      debugPrint('⚠️ RouteLister: checkRouteLike hatası → $e');
+    }
+  }
+
+  Future<void> _toggleLike() async {
+    if (_likeLoading) return;
+
+    setState(() {
+      _isLiked = !_isLiked;
+      _likeCount += _isLiked ? 1 : -1;
+      _likeLoading = true;
+    });
+
+    try {
+      final result = await widget.apiProvider.toggleRouteLike(widget.routeId);
+      if (!mounted) return;
+      if (result != null) {
+        setState(() {
+          _isLiked = result['liked'] as bool? ?? _isLiked;
+          _likeCount = (result['like_count'] as num?)?.toInt() ?? _likeCount;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLiked = !_isLiked;
+        _likeCount += _isLiked ? 1 : -1;
+      });
+      debugPrint('❌ RouteLister: toggleRouteLike hatası → $e');
+    } finally {
+      if (mounted) setState(() => _likeLoading = false);
+    }
+  }
+
+  // ── Snap ───────────────────────────────────────────────────────────────────
 
   void _snapTo(double target) {
     _heightFactor = Tween<double>(
@@ -115,17 +193,16 @@ class _RouteListerState extends State<RouteLister>
     }
   }
 
+  // ── Build ──────────────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     final screenH = MediaQuery.of(context).size.height;
 
-    // is_current_location entry'si dahil tüm geçerli coord'lar gösterilir.
-    // Eski -1 magic number filtresi kaldırıldı; artık is_current_location flag'i yönetiyor.
     final filteredCoords = widget.orderedCoords
         .where((loc) => loc['latitude'] != null && loc['longitude'] != null)
         .toList();
 
-    // Sayaçta mevcut konum gösterilmez
     final nonCurrentCount = filteredCoords
         .where((loc) => loc['is_current_location'] != true)
         .length;
@@ -152,7 +229,7 @@ class _RouteListerState extends State<RouteLister>
           ),
           child: Column(
             children: [
-              // ── Drag handle ────────────────────────────────────────────
+              // ── Drag handle ──────────────────────────────────────────────
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onVerticalDragUpdate: _onDragUpdate,
@@ -178,50 +255,98 @@ class _RouteListerState extends State<RouteLister>
                 ),
               ),
 
-              // ── Header ─────────────────────────────────────────────────
+              // ── Header: pfp+nick | rota adı | kalp ───────────────────────
               Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      width: 3,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [_teal, _tealLight],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                        ),
-                        borderRadius: BorderRadius.circular(2),
+                    // ── Sol: creator pfp + nickname ──────────────────────
+                    GestureDetector(
+                      onTap: () {
+                        final nick = widget.creatorNickname;
+                        if (nick != null &&
+                            nick.isNotEmpty &&
+                            widget.onCreatorTap != null) {
+                          widget.onCreatorTap!(nick);
+                        }
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _CreatorAvatar(url: widget.creatorPfpUrl),
+                          if (widget.creatorNickname != null &&
+                              widget.creatorNickname!.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 88),
+                              child: Text(
+                                widget.creatorNickname!,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _textPrimary,
+                                  letterSpacing: -0.2,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    const Text(
-                      'Rota Durakları',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: _textPrimary,
-                        letterSpacing: -0.4,
+
+                    const SizedBox(width: 8),
+
+                    // ── Orta: rota adı + durak sayısı ────────────────────
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.routeName,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: _textPrimary,
+                              letterSpacing: -0.4,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 3),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: _tealPale,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: _tealMid, width: 1),
+                            ),
+                            child: Text(
+                              '$nonCurrentCount durak',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _teal,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _tealPale,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: _tealMid, width: 1),
-                      ),
-                      child: Text(
-                        '$nonCurrentCount',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: _teal,
-                        ),
-                      ),
+
+                    const SizedBox(width: 8),
+
+                    // ── Sağ: kalp butonu ─────────────────────────────────
+                    _LikeButton(
+                      isLiked: _isLiked,
+                      likeCount: _likeCount,
+                      loading: _likeLoading,
+                      onTap: _toggleLike,
                     ),
                   ],
                 ),
@@ -229,7 +354,7 @@ class _RouteListerState extends State<RouteLister>
 
               Container(height: 1, color: _border),
 
-              // ── List ───────────────────────────────────────────────────
+              // ── List ────────────────────────────────────────────────────
               Expanded(
                 child: filteredCoords.isEmpty
                     ? _buildEmpty()
@@ -243,7 +368,6 @@ class _RouteListerState extends State<RouteLister>
                           final isCurrentLocation =
                               location['is_current_location'] == true;
 
-                          // Mevcut konum → özel widget
                           if (isCurrentLocation) {
                             return _CurrentLocationRow(
                               onTap: () {
@@ -253,7 +377,6 @@ class _RouteListerState extends State<RouteLister>
                             );
                           }
 
-                          // Normal coord — mevcut konum satırını indekse saymadan renk al
                           final coordIndex = filteredCoords
                               .take(index)
                               .where((l) => l['is_current_location'] != true)
@@ -306,6 +429,150 @@ class _RouteListerState extends State<RouteLister>
                 fontSize: 14, color: _textMuted, fontWeight: FontWeight.w500),
           ),
         ],
+      ),
+    );
+  }
+}
+
+// ─── Creator Avatar ───────────────────────────────────────────────────────────
+
+class _CreatorAvatar extends StatelessWidget {
+  final String? url;
+  const _CreatorAvatar({this.url});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: _tealMid, width: 1.5),
+      ),
+      child: ClipOval(
+        child: (url != null && url!.isNotEmpty)
+            ? CachedNetworkImage(
+                imageUrl: url!,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => _placeholder(),
+                errorWidget: (_, __, ___) => _placeholder(),
+              )
+            : _placeholder(),
+      ),
+    );
+  }
+
+  Widget _placeholder() => Container(
+        color: _tealPale,
+        child: const Icon(Icons.person_rounded, color: _teal, size: 18),
+      );
+}
+
+// ─── Like Button ──────────────────────────────────────────────────────────────
+
+class _LikeButton extends StatefulWidget {
+  final bool isLiked;
+  final int likeCount;
+  final bool loading;
+  final VoidCallback onTap;
+
+  const _LikeButton({
+    required this.isLiked,
+    required this.likeCount,
+    required this.loading,
+    required this.onTap,
+  });
+
+  @override
+  State<_LikeButton> createState() => _LikeButtonState();
+}
+
+class _LikeButtonState extends State<_LikeButton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _bounce;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _bounce = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+    );
+    _scale = Tween<double>(begin: 1.0, end: 1.3)
+        .chain(CurveTween(curve: Curves.elasticOut))
+        .animate(_bounce);
+  }
+
+  @override
+  void didUpdateWidget(_LikeButton old) {
+    super.didUpdateWidget(old);
+    if (old.isLiked != widget.isLiked) {
+      _bounce.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _bounce.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = widget.isLiked ? const Color(0xFFE53E3E) : _textMuted;
+
+    return GestureDetector(
+      onTap: widget.loading ? null : widget.onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: widget.isLiked ? const Color(0xFFFFEBEB) : _bgColor,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: widget.isLiked
+                ? const Color(0xFFE53E3E).withOpacity(0.3)
+                : _border,
+            width: 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedBuilder(
+              animation: _scale,
+              builder: (_, child) =>
+                  Transform.scale(scale: _scale.value, child: child),
+              child: widget.loading
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.5,
+                        color: color,
+                      ),
+                    )
+                  : Icon(
+                      widget.isLiked
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      color: color,
+                      size: 16,
+                    ),
+            ),
+            if (widget.likeCount > 0) ...[
+              const SizedBox(width: 5),
+              Text(
+                '${widget.likeCount}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -364,8 +631,6 @@ class _CurrentLocationRowState extends State<_CurrentLocationRow>
           ),
           child: Row(
             children: [
-              // Nabız animasyonlu ikon yerine sabit — animasyon gerekirse
-              // AnimatedBuilder + CurvedAnimation eklenebilir
               Container(
                 width: 46,
                 height: 46,

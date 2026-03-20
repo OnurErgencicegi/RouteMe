@@ -22,6 +22,9 @@ const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
+const _amber = Color(0xFFFFB300);
+const _amberPale = Color(0xFFFFF8E1);
+const _amberMid = Color(0xFFFFE082);
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -48,14 +51,21 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   int _selectedDestinationInputMethod = 0;
   bool _isDestinationSelectionEnabled = false;
 
+  // ── Must Include ──────────────────────────────────────────────────────────
   List<Map<String, dynamic>> _mustIncludePlaces = [];
+  int _mustIncludeTab = 0; // 0 = Ara, 1 = Wishlist
+
+  // ── Must See ──────────────────────────────────────────────────────────────
+  bool _mustSeeOnly = false;
 
   // ── GPS şehir uyum kontrolü ───────────────────────────────────────────────
-  // GPS konumu seçili şehrin 100km dışındaysa "Konum Kullan" disabled olur
   bool _locationMatchesCity = true;
+  bool _cityResolvedFromGps = false;
+  int? _currentCityId;
 
   final TextEditingController _locationCountController =
       TextEditingController(text: '8');
+  final TextEditingController _routeNameController = TextEditingController();
   final TextEditingController _latitudeController = TextEditingController();
   final TextEditingController _longitudeController = TextEditingController();
   final TextEditingController destinationLatController =
@@ -66,7 +76,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   bool _isButtonDisabled = false;
 
   String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
-
   LatLng get _initialCenter => getCoordsFromGlobalCityId(globalCityId);
 
   List<Marker> get _markers {
@@ -81,20 +90,19 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     return list;
   }
 
-  Marker _buildMarker(LatLng pos, Color color, IconData icon) {
-    return Marker(
-      point: pos,
-      width: 40,
-      height: 40,
-      alignment: Alignment.bottomCenter,
-      child: Icon(icon, color: color, size: 40),
-    );
-  }
+  Marker _buildMarker(LatLng pos, Color color, IconData icon) => Marker(
+        point: pos,
+        width: 40,
+        height: 40,
+        alignment: Alignment.bottomCenter,
+        child: Icon(icon, color: color, size: 40),
+      );
 
   @override
   void initState() {
     super.initState();
-    _determineAndSetPosition();
+    _currentCityId = globalCityId;
+    _resolveInitialCity();
     _latitudeController
         .addListener(() => _updateMarkerFromControllers(isDestination: false));
     _longitudeController
@@ -107,6 +115,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   void dispose() {
     _mapController.dispose();
     _locationCountController.dispose();
+    _routeNameController.dispose();
     _latitudeController.dispose();
     _longitudeController.dispose();
     destinationLatController.dispose();
@@ -114,22 +123,55 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     super.dispose();
   }
 
-  // ── GPS konumu al + şehir uyum kontrolü ───────────────────────────────────
-  // GPS'ten TomTom reverse geocode ile city id alınır.
-  // globalCityId ile eşleşmiyorsa "Konum Kullan" devre dışı kalır.
-  Future<void> _determineAndSetPosition() async {
+  Future<void> _resolveInitialCity() async {
+    final pos = await determinePosition(context);
+    if (!mounted) return;
+
+    if (pos == null) {
+      setState(() {
+        _locationMatchesCity = false;
+        _selectedInputMethod = 1;
+        lastClicked = 1;
+        _cityResolvedFromGps = true;
+      });
+      return;
+    }
+
+    final resolved = await TomTomCityResolver.resolveAndSetCityId();
+    if (!mounted) return;
+
+    if (resolved) {
+      setState(() {
+        _currentCityId = globalCityId;
+        _locationMatchesCity = true;
+        _selectedInputMethod = 2;
+        _latitudeController.text = pos.latitude.toString();
+        _longitudeController.text = pos.longitude.toString();
+        _startMarkerPos = LatLng(pos.latitude, pos.longitude);
+        _cityResolvedFromGps = true;
+      });
+      _mapController.move(LatLng(pos.latitude, pos.longitude), 14);
+    } else {
+      setState(() {
+        _locationMatchesCity = false;
+        _selectedInputMethod = 1;
+        lastClicked = 1;
+        _cityResolvedFromGps = true;
+      });
+    }
+  }
+
+  Future<void> _checkGpsMatchesCity() async {
     final pos = await determinePosition(context);
     if (pos == null || !mounted) return;
 
-    // GPS şehrini TomTom'dan al — globalCityId'yi değiştirmez
     final gpsCityId = await TomTomCityResolver.getCityIdFromGps();
-    final matches = gpsCityId != null && gpsCityId == globalCityId;
-
     if (!mounted) return;
+
+    final matches = gpsCityId != null && gpsCityId == globalCityId;
     setState(() {
       _locationMatchesCity = matches;
       if (!matches && _selectedInputMethod == 2) {
-        // GPS şehirle uyuşmuyor — "Haritadan Seç"e geç
         _selectedInputMethod = 1;
         lastClicked = 1;
       } else if (matches) {
@@ -138,10 +180,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         _startMarkerPos = LatLng(pos.latitude, pos.longitude);
       }
     });
-
-    if (matches) {
-      _mapController.move(LatLng(pos.latitude, pos.longitude), 14);
-    }
+    if (matches) _mapController.move(LatLng(pos.latitude, pos.longitude), 14);
   }
 
   void _updateMarkerFromControllers({required bool isDestination}) {
@@ -151,7 +190,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     final lng = isDestination
         ? double.tryParse(destinationLngController.text)
         : double.tryParse(_longitudeController.text);
-
     if (lat != null && lng != null) {
       setState(() {
         if (isDestination) {
@@ -177,30 +215,32 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     });
   }
 
-  void _clearStart() {
-    setState(() {
-      _latitudeController.clear();
-      _longitudeController.clear();
-      _startMarkerPos = null;
-      lastClicked = 1;
-    });
-  }
+  void _clearStart() => setState(() {
+        _latitudeController.clear();
+        _longitudeController.clear();
+        _startMarkerPos = null;
+        lastClicked = 1;
+      });
 
-  void _clearDestination() {
-    setState(() {
-      destinationLatController.clear();
-      destinationLngController.clear();
-      _destinationMarkerPos = null;
-      lastClicked = 2;
-    });
-  }
+  void _clearDestination() => setState(() {
+        destinationLatController.clear();
+        destinationLngController.clear();
+        _destinationMarkerPos = null;
+        lastClicked = 2;
+      });
 
   Future<void> _sendRequestToApi() async {
     setState(() => _isButtonDisabled = true);
 
-    // "Konum Kullan" ama eşleşmiyorsa zaten method 1'e geçilmiş olmalı
     if (_selectedInputMethod == 2 && _locationMatchesCity) {
-      await _determineAndSetPosition();
+      final pos = await determinePosition(context);
+      if (pos != null && mounted) {
+        setState(() {
+          _latitudeController.text = pos.latitude.toString();
+          _longitudeController.text = pos.longitude.toString();
+          _startMarkerPos = LatLng(pos.latitude, pos.longitude);
+        });
+      }
     }
 
     if (_selectedInputMethod == 0 &&
@@ -239,6 +279,10 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       destinationLng: destLng,
       startCoordId: startCoordId,
       destinationCoordId: destinationCoordId,
+      mustSeeOnly: _mustSeeOnly,
+      routeName: _routeNameController.text.trim().isEmpty
+          ? null
+          : _routeNameController.text.trim(),
     );
 
     if (coords != null && mounted) _snack('Rota başarıyla oluşturuldu!');
@@ -247,32 +291,34 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   void _enableButton() => setState(() => _isButtonDisabled = false);
 
-  void _snack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(msg),
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: _textPrimary,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-    ));
-  }
+  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: _textPrimary,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
 
-  // ─── Build ──────────────────────────────────────────────────────────────
+  // ─── Build ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _bgColor,
       appBar: CustomAppBar(
+        selectedCityId: _currentCityId,
         onCityChanged: () {
+          setState(() => _currentCityId = globalCityId);
           final target = getCoordsFromGlobalCityId(globalCityId);
           _mapController.move(target, 12);
-          // Şehir değişince GPS uyum kontrolünü yeniden çalıştır
-          _determineAndSetPosition();
+          _checkGpsMatchesCity();
         },
       ),
       body: Column(
         children: [
-          // ── Map ──────────────────────────────────────────────────────────
+          // ── Map ────────────────────────────────────────────────────────
           SizedBox(
             height: MediaQuery.of(context).size.height * 0.28,
             child: FlutterMap(
@@ -297,14 +343,14 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
             ),
           ),
 
-          // ── Form ─────────────────────────────────────────────────────────
+          // ── Form ───────────────────────────────────────────────────────
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ── START LOCATION ───────────────────────────────────────
+                  // ── START LOCATION ─────────────────────────────────────
                   _SectionHeader(
                     label: 'BAŞLANGIÇ',
                     title: 'Nereden?',
@@ -314,7 +360,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                   const SizedBox(height: 12),
                   _InputMethodSelector(
                     value: _selectedInputMethod,
-                    // GPS şehirle uyuşmuyorsa "Konum Kullan" (index 2) disabled
                     disabledIndices:
                         _locationMatchesCity ? const [] : const [2],
                     disabledTooltip: 'GPS konumunuz seçili şehirde değil',
@@ -332,15 +377,14 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                             _startMarkerPos = null;
                             _latitudeController.clear();
                             _longitudeController.clear();
-                            _determineAndSetPosition();
+                            _checkGpsMatchesCity();
                           }
                         }
                       });
                     },
                   ),
 
-                  // GPS şehir dışındaysa bilgi mesajı
-                  if (!_locationMatchesCity) ...[
+                  if (!_locationMatchesCity && _cityResolvedFromGps) ...[
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -364,6 +408,32 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                                   fontSize: 12, color: Color(0xFFE65100)),
                             ),
                           ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  if (!_cityResolvedFromGps) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: _tealPale,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: _tealMid, width: 1),
+                      ),
+                      child: Row(
+                        children: const [
+                          SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: _teal),
+                          ),
+                          SizedBox(width: 10),
+                          Text('Konumunuz tespit ediliyor...',
+                              style: TextStyle(fontSize: 12, color: _teal)),
                         ],
                       ),
                     ),
@@ -403,7 +473,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
                   const SizedBox(height: 24),
 
-                  // ── LOCATION COUNT ───────────────────────────────────────
+                  // ── LOCATION COUNT ─────────────────────────────────────
                   _SectionHeader(
                     label: '',
                     title: 'Kaç yer?',
@@ -420,7 +490,15 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
                   const SizedBox(height: 24),
 
-                  // ── MUST INCLUDE ─────────────────────────────────────────
+                  // ── MUST SEE TOGGLE ────────────────────────────────────
+                  _MustSeeToggleCard(
+                    value: _mustSeeOnly,
+                    onChanged: (v) => setState(() => _mustSeeOnly = v),
+                  ),
+
+                  const SizedBox(height: 24),
+
+                  // ── MUST INCLUDE ───────────────────────────────────────
                   _SectionHeader(
                     label: 'OPSİYONEL',
                     title: 'Uğranılacak Yerler',
@@ -428,16 +506,32 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                     iconColor: const Color(0xFFD4845A),
                   ),
                   const SizedBox(height: 12),
-                  LocationSelectorWidget(
-                    label: 'Rotam mutlaka içersin:',
-                    multiSelect: true,
-                    onSelectionChanged: (places) =>
-                        setState(() => _mustIncludePlaces = places),
+
+                  // Ara / Wishlist tab
+                  _MustIncludeTabBar(
+                    selected: _mustIncludeTab,
+                    onChanged: (t) => setState(() => _mustIncludeTab = t),
                   ),
+                  const SizedBox(height: 12),
+
+                  if (_mustIncludeTab == 0)
+                    LocationSelectorWidget(
+                      label: 'Rotam mutlaka içersin:',
+                      multiSelect: true,
+                      initialSelected: _mustIncludePlaces,
+                      onSelectionChanged: (places) =>
+                          setState(() => _mustIncludePlaces = places),
+                    )
+                  else
+                    WishlistPickerWidget(
+                      initialSelected: _mustIncludePlaces,
+                      onSelectionChanged: (places) =>
+                          setState(() => _mustIncludePlaces = places),
+                    ),
 
                   const SizedBox(height: 24),
 
-                  // ── DESTINATION ──────────────────────────────────────────
+                  // ── DESTINATION ────────────────────────────────────────
                   Row(
                     children: [
                       Expanded(
@@ -540,7 +634,24 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
                   const SizedBox(height: 32),
 
-                  // ── CREATE BUTTON ────────────────────────────────────────
+                  // ── ROTA İSMİ (OPSİYONEL) ────────────────────────────
+                  _SectionHeader(
+                    label: 'OPSİYONEL',
+                    title: 'Rotana bir isim verebilirsin',
+                    icon: Icons.drive_file_rename_outline_rounded,
+                    iconColor: const Color(0xFF7B68EE),
+                  ),
+                  const SizedBox(height: 12),
+                  _StyledTextField(
+                    controller: _routeNameController,
+                    hint: 'Örn: Sahil Turu veya Pazar Gezmesi',
+                    keyboardType: TextInputType.text,
+                    prefixIcon: Icons.edit_rounded,
+                  ),
+
+                  const SizedBox(height: 32),
+
+                  // ── CREATE BUTTON ──────────────────────────────────────
                   SizedBox(
                     width: double.infinity,
                     height: 54,
@@ -579,6 +690,239 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   }
 }
 
+// ─── Must See Toggle Card ─────────────────────────────────────────────────────
+
+class _MustSeeToggleCard extends StatelessWidget {
+  final bool value;
+  final void Function(bool) onChanged;
+
+  const _MustSeeToggleCard({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: value ? _amberPale : _cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: value ? _amberMid : _border,
+            width: 1.5,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color:
+                    value ? _amber.withOpacity(0.15) : const Color(0xFFF0F0F0),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(Icons.star_rounded,
+                  color: value ? _amber : _textMuted, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Mutlaka Görülmeli',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: value ? const Color(0xFF7A5800) : _textPrimary,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value
+                        ? 'Rota yalnızca öne çıkan yerlerden oluşacak'
+                        : 'Tüm yerler arasından en iyi rotayı oluştur',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: value ? const Color(0xFF9A6F00) : _textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            _StyledSwitch(
+              value: value,
+              onChanged: onChanged,
+              activeColor: _amber,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Must Include Tab Bar ─────────────────────────────────────────────────────
+
+class _MustIncludeTabBar extends StatelessWidget {
+  final int selected;
+  final void Function(int) onChanged;
+
+  const _MustIncludeTabBar({required this.selected, required this.onChanged});
+
+  // Wishlist tab için pembe, Ara tab için teal
+  static const _wishlistActive = Color(0xFFE91E8C);
+  static const _wishlistPale = Color(0xFFFCE4F3);
+  static const _wishlistMid = Color(0xFFF48FB1);
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        // ── Ara ──────────────────────────────────────────────────────────
+        Expanded(
+          child: GestureDetector(
+            onTap: () => onChanged(0),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              height: 44,
+              decoration: BoxDecoration(
+                color: selected == 0 ? _tealPale : _cardColor,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: selected == 0 ? _tealMid : _border,
+                  width: 1.5,
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.search_rounded,
+                    size: 16,
+                    color: selected == 0 ? _teal : _textMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Ara',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight:
+                          selected == 0 ? FontWeight.w700 : FontWeight.w500,
+                      color: selected == 0 ? _teal : _textMuted,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        const SizedBox(width: 10),
+
+        // ── Wishlist'ten Seç ──────────────────────────────────────────────
+        Expanded(
+          child: GestureDetector(
+            onTap: () => onChanged(1),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              height: 44,
+              decoration: BoxDecoration(
+                color: selected == 1 ? _wishlistPale : _cardColor,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: selected == 1 ? _wishlistMid : _border,
+                  width: 1.5,
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.bookmark_rounded,
+                    size: 16,
+                    color: selected == 1 ? _wishlistActive : _textMuted,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    "Wishlist'ten Seç",
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight:
+                          selected == 1 ? FontWeight.w700 : FontWeight.w500,
+                      color: selected == 1 ? _wishlistActive : _textMuted,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// _TabItem artık kullanılmıyor — _MustIncludeTabBar inline yapıldı
+class _TabItem extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _TabItem({
+    required this.label,
+    required this.icon,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          margin: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: isSelected ? _cardColor : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 14, color: isSelected ? _teal : _textMuted),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected ? _teal : _textMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ─── Section Header ───────────────────────────────────────────────────────────
 
 class _SectionHeader extends StatelessWidget {
@@ -612,25 +956,21 @@ class _SectionHeader extends StatelessWidget {
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 2.5,
-                color: iconColor.withOpacity(0.7),
-              ),
-            ),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: _textPrimary,
-                letterSpacing: -0.4,
-                height: 1.1,
-              ),
-            ),
+            Text(label,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 2.5,
+                  color: iconColor.withOpacity(0.7),
+                )),
+            Text(title,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: _textPrimary,
+                  letterSpacing: -0.4,
+                  height: 1.1,
+                )),
           ],
         ),
       ],
@@ -665,7 +1005,6 @@ class _InputMethodSelector extends StatelessWidget {
       children: List.generate(_labels.length, (i) {
         final selected = i == value;
         final disabled = disabledIndices.contains(i);
-
         final child = Expanded(
           child: GestureDetector(
             onTap: disabled ? null : () => onChanged(i),
@@ -690,29 +1029,26 @@ class _InputMethodSelector extends StatelessWidget {
               ),
               child: Column(
                 children: [
-                  Icon(
-                    _labels[i].$2,
-                    size: 18,
-                    color: disabled
-                        ? const Color(0xFFBBBBBB)
-                        : selected
-                            ? _teal
-                            : _textMuted,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    _labels[i].$1,
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+                  Icon(_labels[i].$2,
+                      size: 18,
                       color: disabled
                           ? const Color(0xFFBBBBBB)
                           : selected
                               ? _teal
-                              : _textMuted,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
+                              : _textMuted),
+                  const SizedBox(height: 4),
+                  Text(_labels[i].$1,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w400,
+                        color: disabled
+                            ? const Color(0xFFBBBBBB)
+                            : selected
+                                ? _teal
+                                : _textMuted,
+                      ),
+                      textAlign: TextAlign.center),
                   if (disabled)
                     const Icon(Icons.lock_outline_rounded,
                         size: 9, color: Color(0xFFBBBBBB)),
@@ -721,13 +1057,8 @@ class _InputMethodSelector extends StatelessWidget {
             ),
           ),
         );
-
-        // Disabled olunca tooltip göster
         if (disabled && disabledTooltip.isNotEmpty) {
-          return Tooltip(
-            message: disabledTooltip,
-            child: child,
-          );
+          return Tooltip(message: disabledTooltip, child: child);
         }
         return child;
       }),
@@ -764,12 +1095,11 @@ class _LocationBadge extends StatelessWidget {
           Icon(icon, color: color, size: 16),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w600, color: color),
-            ),
-          ),
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: color))),
           GestureDetector(
             onTap: onClear,
             child: Container(
@@ -842,8 +1172,13 @@ class _StyledTextField extends StatelessWidget {
 class _StyledSwitch extends StatelessWidget {
   final bool value;
   final void Function(bool) onChanged;
+  final Color activeColor;
 
-  const _StyledSwitch({required this.value, required this.onChanged});
+  const _StyledSwitch({
+    required this.value,
+    required this.onChanged,
+    this.activeColor = _teal,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -854,7 +1189,7 @@ class _StyledSwitch extends StatelessWidget {
         width: 48,
         height: 28,
         decoration: BoxDecoration(
-          color: value ? _teal : _border,
+          color: value ? activeColor : _border,
           borderRadius: BorderRadius.circular(14),
         ),
         child: AnimatedAlign(
@@ -865,9 +1200,7 @@ class _StyledSwitch extends StatelessWidget {
             width: 22,
             height: 22,
             decoration: const BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-            ),
+                color: Colors.white, shape: BoxShape.circle),
           ),
         ),
       ),

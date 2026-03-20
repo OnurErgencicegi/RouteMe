@@ -451,6 +451,29 @@ class ApiProvider {
   }
 
   // ===========================================================================
+  // 🏠 MAINPAGE
+  // ===========================================================================
+
+  /// Ana sayfa verisi: şehirdeki son rotalar, en popüler yerler, leaderboard.
+  /// [cityId] null geçilirse backend tüm Türkiye genelinde döner.
+  Future<Map<String, dynamic>?> fetchMainpageData({int? cityId}) async {
+    String url = '$baseUrl/mainpage_data';
+    if (cityId != null) url += '?city_id=$cityId';
+
+    final uri = Uri.parse(url);
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('❌ [MAINPAGE] fetchMainpageData error: $e');
+      return null;
+    }
+  }
+
+  // ===========================================================================
   // ❤️ WISHLIST
   // ===========================================================================
 
@@ -759,6 +782,78 @@ class ApiProvider {
   Future<http.Response> authorizedDelete(Uri uri) async {
     final headers = await _getAuthHeaders(jsonContent: false);
     return await http.delete(uri, headers: headers);
+  }
+
+  // ===========================================================================
+  // 🗺️ ROUTE LIKES
+  // ===========================================================================
+
+  /// Rotayı beğen / beğeniyi kaldır (toggle).
+  /// Döner: { liked: bool, like_count: int } veya null (hata).
+  Future<Map<String, dynamic>?> toggleRouteLike(int routeId) async {
+    final uri = Uri.parse('$baseUrl/route_likes/toggle');
+    try {
+      final response = await authorizedPost(uri, body: {'route_id': routeId});
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('❌ [ROUTE_LIKES] toggle error: $e');
+      return null;
+    }
+  }
+
+  /// Belirli bir rotanın beğeni durumunu ve sayısını döner.
+  /// Döner: { liked: bool, like_count: int }
+  Future<Map<String, dynamic>> checkRouteLike(int routeId) async {
+    final uri = Uri.parse('$baseUrl/route_likes/check/$routeId');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      return {'liked': false, 'like_count': 0};
+    } catch (e) {
+      debugPrint('❌ [ROUTE_LIKES] check error: $e');
+      return {'liked': false, 'like_count': 0};
+    }
+  }
+
+  /// Kullanıcının beğendiği rotaların listesini döner.
+  Future<List<Map<String, dynamic>>> fetchLikedRoutes({
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    final uri = Uri.parse(
+        '$baseUrl/route_likes/my_liked_routes?limit=$limit&offset=$offset');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return List<Map<String, dynamic>>.from(data['routes'] ?? []);
+      }
+      return [];
+    } catch (e) {
+      debugPrint('❌ [ROUTE_LIKES] fetchLikedRoutes error: $e');
+      return [];
+    }
+  }
+
+  /// Bir rotanın beğeni sayısını döner.
+  Future<int> fetchRouteLikeCount(int routeId) async {
+    final uri = Uri.parse('$baseUrl/route_likes/count/$routeId');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        return (data['like_count'] as num?)?.toInt() ?? 0;
+      }
+      return 0;
+    } catch (e) {
+      debugPrint('❌ [ROUTE_LIKES] count error: $e');
+      return 0;
+    }
   }
 
   // ===========================================================================

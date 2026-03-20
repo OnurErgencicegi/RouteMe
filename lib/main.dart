@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
-import 'package:routeappyeni/social/home.dart';
-import 'package:routeappyeni/social_page.dart';
+import 'package:routeappyeni/mainpage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:routeappyeni/social_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_route/create_route.dart';
 import 'map+directions/map/map.dart';
@@ -24,11 +24,30 @@ Future<void> main() async {
   await Hive.initFlutter();
   await _initSupabase();
 
-  // İzin henüz alınmamış olabilir — null gelirse globalCityId null kalır.
-  // MapScreen izni aldıktan sonra tekrar tespit edip günceller.
-  globalCityId = await detectCityIdFromLocation();
+  // ── Şehir tespiti ──────────────────────────────────────────────────────────
+  // runApp'ı BLOKLAMAZ. İzin zaten verilmişse arka planda çalışır.
+  // İzin yoksa globals.dart anında null döner — hiçbir fallback YOK.
+  _detectCityInBackground();
+  // ──────────────────────────────────────────────────────────────────────────
 
   runApp(const ProviderScope(child: MyApp()));
+}
+
+/// runApp'tan sonra arka planda çalışır — UI'ı bloklamaz.
+/// detectCityIdFromLocation() zaten globalCityId'yi set eder;
+/// burada sadece log basıyoruz.
+void _detectCityInBackground() {
+  detectCityIdFromLocation().then((cityId) {
+    if (cityId != null) {
+      // globalCityId zaten globals.dart içinde set edildi
+      debugPrint('✅ Arka plan şehir tespiti tamamlandı: $cityId');
+    } else {
+      // İzin yok veya şehir tespit edilemedi → globalCityId null kalır
+      // mainpage.dart bunu görür ve Türkiye genelini gösterir
+      debugPrint(
+          '📍 Şehir tespit edilemedi, globalCityId = null → Türkiye geneli');
+    }
+  });
 }
 
 Future<void> _loadEnv() async {
@@ -73,8 +92,6 @@ class _MyAppState extends State<MyApp> {
     _startLoadingTimeout();
   }
 
-  /// Auth stream 10 saniye içinde tetiklenmezse (network yok, timeout vs.)
-  /// spinner'dan çıkıp login ekranına düşülür.
   void _startLoadingTimeout() {
     Future.delayed(const Duration(seconds: 10), () {
       if (_isLoading && mounted) {
@@ -170,14 +187,14 @@ class _HomeScreenState extends State<HomeScreen> {
       GlobalKey<ProfileScreenState>();
 
   late final List<Widget> _screens = [
-    const HomeFeedPage(),
+    const MainPage(),
     const SocialPage(),
     const CreateRouteScreen(),
     const MapScreen(),
     ProfileScreen(key: _profileKey),
   ];
 
-  static const List<int> _pagesWithHeader = [0, 1];
+  static const List<int> _pagesWithHeader = [1];
 
   void _onItemTapped(int index) {
     if (index == 4) {
@@ -188,8 +205,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
   String _getHeaderTitle() {
     switch (_selectedIndex) {
-      case 0:
-        return 'Ana Sayfa';
       case 1:
         return 'Sosyal';
       default:
@@ -247,9 +262,9 @@ class _HomeScreenState extends State<HomeScreen> {
         elevation: 0,
         items: const [
           BottomNavigationBarItem(
-            icon: Icon(Icons.home_outlined),
-            activeIcon: Icon(Icons.home),
-            label: 'Ana Sayfa',
+            icon: Icon(Icons.explore_outlined),
+            activeIcon: Icon(Icons.explore),
+            label: 'Keşfet',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.people_outline),

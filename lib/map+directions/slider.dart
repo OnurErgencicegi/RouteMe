@@ -1,4 +1,10 @@
 // lib/map+directions/slider.dart
+//
+// HIZLANDIRMA DEĞİŞİKLİKLERİ:
+// 1. postFrameCallback kaldırıldı → _loadImage + _loadInitialData initState'te anında başlar
+// 2. Spinner yerine teal shimmer skeleton → boş ekran yok, UX akıcı
+// 3. _ImageLoader: widget.imageUrl doluysa CachedNetworkImage anında render eder
+// 4. didUpdateWidget: coordId değişince reset + anında yeniden fetch
 
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -20,7 +26,7 @@ const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
-const _wishlistRed = Color(0xFFFF4757); // micro_marker_painter ile senkron
+const _wishlistRed = Color(0xFFFF4757);
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -31,10 +37,6 @@ class SliderWidget extends StatefulWidget {
   final String imageUrl;
   final VoidCallback onClose;
   final Future<void> Function()? onShareActivity;
-
-  /// Haritadan geçilen wishlist durumu.
-  /// Verilirse slider açılışında API çağrısı yapılmaz — daha hızlı.
-  /// null verilirse eski davranış: API'den kontrol edilir.
   final bool? initialIsWishlisted;
 
   const SliderWidget({
@@ -60,15 +62,17 @@ class _SliderWidgetState extends State<SliderWidget> {
   bool _isLoading = false;
   bool _isLoadingMore = false;
   bool _hasMore = true;
-
   int _currentPage = 0;
   static const int _pageSize = 20;
 
-  // ── Lazy image ─────────────────────────────────────────────────────────────
+  // ── Image ──────────────────────────────────────────────────────────────────
+  // null  = henüz fetch yapılmadı / yapılıyor (shimmer göster)
+  // ''    = fetch tamamlandı, resim yok (gradient fallback)
+  // '...' = URL hazır, CachedNetworkImage render edebilir
   String? _resolvedImageUrl;
   int? _lastImageCoordId;
 
-  // ── Wishlist ────────────────────────────────────────────────────────────────
+  // ── Wishlist ───────────────────────────────────────────────────────────────
   bool _isWishlisted = false;
   bool _isWishlistLoading = false;
 
@@ -77,11 +81,10 @@ class _SliderWidgetState extends State<SliderWidget> {
     super.initState();
     _scrollController.addListener(_onScroll);
     if (widget.isOpen) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadInitialData();
-        _loadImage();
-        _initWishlistState();
-      });
+      // [DEĞİŞİKLİK] postFrameCallback yok — anında başlat
+      _loadImage();
+      _loadInitialData();
+      _initWishlistState();
     }
   }
 
@@ -92,12 +95,18 @@ class _SliderWidgetState extends State<SliderWidget> {
     final justOpened = widget.isOpen && !oldWidget.isOpen;
 
     if (justOpened || coordChanged) {
-      _loadInitialData();
+      // [DEĞİŞİKLİK] coordId değişince önce shimmer'a döndür, sonra fetch
+      if (coordChanged) {
+        setState(() {
+          _resolvedImageUrl = null;
+          _lastImageCoordId = null;
+        });
+      }
       _loadImage();
+      _loadInitialData();
       _initWishlistState();
     } else if (widget.initialIsWishlisted != null &&
         widget.initialIsWishlisted != oldWidget.initialIsWishlisted) {
-      // Haritadan wishlist durumu değişti (toggle sonrası) — senkronize et
       setState(() => _isWishlisted = widget.initialIsWishlisted!);
     }
   }
@@ -108,9 +117,8 @@ class _SliderWidgetState extends State<SliderWidget> {
     super.dispose();
   }
 
-  // ── Wishlist init ───────────────────────────────────────────────────────────
-  // initialIsWishlisted verilmişse anında set et, API çağrısı yok.
-  // null ise (profil ekranı gibi harita dışı kullanım) API'den kontrol et.
+  // ── Wishlist ───────────────────────────────────────────────────────────────
+
   void _initWishlistState() {
     if (widget.initialIsWishlisted != null) {
       setState(() => _isWishlisted = widget.initialIsWishlisted!);
@@ -118,48 +126,6 @@ class _SliderWidgetState extends State<SliderWidget> {
       _checkWishlistStatus();
     }
   }
-
-  // ── imageUrl lazy fetch ────────────────────────────────────────────────────
-
-  Future<void> _loadImage() async {
-    if (!mounted) return;
-
-    if (_lastImageCoordId == widget.coordId && _resolvedImageUrl != null)
-      return;
-
-    if (widget.imageUrl.isNotEmpty) {
-      setState(() {
-        _resolvedImageUrl = widget.imageUrl;
-        _lastImageCoordId = widget.coordId;
-      });
-      return;
-    }
-
-    if (widget.coordId <= 0) {
-      setState(() {
-        _resolvedImageUrl = '';
-        _lastImageCoordId = widget.coordId;
-      });
-      return;
-    }
-
-    setState(() {
-      _resolvedImageUrl = null;
-      _lastImageCoordId = widget.coordId;
-    });
-
-    final data = await fetchcoords.fetchCoordImageUrl(
-      coordId: widget.coordId,
-      getToken: _apiProvider.getToken,
-    );
-
-    if (!mounted) return;
-    setState(() {
-      _resolvedImageUrl = data?['imageUrl'] as String? ?? '';
-    });
-  }
-
-  // ── Wishlist API ────────────────────────────────────────────────────────────
 
   Future<void> _checkWishlistStatus() async {
     if (widget.coordId <= 0) return;
@@ -177,6 +143,50 @@ class _SliderWidgetState extends State<SliderWidget> {
         _isWishlistLoading = false;
       });
     }
+  }
+
+  // ── Image fetch ────────────────────────────────────────────────────────────
+
+  Future<void> _loadImage() async {
+    if (!mounted) return;
+
+    // Aynı coord için zaten URL var — tekrar fetch yapma
+    if (_lastImageCoordId == widget.coordId && _resolvedImageUrl != null) {
+      return;
+    }
+
+    // [DEĞİŞİKLİK] imageUrl dolu geliyorsa → anında set et, fetch YOK
+    if (widget.imageUrl.isNotEmpty) {
+      setState(() {
+        _resolvedImageUrl = widget.imageUrl;
+        _lastImageCoordId = widget.coordId;
+      });
+      return;
+    }
+
+    if (widget.coordId <= 0) {
+      setState(() {
+        _resolvedImageUrl = '';
+        _lastImageCoordId = widget.coordId;
+      });
+      return;
+    }
+
+    // shimmer: _resolvedImageUrl = null (zaten null, setState gereksiz)
+    _lastImageCoordId = widget.coordId;
+
+    final data = await fetchcoords.fetchCoordImageUrl(
+      coordId: widget.coordId,
+      getToken: _apiProvider.getToken,
+    );
+
+    if (!mounted) return;
+    // Aradan coord değiştiyse sonucu atla
+    if (_lastImageCoordId != widget.coordId) return;
+
+    setState(() {
+      _resolvedImageUrl = data?['imageUrl'] as String? ?? '';
+    });
   }
 
   // ── Activities ─────────────────────────────────────────────────────────────
@@ -249,7 +259,7 @@ class _SliderWidgetState extends State<SliderWidget> {
     );
   }
 
-  // ─── Build ──────────────────────────────────────────────────────────────
+  // ─── Build ──────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -299,7 +309,7 @@ class _SliderWidgetState extends State<SliderWidget> {
     );
   }
 
-  // ─── Header ─────────────────────────────────────────────────────────────
+  // ─── Header ──────────────────────────────────────────────────────────────────
 
   Widget _buildHeader(double sh) {
     return SizedBox(
@@ -307,9 +317,10 @@ class _SliderWidgetState extends State<SliderWidget> {
       child: Stack(
         fit: StackFit.expand,
         children: [
+          // [DEĞİŞİKLİK] Shimmer placeholder veya gerçek resim
           _buildHeroImage(),
 
-          // Scrim
+          // Scrim (resim yüklendikten sonra da göster — gradient sabit)
           Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -418,37 +429,32 @@ class _SliderWidgetState extends State<SliderWidget> {
     );
   }
 
+  // [DEĞİŞİKLİK] Shimmer → URL gelince CachedNetworkImage ile replace
   Widget _buildHeroImage() {
+    // null: URL henüz belli değil → shimmer
     if (_resolvedImageUrl == null) {
-      return Container(
-        color: _tealMid,
-        child: const Center(
-          child: SizedBox(
-            width: 28,
-            height: 28,
-            child: CircularProgressIndicator(
-              strokeWidth: 2.5,
-              color: _teal,
-            ),
-          ),
-        ),
-      );
+      return const _ShimmerBox();
     }
 
+    // Dolu URL: gerçek resim
     if (_resolvedImageUrl!.isNotEmpty) {
       return CachedNetworkImage(
         imageUrl: _resolvedImageUrl!,
         fit: BoxFit.cover,
         memCacheHeight: 600,
-        placeholder: (_, __) => Container(color: _tealMid),
+        // [DEĞİŞİKLİK] placeholder olarak shimmer — siyah flash yok
+        placeholder: (_, __) => const _ShimmerBox(),
         errorWidget: (_, __, ___) => Container(
           color: _tealPale,
           child: const Icon(Icons.image_not_supported_outlined,
               size: 48, color: _teal),
         ),
+        fadeInDuration: const Duration(milliseconds: 250),
+        fadeOutDuration: Duration.zero,
       );
     }
 
+    // Boş URL: teal gradient fallback
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -462,7 +468,7 @@ class _SliderWidgetState extends State<SliderWidget> {
     );
   }
 
-  // ─── Body ────────────────────────────────────────────────────────────────
+  // ─── Body ────────────────────────────────────────────────────────────────────
 
   Widget _buildBody() {
     if (_isLoading && _activities.isEmpty) {
@@ -577,6 +583,64 @@ class _SliderWidgetState extends State<SliderWidget> {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// [YENİ] Teal shimmer widget — harici paket gerektirmez
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _ShimmerBox extends StatefulWidget {
+  const _ShimmerBox();
+
+  @override
+  State<_ShimmerBox> createState() => _ShimmerBoxState();
+}
+
+class _ShimmerBoxState extends State<_ShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat();
+    _anim = CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _anim,
+      builder: (_, __) {
+        // Shimmer: soldan sağa akan ışık efekti
+        final highlight = _anim.value;
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment(-1.5 + highlight * 3, 0),
+              end: Alignment(-0.5 + highlight * 3, 0),
+              colors: const [
+                Color(0xFFC2EDE7), // _tealMid
+                Color(0xFFEAF7F5), // _tealPale (parlak nokta)
+                Color(0xFFC2EDE7), // _tealMid
+              ],
+              stops: const [0.0, 0.5, 1.0],
+            ),
+          ),
+        );
+      },
     );
   }
 }

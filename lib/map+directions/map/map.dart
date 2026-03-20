@@ -1,21 +1,4 @@
 // 📁 lib/map+directions/map/map.dart
-//
-// DEĞİŞİKLİKLER:
-//
-// 1. ANINDA RENDER (sayfa geçişlerinde)
-//    MapStateStore singleton kullanılıyor. dispose() artık cache'i temizlemiyor.
-//    _initAsync: store doluysa spinner göstermeden anında marker render eder,
-//    arka planda self-heal + wishlist refresh yapılır.
-//
-// 2. AKILLI KATEGORİ FİLTRESİ
-//    _onCategorySelectionChanged(Set<int> newIds) diff hesaplar:
-//      • Değişiklik yok   → return (network yok)
-//      • Sadece çıkarma   → client-side filtre (network yok)
-//      • Ekleme var       → sadece eksik type_id'leri fetch et, merge et
-//
-// 3. _cachedLocations / _cachedMarkers / _cachedVisitedIds
-//    Hâlâ static — ama dispose'da artık temizlenmiyor.
-//    Şehir değişiminde (_onCitySelected) ve explicit refresh'te temizlenir.
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -25,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/globals.dart';
+import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
 
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
@@ -37,15 +21,18 @@ import 'package:routeappyeni/map+directions/map/share_activity.dart';
 import 'package:routeappyeni/map+directions/map/spatial_index.dart';
 import 'package:routeappyeni/map+directions/map/coord_prescorer.dart';
 import 'package:routeappyeni/map+directions/map/map_state_store.dart';
+import 'package:routeappyeni/map+directions/map/route_loading_facts.dart';
 import 'package:routeappyeni/route_lister.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/map/load_route.dart';
 import 'package:routeappyeni/map+directions/map/map_filter_bar.dart';
 import 'package:routeappyeni/map+directions/map/city_seach_bar.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
+import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import '../slider.dart';
 
 const _teal = Color(0xFF2BAE9A);
+const _tealLight = Color(0xFFEAF7F5);
 
 // ── Global store ─────────────────────────────────────────────────────────────
 final _store = MapStateStore();
@@ -62,7 +49,8 @@ class MapScreen extends StatefulWidget {
   State<MapScreen> createState() => _MapScreenState();
 }
 
-class _MapScreenState extends State<MapScreen> {
+class _MapScreenState extends State<MapScreen>
+    with SingleTickerProviderStateMixin {
   final ApiProvider _apiProvider = ApiProvider();
   final MapController _mapController = MapController();
 
@@ -77,14 +65,30 @@ class _MapScreenState extends State<MapScreen> {
 
   bool _isLoading = false;
 
+  // ── Loading progress bar ───────────────────────────────────────────────────
+  double _loadingProgress = 0.0;
+  bool _showLoadingBar = false;
+  late final AnimationController _barFadeController;
+  late final Animation<double> _barFadeAnim;
+
+  // ── Must-see toggle ────────────────────────────────────────────────────────
+  bool _mustSeeOnly = false;
+
+  // ── MapFilterBar key ───────────────────────────────────────────────────────
+  final GlobalKey<MapFilterBarState> _filterBarKey =
+      GlobalKey<MapFilterBarState>();
+
   bool _isRouteVisible = false;
   List<Map<String, dynamic>> _orderedCoords = [];
   List<LatLng> routeCoordinates = [];
   bool _isWalking = true;
+  String _routeName = 'Rota';
+  String? _creatorPfpUrl; // ── YENİ
+  String? _creatorNickname; // ── YENİ
 
   bool _isPinsLoaded = false;
 
-  // ── Static cache: dispose'da temizlenmez, şehir değişiminde temizlenir ────
+  // ── Static cache ───────────────────────────────────────────────────────────
   static List<Marker> _cachedMarkers = [];
   static List<Map<String, dynamic>> _cachedLocations = [];
   static Set<int> _cachedVisitedIds = {};
@@ -113,6 +117,8 @@ class _MapScreenState extends State<MapScreen> {
   Map<String, dynamic>? _selectedLocation;
 
   final Map<int, List<Map<String, dynamic>>> _cityCoordsCache = {};
+
+  bool get _isRouteLoading => _isLoading && widget.routeId != null;
 
   LatLng get _initialCenter {
     if (widget.singleCoordData != null) {
@@ -150,26 +156,96 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    _barFadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+      value: 1.0,
+    );
+    _barFadeAnim = CurvedAnimation(
+      parent: _barFadeController,
+      curve: Curves.easeOut,
+    );
     _initAsync();
   }
 
-  // ── dispose: static cache'i temizleme — navigation'dan dönerken kullanılır ─
+  // ── dispose ────────────────────────────────────────────────────────────────
   @override
   void dispose() {
     _panDebounceTimer?.cancel();
     _mapController.dispose();
     _rangeListener?.stop();
+    _barFadeController.dispose();
     _isSliderVisible = false;
     _selectedLocation = null;
-    // _cachedMarkers, _cachedLocations, _cachedVisitedIds temizlenmez.
-    // Sayfa geçişlerinde anında render için korunur.
-    // Şehir değişimi → _onCitySelected, explicit refresh → _refetchCoords temizler.
     _isPinsLoaded = false;
     super.dispose();
   }
 
+  // ── Loading bar helpers ────────────────────────────────────────────────────
+  void _setProgress(double value) {
+    if (!mounted) return;
+    setState(() {
+      _loadingProgress = value;
+      _showLoadingBar = true;
+    });
+  }
+
+  Future<void> _completeProgress() async {
+    if (!mounted) return;
+    setState(() => _loadingProgress = 1.0);
+    await Future.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+    _barFadeController.reverse();
+    await Future.delayed(const Duration(milliseconds: 500));
+    if (!mounted) return;
+    setState(() => _showLoadingBar = false);
+    _barFadeController.value = 1.0;
+  }
+
+  // ── Must-see filter ────────────────────────────────────────────────────────
+  List<Map<String, dynamic>> _applyMustSeeFilter(
+      List<Map<String, dynamic>> locs) {
+    if (!_mustSeeOnly) return locs;
+    return locs.where((l) => l['must_see'] == true).toList();
+  }
+
+  void _toggleMustSee() {
+    setState(() => _mustSeeOnly = !_mustSeeOnly);
+    if (_cachedLocations.isNotEmpty) {
+      final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
+      setState(() {
+        _markers = result.regular;
+        _wishlistMarkers = result.wishlist;
+        _cachedMarkers = result.regular;
+      });
+    }
+  }
+
   // ── Marker tap ─────────────────────────────────────────────────────────────
   void _handleMarkerTap(Map<String, dynamic> locationData) {
+    final imageUrl = locationData['imageUrl'] as String? ?? '';
+    if (imageUrl.isEmpty) {
+      final coordId = _locId(locationData);
+      if (coordId > 0) {
+        fetchcoords
+            .fetchCoordImageUrl(
+          coordId: coordId,
+          getToken: _apiProvider.getToken,
+        )
+            .then((data) {
+          if (!mounted) return;
+          final url = data?['imageUrl'] as String? ?? '';
+          if (url.isNotEmpty) {
+            locationData['imageUrl'] = url;
+            if (_selectedLocation != null &&
+                _locId(_selectedLocation!) == coordId) {
+              setState(() => _selectedLocation = {...locationData});
+            }
+          }
+        });
+      }
+    }
+
     setState(() {
       _selectedLocation = locationData;
       _isSliderVisible = true;
@@ -224,7 +300,8 @@ class _MapScreenState extends State<MapScreen> {
     List<Map<String, dynamic>> locations,
     Set<int> visitedIds,
   ) {
-    final source = locations.isNotEmpty ? locations : _cachedLocations;
+    final rawSource = locations.isNotEmpty ? locations : _cachedLocations;
+    final source = _applyMustSeeFilter(rawSource);
     if (source.isEmpty) return (regular: [], wishlist: []);
 
     if (_wishlistCoordIds.isEmpty) {
@@ -277,7 +354,8 @@ class _MapScreenState extends State<MapScreen> {
     List<Map<String, dynamic>> locations,
     Set<int> visitedIds,
   ) {
-    final source = locations.isNotEmpty ? locations : _cachedLocations;
+    final source = _applyMustSeeFilter(
+        locations.isNotEmpty ? locations : _cachedLocations);
     return MarkerHelper.createMarkers(
       source,
       _cachedLocations,
@@ -300,16 +378,20 @@ class _MapScreenState extends State<MapScreen> {
 
     if (widget.routeId != null) {
       setState(() => _isLoading = true);
-      final bool permissionGranted = await _checkLocationPermission();
-      await CustomMarkers.loadIcons();
-      await _loadRoute();
-      if (permissionGranted) _startRangeListener();
+      await _loadWishlistIds();
+      await Future.wait([
+        CustomMarkers.loadIcons(),
+        _loadRoute(),
+      ]);
+      _checkLocationPermissionSilent();
       return;
     }
 
     // ── Normal mode ─────────────────────────────────────────────────────────
+    _setProgress(0.10);
+    final bool permissionGranted = await _checkLocationPermission();
+    _setProgress(0.30);
 
-    // 1. Store'da bu şehir için veri varsa: anında göster, spinner yok
     if (_store.isReady &&
         _store.loadedCityId == _activeCityId &&
         _cachedLocations.isNotEmpty) {
@@ -326,19 +408,17 @@ class _MapScreenState extends State<MapScreen> {
         });
       }
 
-      // Arka planda: wishlist tazele + konum izni + range listener
       _loadWishlistIds();
-      _checkLocationPermissionSilent();
       _startRangeListener();
+      await _completeProgress();
 
-      debugPrint('⚡ Anında render: ${_cachedLocations.length} coord (store)');
+      debugPrint(
+          '⚡ Anında render: ${_cachedLocations.length} coord (store, city=$_activeCityId)');
       return;
     }
 
-    // 2. İlk yükleme: spinner göster, full fetch yap
-    setState(() => _isLoading = true);
-    final bool permissionGranted = await _checkLocationPermission();
     await CustomMarkers.loadIcons();
+    _setProgress(0.50);
     await _doFetchCoords(isPinsLoaded: false);
 
     if (widget.coordId != null) {
@@ -354,12 +434,23 @@ class _MapScreenState extends State<MapScreen> {
     if (permissionGranted) _startRangeListener();
   }
 
+  // ── Load route ─────────────────────────────────────────────────────────────
   Future<void> _loadRoute() async {
     await loadRoute(
       routeId: widget.routeId!,
       googleMapController: null,
       apiProvider: _apiProvider,
-      onRouteLoaded: (routeCoords, orderedCoords, walkPoly, carPoly, markers) {
+      wishlistIds: _wishlistCoordIds,
+      onRouteLoaded: (
+        routeCoords,
+        orderedCoords,
+        walkPoly,
+        carPoly,
+        markers,
+        routeName,
+        creatorPfpUrl, // ── YENİ
+        creatorNickname, // ── YENİ
+      ) {
         if (!mounted) return;
         setState(() {
           _walkPolylines = List<Polyline>.from(walkPoly);
@@ -370,6 +461,9 @@ class _MapScreenState extends State<MapScreen> {
           routeCoordinates = routeCoords;
           _isRouteVisible = true;
           _isLoading = false;
+          _routeName = routeName;
+          _creatorPfpUrl = creatorPfpUrl; // ── YENİ
+          _creatorNickname = creatorNickname; // ── YENİ
         });
         if (routeCoords.isNotEmpty) _fitBounds(routeCoords);
       },
@@ -394,10 +488,11 @@ class _MapScreenState extends State<MapScreen> {
       onMarkersFetched: (markers, locations, visitedIds) async {
         if (!mounted) return;
 
-        // Store'u güncelle
         _store.loadedCityId = _activeCityId;
         _store.addLocations(locations);
         _store.visitedIds = visitedIds;
+
+        _setProgress(0.90);
 
         setState(() {
           _markers = markers;
@@ -416,6 +511,7 @@ class _MapScreenState extends State<MapScreen> {
           _isLoading = false;
           _isPinsLoaded = true;
         });
+        _completeProgress();
       },
     );
   }
@@ -434,24 +530,52 @@ class _MapScreenState extends State<MapScreen> {
     return false;
   }
 
-  /// Store'dan anında render yapıldığında izin diyalogu göstermeden çalışır.
   Future<void> _checkLocationPermissionSilent() async {
     final status = await Permission.location.status;
     if (status.isGranted) await _handleCityDetection();
   }
 
+  // ── City detection ─────────────────────────────────────────────────────────
+  static bool _cityDetectionDone = false;
+
   Future<void> _handleCityDetection() async {
-    if (globalCityId == null || globalCityId == 34) {
-      final detected = await detectCityIdFromLocation();
-      if (detected != null && detected != globalCityId) {
-        globalCityId = detected;
-        final cityName = _cityIdToName(globalCityId!);
-        if (cityName != null && cityNameToCoords.containsKey(cityName)) {
-          Future.microtask(() {
-            if (mounted) _mapController.move(cityNameToCoords[cityName]!, 13.0);
-          });
+    if (_cityDetectionDone) return;
+    _cityDetectionDone = true;
+
+    if (globalCityId != null) {
+      debugPrint(
+          'ℹ️ globalCityId=$globalCityId zaten mevcut, detection atlandı.');
+      return;
+    }
+
+    try {
+      debugPrint('📍 City detection başlıyor (GPS + TomTom)...');
+
+      final int? detected = await TomTomCityResolver.getCityIdFromGps()
+          .timeout(const Duration(seconds: 15));
+
+      if (detected != null) {
+        debugPrint(
+            '✅ City detect: $detected (önceki globalCityId: $globalCityId)');
+
+        if (detected != globalCityId) {
+          globalCityId = detected;
+          final cityName = _cityIdToName(detected);
+          if (cityName != null && cityNameToCoords.containsKey(cityName)) {
+            Future.microtask(() {
+              if (mounted)
+                _mapController.move(cityNameToCoords[cityName]!, 13.0);
+            });
+          }
+        } else {
+          debugPrint('ℹ️ City zaten doğru: $detected');
         }
+      } else {
+        debugPrint(
+            '⚠️ GPS ile şehir belirlenemedi — mevcut city=$globalCityId');
       }
+    } catch (e) {
+      debugPrint('⚠️ City detection timeout/hata: $e — mevcut city ile devam');
     }
   }
 
@@ -517,6 +641,8 @@ class _MapScreenState extends State<MapScreen> {
     Future.delayed(const Duration(milliseconds: 400), () {
       _mapController.move(LatLng(lat, lng), 15);
     });
+
+    _loadWishlistIds();
   }
 
   // ── Spatial index ──────────────────────────────────────────────────────────
@@ -568,14 +694,16 @@ class _MapScreenState extends State<MapScreen> {
     _cityCoordsCache.remove(cityId);
     cachedCityIds.remove(cityId);
 
-    // Şehir değişti: store ve static cache temizlenir
     _store.clearForCity(cityId);
     _clearStaticCache();
+
+    _filterBarKey.currentState?.resetToPlaces();
 
     setState(() {
       _isLoading = true;
       _isPinsLoaded = false;
       _currentMode = MapFilterMode.places;
+      _mustSeeOnly = false;
       _markers.clear();
       _wishlistMarkers = [];
       _wishlistCoordIds = {};
@@ -584,17 +712,13 @@ class _MapScreenState extends State<MapScreen> {
       _selectedLocation = null;
     });
 
+    _setProgress(0.10);
+    await CustomMarkers.loadIcons();
+    _setProgress(0.40);
     await _doFetchCoords(isPinsLoaded: false);
   }
 
-  // ── AKILLI KATEGORİ FİLTRESİ ───────────────────────────────────────────────
-  //
-  // CategorySearchOverlay artık onSelectionConfirmed yerine
-  // onSelectionChanged(Set<int> newSelectedIds) callback'i tetikler.
-  // Diff hesabı burada yapılır:
-  //   • Değişiklik yok   → return
-  //   • Sadece çıkarma   → client-side filtre, network yok
-  //   • Ekleme var       → eksik type_id'leri fetch et, master'a merge et
+  // ── Akıllı kategori filtresi ───────────────────────────────────────────────
   Future<void> _onCategorySelectionChanged(Set<int> newSelectedIds) async {
     if (!mounted) return;
 
@@ -608,12 +732,9 @@ class _MapScreenState extends State<MapScreen> {
     }
 
     _store.lastSelectedCategoryIds = newSelectedIds;
-    debugPrint(
-      '🏷️ Kategori diff — eklenen: $added | çıkarılan: $removed',
-    );
+    debugPrint('🏷️ Kategori diff — eklenen: $added | çıkarılan: $removed');
 
     if (added.isEmpty) {
-      // ── Sadece çıkarma: network yok ────────────────────────────────────────
       final filtered = _store.filteredLocations(newSelectedIds);
       _cachedLocations = filtered;
       final result = _buildSplitMarkers(filtered, _cachedVisitedIds);
@@ -622,16 +743,13 @@ class _MapScreenState extends State<MapScreen> {
         _wishlistMarkers = result.wishlist;
         _cachedMarkers = result.regular;
       });
-      debugPrint(
-          '🔽 Client-side filtre: ${filtered.length} coord gösteriliyor');
+      debugPrint('🔽 Client-side filtre: ${filtered.length} coord');
       return;
     }
 
-    // ── Ekleme var: master store'da eksik type_id'leri bul ──────────────────
     final missingTypeIds = _store.missingTypeIds(added);
 
     if (missingTypeIds.isEmpty) {
-      // Tüm eklenen type_id'ler zaten master store'da var → sadece filtrele
       final filtered = _store.filteredLocations(newSelectedIds);
       _cachedLocations = filtered;
       final result = _buildSplitMarkers(filtered, _cachedVisitedIds);
@@ -641,12 +759,10 @@ class _MapScreenState extends State<MapScreen> {
         _cachedMarkers = result.regular;
       });
       debugPrint(
-        '🔼 Store\'dan eklendi: ${filtered.length} coord (network yok)',
-      );
+          '🔼 Store\'dan eklendi: ${filtered.length} coord (network yok)');
       return;
     }
 
-    // ── Gerçekten eksik type_id'ler var → incremental fetch ─────────────────
     debugPrint('📡 Eksik type_id\'ler fetch ediliyor: $missingTypeIds');
     setState(() => _isLoading = true);
 
@@ -659,10 +775,8 @@ class _MapScreenState extends State<MapScreen> {
 
       if (!mounted) return;
 
-      // Master store'a ekle
       _store.addLocations(newLocations);
 
-      // Şimdiki filtreden göster
       final filtered = _store.filteredLocations(newSelectedIds);
       _cachedLocations = filtered;
       final result = _buildSplitMarkers(filtered, _cachedVisitedIds);
@@ -673,17 +787,12 @@ class _MapScreenState extends State<MapScreen> {
         _cachedMarkers = result.regular;
         _isLoading = false;
       });
-      debugPrint(
-        '✅ Incremental fetch: +${newLocations.length} yeni, '
-        'toplam gösterilen: ${filtered.length}',
-      );
     } catch (e) {
       debugPrint('❌ Incremental fetch hatası: $e');
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  /// Eski API: _refetchCoords (kategori dışı tam yenileme için korundu)
   Future<void> _refetchCoords() async {
     if (!mounted) return;
 
@@ -706,6 +815,7 @@ class _MapScreenState extends State<MapScreen> {
       _isLoading = true;
     });
 
+    _setProgress(0.10);
     await _doFetchCoords(isPinsLoaded: false);
   }
 
@@ -773,6 +883,9 @@ class _MapScreenState extends State<MapScreen> {
 
   // ── Fit bounds ─────────────────────────────────────────────────────────────
   void _fitBounds(List<LatLng> pts) {
+    if (pts.isEmpty) return;
+    final screenH = MediaQuery.of(context).size.height;
+
     double minLat = pts[0].latitude, maxLat = pts[0].latitude;
     double minLng = pts[0].longitude, maxLng = pts[0].longitude;
     for (final p in pts) {
@@ -784,7 +897,12 @@ class _MapScreenState extends State<MapScreen> {
     _mapController.fitCamera(CameraFit.bounds(
       bounds:
           LatLngBounds(LatLng(minLat - 0.004, minLng), LatLng(maxLat, maxLng)),
-      padding: const EdgeInsets.all(50),
+      padding: EdgeInsets.only(
+        left: 48,
+        right: 48,
+        top: 56,
+        bottom: screenH * 0.57,
+      ),
     ));
   }
 
@@ -796,40 +914,50 @@ class _MapScreenState extends State<MapScreen> {
     final coordImgUrl = _selectedLocation?['imageUrl'] ?? '';
 
     if (_selectedLocation == null) {
-      if (!mounted) return;
-      await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const ShareActivityScreen(
-                coordId: null,
-                coordName: null,
-                coordImageUrl: null,
-                isInRange: false),
-          ));
+      final nearbyCoordId = (_rangeListener?.activeMarkers.isNotEmpty == true)
+          ? _rangeListener!.activeMarkers.first
+          : null;
+
+      if (nearbyCoordId != null) {
+        final nearLoc = _cachedLocations
+            .where((l) => _locId(l) == nearbyCoordId)
+            .firstOrNull;
+        if (!mounted) return;
+        await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ShareActivityScreen(
+                  coordId: nearbyCoordId,
+                  coordName: nearLoc?['name'] as String?,
+                  coordImageUrl: nearLoc?['imageUrl'] as String?,
+                  isInRange: true),
+            ));
+      } else {
+        if (!mounted) return;
+        await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const ShareActivityScreen(
+                  coordId: null,
+                  coordName: null,
+                  coordImageUrl: null,
+                  isInRange: false),
+            ));
+      }
       return;
     }
 
-    if (typeId == 71 && selectedId != null) {
-      final lat = (_selectedLocation!['latitude'] as num).toDouble();
-      final lng = (_selectedLocation!['longitude'] as num).toDouble();
-      final inRange =
-          await CoordRangeListener.isNear(targetLat: lat, targetLng: lng);
-      if (!mounted) return;
-      await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ShareActivityScreen(
-                coordId: inRange ? selectedId : null,
-                coordName: inRange ? coordName : null,
-                coordImageUrl: inRange ? coordImgUrl : null,
-                isInRange: inRange),
-          ));
-      return;
+    final lat = (_selectedLocation!['latitude'] as num?)?.toDouble();
+    final lng = (_selectedLocation!['longitude'] as num?)?.toDouble();
+
+    bool inRange = false;
+    if (selectedId != null && lat != null && lng != null) {
+      inRange = await CoordRangeListener.isNear(
+        targetLat: lat,
+        targetLng: lng,
+      );
     }
 
-    final inRange = _rangeListener != null &&
-        selectedId != null &&
-        _rangeListener!.activeMarkers.contains(selectedId);
     if (!mounted) return;
     await Navigator.push(
         context,
@@ -838,7 +966,8 @@ class _MapScreenState extends State<MapScreen> {
               coordId: inRange ? selectedId : null,
               coordName: inRange ? coordName : null,
               coordImageUrl: inRange ? coordImgUrl : null,
-              isInRange: inRange),
+              isInRange: inRange,
+              outOfRangeCoordName: inRange ? null : coordName),
         ));
   }
 
@@ -856,11 +985,13 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     final bool isSingleMode = widget.singleCoordData != null;
+    final bool hideFilterUI = _isRouteLoading;
 
     return Scaffold(
       appBar: AppBar(
-        toolbarHeight: (_isRouteVisible || isSingleMode) ? 50 : 120,
-        leading: (_isRouteVisible || isSingleMode)
+        toolbarHeight:
+            (_isRouteVisible || isSingleMode || hideFilterUI) ? 50 : 120,
+        leading: (_isRouteVisible || isSingleMode || hideFilterUI)
             ? IconButton(
                 icon: const Icon(Icons.arrow_back),
                 onPressed: () => Navigator.of(context).pop())
@@ -868,12 +999,13 @@ class _MapScreenState extends State<MapScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (!_isRouteVisible && !isSingleMode)
+            if (!_isRouteVisible && !isSingleMode && !hideFilterUI)
               CitySearchBar(onCitySelected: _onCitySelected),
-            if (!_isRouteVisible && !isSingleMode) const SizedBox(height: 8),
-            if (!_isRouteVisible && !isSingleMode)
+            if (!_isRouteVisible && !isSingleMode && !hideFilterUI)
+              const SizedBox(height: 8),
+            if (!_isRouteVisible && !isSingleMode && !hideFilterUI)
               MapFilterBar(
-                // ⬇️ Yeni callback: Set<int> ile diff hesabı map.dart'ta yapılır
+                key: _filterBarKey,
                 onCategorySelectionChanged: _onCategorySelectionChanged,
                 onModeChanged: _onModeChanged,
               ),
@@ -882,6 +1014,7 @@ class _MapScreenState extends State<MapScreen> {
       ),
       body: Stack(
         children: [
+          // ── Harita ───────────────────────────────────────────────────────
           Positioned.fill(
             child: FlutterMap(
               mapController: _mapController,
@@ -924,15 +1057,20 @@ class _MapScreenState extends State<MapScreen> {
               ],
             ),
           ),
-          if (_isLoading)
-            const Center(
-              child: SizedBox(
-                width: 32,
-                height: 32,
-                child: CircularProgressIndicator(
-                    strokeWidth: 3, color: Color(0xFF2BAE9A)),
+
+          // ── Üst şerit loading bar ─────────────────────────────────────────
+          if (_showLoadingBar)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: FadeTransition(
+                opacity: _barFadeAnim,
+                child: _TealLoadingBar(progress: _loadingProgress),
               ),
             ),
+
+          // ── Rota modunda yürüme/araç toggle ──────────────────────────────
           if (_isRouteVisible)
             Positioned(
               top: 10,
@@ -960,10 +1098,26 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
+
+          // ── RouteLister ───────────────────────────────────────────────────
           if (_isRouteVisible)
             Positioned.fill(
               child: RouteLister(
                 orderedCoords: _orderedCoords,
+                routeId: widget.routeId ?? 0,
+                routeName: _routeName,
+                apiProvider: _apiProvider,
+                creatorPfpUrl: _creatorPfpUrl, // ── YENİ
+                creatorNickname: _creatorNickname, // ── YENİ
+                onCreatorTap: (nick) {
+                  // ── YENİ
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => VisitProfileScreen(nickName: nick),
+                    ),
+                  );
+                },
                 onCoordTapped: (coord) {
                   if (coord['is_current_location'] == true) {
                     final lat = (coord['latitude'] as num).toDouble();
@@ -978,6 +1132,21 @@ class _MapScreenState extends State<MapScreen> {
                 },
               ),
             ),
+
+          // ── Must-see toggle butonu ─────────────────────────────────────────
+          if (!_isRouteVisible && !isSingleMode && _isPinsLoaded)
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutCubic,
+              top: 12,
+              right: 16,
+              child: _MustSeeToggle(
+                active: _mustSeeOnly,
+                onToggle: _toggleMustSee,
+              ),
+            ),
+
+          // ── Konum butonu ──────────────────────────────────────────────────
           if (!_isRouteVisible && !isSingleMode)
             AnimatedPositioned(
               duration: const Duration(milliseconds: 300),
@@ -993,6 +1162,8 @@ class _MapScreenState extends State<MapScreen> {
                     color: _teal, size: 20),
               ),
             ),
+
+          // ── Aktivite paylaş butonu ────────────────────────────────────────
           if (!_isRouteVisible && !isSingleMode)
             AnimatedPositioned(
               duration: const Duration(milliseconds: 300),
@@ -1004,6 +1175,8 @@ class _MapScreenState extends State<MapScreen> {
                 onPressed: _onShareActivityPressed,
               ),
             ),
+
+          // ── Slider ────────────────────────────────────────────────────────
           if (_isSliderVisible && _selectedLocation != null)
             SliderWidget(
               isOpen: _isSliderVisible,
@@ -1021,13 +1194,105 @@ class _MapScreenState extends State<MapScreen> {
                   ? null
                   : _onShareActivityPressed,
             ),
+
+          // ── Rota yükleniyor overlay ───────────────────────────────────────
+          if (_isRouteLoading) const _RouteLoadingOverlay(),
         ],
       ),
     );
   }
 }
 
-// ── FAB & icons (değişmedi) ───────────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────────────────────────
+// Teal şerit loading bar
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _TealLoadingBar extends StatelessWidget {
+  final double progress;
+  const _TealLoadingBar({required this.progress});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 3,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0.0, end: progress),
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+        builder: (_, value, __) {
+          return LinearProgressIndicator(
+            value: value >= 1.0 ? 1.0 : value,
+            backgroundColor: _tealLight,
+            valueColor: const AlwaysStoppedAnimation<Color>(_teal),
+            minHeight: 3,
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Must-see toggle pill butonu
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _MustSeeToggle extends StatelessWidget {
+  final bool active;
+  final VoidCallback onToggle;
+  const _MustSeeToggle({required this.active, required this.onToggle});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onToggle,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: active ? _teal : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: [
+            BoxShadow(
+              color: active
+                  ? _teal.withOpacity(0.35)
+                  : Colors.black.withOpacity(0.12),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+          border: Border.all(
+            color: active ? _teal : const Color(0xFFDDDDDD),
+            width: 1.2,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.star_rounded,
+              size: 16,
+              color: active ? Colors.white : _teal,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Must See',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: active ? Colors.white : const Color(0xFF333333),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FAB & ikonlar
+// ─────────────────────────────────────────────────────────────────────────────
 
 class _ShareActivityFab extends StatelessWidget {
   final bool hasSelection;
@@ -1048,7 +1313,7 @@ class _ShareActivityFab extends StatelessWidget {
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                  color: _teal.withValues(alpha: 0.40),
+                  color: _teal.withOpacity(0.40),
                   blurRadius: 14,
                   offset: const Offset(0, 5))
             ],
@@ -1067,7 +1332,7 @@ class _ShareActivityFab extends StatelessWidget {
           borderRadius: BorderRadius.circular(26),
           boxShadow: [
             BoxShadow(
-                color: _teal.withValues(alpha: 0.35),
+                color: _teal.withOpacity(0.35),
                 blurRadius: 16,
                 offset: const Offset(0, 4))
           ],
@@ -1120,7 +1385,7 @@ class _CameraPainter extends CustomPainter {
     canvas.drawCircle(lc, w * 0.225, p);
     canvas.drawCircle(lc, w * 0.145, Paint()..color = _teal);
     canvas.drawCircle(Offset(lc.dx - w * 0.06, lc.dy - w * 0.06), w * 0.04,
-        Paint()..color = Colors.white.withValues(alpha: 0.75));
+        Paint()..color = Colors.white.withOpacity(0.75));
     canvas.drawRRect(
         RRect.fromRectAndRadius(
             Rect.fromLTWH(w * 0.08, h * 0.36, w * 0.14, h * 0.10),
@@ -1130,4 +1395,206 @@ class _CameraPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter _) => false;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Rota yükleme ekran overlay'i
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _RouteLoadingOverlay extends StatefulWidget {
+  const _RouteLoadingOverlay();
+
+  @override
+  State<_RouteLoadingOverlay> createState() => _RouteLoadingOverlayState();
+}
+
+class _RouteLoadingOverlayState extends State<_RouteLoadingOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _barAnim;
+  late final Animation<double> _fadeAnim;
+
+  late final List<String> _shuffled;
+  int _factIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _shuffled = List<String>.from(routeLoadingFacts)..shuffle();
+
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 15000),
+    )..forward();
+
+    _barAnim = CurvedAnimation(
+      parent: _ctrl,
+      curve: Curves.easeInOut,
+    );
+
+    _fadeAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _ctrl,
+        curve: const Interval(0.0, 0.04, curve: Curves.easeOut),
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 3000), _nextFact);
+  }
+
+  void _nextFact() {
+    if (!mounted) return;
+    setState(
+        () => _factIndex = (_factIndex + 1).clamp(0, _shuffled.length - 1));
+    if (_factIndex < _shuffled.length - 1) {
+      Future.delayed(const Duration(milliseconds: 3000), _nextFact);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fadeAnim,
+      child: Container(
+        color: Colors.white,
+        child: SafeArea(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: _tealLight,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: _teal.withOpacity(0.25), width: 2),
+                ),
+                child: const Icon(
+                  Icons.route_rounded,
+                  color: _teal,
+                  size: 34,
+                ),
+              ),
+              const SizedBox(height: 24),
+              const Text(
+                'Rota Yükleniyor',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1C1C1C),
+                  letterSpacing: -0.3,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _tealLight,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: _teal.withOpacity(0.25)),
+                ),
+                child: const Text(
+                  'Biliyor muydun?',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _teal,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.06),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: Text(
+                    _shuffled[_factIndex],
+                    key: ValueKey(_factIndex),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      height: 1.6,
+                      color: Color(0xFF444444),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 40),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 48),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    AnimatedBuilder(
+                      animation: _barAnim,
+                      builder: (_, __) => ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: LinearProgressIndicator(
+                          value: _barAnim.value,
+                          minHeight: 6,
+                          backgroundColor: _tealLight,
+                          valueColor:
+                              const AlwaysStoppedAnimation<Color>(_teal),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 7),
+                    AnimatedBuilder(
+                      animation: _barAnim,
+                      builder: (_, __) => Text(
+                        '${(_barAnim.value * 100).toInt()}%',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: _teal,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(
+                  _shuffled.length.clamp(0, 5),
+                  (i) => AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    width: i == _factIndex % 5 ? 16 : 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color:
+                          i == _factIndex % 5 ? _teal : _teal.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

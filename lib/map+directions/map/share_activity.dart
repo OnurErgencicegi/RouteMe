@@ -17,19 +17,21 @@ const _bgColor = Color(0xFFF7F5F2);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
+const _orange = Color(0xFFE07B00);
+const _orangePale = Color(0xFFFFF8F0);
+const _orangeBorder = Color(0xFFFFDDB5);
 
 // ─────────────────────────────────────────────────────────────────────────────
 
 class ShareActivityScreen extends StatefulWidget {
-  /// Bilinen bir coord'un range'indeyse dolu gelir.
-  /// Kullanıcı kendi konumunu yaratacaksa null olur.
   final int? coordId;
   final String? coordName;
   final String? coordImageUrl;
-
-  /// true  → mevcut coord'a aktivite ekle (markVisited)
-  /// false → yeni user_coord yarat (createUserCoord)
   final bool isInRange;
+
+  /// Slider'dan açıldı ama o konumun kapsam alanı dışında —
+  /// "X konumuna yakın değilsin" banner'ı için kullanılır.
+  final String? outOfRangeCoordName;
 
   const ShareActivityScreen({
     Key? key,
@@ -37,6 +39,7 @@ class ShareActivityScreen extends StatefulWidget {
     this.coordName,
     this.coordImageUrl,
     required this.isInRange,
+    this.outOfRangeCoordName,
   }) : super(key: key);
 
   @override
@@ -55,7 +58,8 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
   @override
   void initState() {
     super.initState();
-    // Range dışı modda hemen konum al
+    // In-range modda konum gerekmez — markVisited coordId'yi kullanır.
+    // Kapsam dışı modda (yeni konum oluştur) GPS gerekli.
     if (!widget.isInRange) {
       _fetchCurrentLocation();
     }
@@ -67,10 +71,6 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     _nameCtrl.dispose();
     super.dispose();
   }
-
-  // ─────────────────────────────────────────────
-  // Konum al
-  // ─────────────────────────────────────────────
 
   Future<void> _fetchCurrentLocation() async {
     setState(() => _isFetchingLocation = true);
@@ -91,10 +91,6 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     }
   }
 
-  // ─────────────────────────────────────────────
-  // Fotoğraf seç
-  // ─────────────────────────────────────────────
-
   Future<void> _pickImage(ImageSource source) async {
     final picked = await ImagePicker().pickImage(source: source);
     if (picked != null && mounted) {
@@ -102,14 +98,10 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     }
   }
 
-  // ─────────────────────────────────────────────
-  // Gönder
-  // ─────────────────────────────────────────────
-
   Future<void> _submit() async {
     final caption = _captionCtrl.text.trim();
 
-    // ── In-range modu: mevcut coord'a aktivite ekle ──────────────────────
+    // ── In-range: mevcut coord'a aktivite ekle ────────────────────────────
     if (widget.isInRange && widget.coordId != null) {
       if (caption.isEmpty && _imageFile == null) {
         _showSnack('Lütfen açıklama yazın veya fotoğraf ekleyin');
@@ -133,7 +125,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
       return;
     }
 
-    // ── Range dışı modu: yeni user_coord yarat ───────────────────────────
+    // ── Kapsam dışı: yeni user_coord yarat ───────────────────────────────
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) {
       _showSnack('Lütfen konuma bir isim verin');
@@ -173,9 +165,11 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  // ─────────────────────────────────────────────
-  // Build
-  // ─────────────────────────────────────────────
+  // ── Başlık: in-range mi yoksa create mı? ─────────────────────────────────
+  String get _screenTitle {
+    if (widget.isInRange) return 'Aktivite Paylaş';
+    return 'Yeni Konum Oluştur';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -189,7 +183,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(
-          widget.isInRange ? 'Aktivite Paylaş' : 'Yeni Konum Oluştur',
+          _screenTitle,
           style: const TextStyle(
             color: _textPrimary,
             fontWeight: FontWeight.w800,
@@ -202,7 +196,13 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // ── Coord bilgisi (in-range) veya isim alanı (range dışı) ──
+            // ── [YENİ] Kapsam dışı banner ──────────────────────────────────
+            if (!widget.isInRange && widget.outOfRangeCoordName != null) ...[
+              _OutOfRangeBanner(coordName: widget.outOfRangeCoordName!),
+              const SizedBox(height: 16),
+            ],
+
+            // ── Coord bilgisi (in-range) veya isim alanı (kapsam dışı) ────
             if (widget.isInRange && widget.coordId != null)
               _CoordInfoBanner(
                 name: widget.coordName ?? '',
@@ -213,7 +213,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
 
             const SizedBox(height: 20),
 
-            // ── Konum durumu (range dışı) ────────────────────────────────
+            // ── Konum durumu (kapsam dışı) ──────────────────────────────────
             if (!widget.isInRange) ...[
               _LocationStatusTile(
                 isFetching: _isFetchingLocation,
@@ -223,7 +223,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
               const SizedBox(height: 20),
             ],
 
-            // ── Fotoğraf önizleme ────────────────────────────────────────
+            // ── Fotoğraf önizleme ───────────────────────────────────────────
             _ImagePreview(
               imageFile: _imageFile,
               onRemove: () => setState(() => _imageFile = null),
@@ -231,7 +231,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
 
             const SizedBox(height: 16),
 
-            // ── Fotoğraf seç butonları ───────────────────────────────────
+            // ── Fotoğraf seç butonları ──────────────────────────────────────
             Row(
               children: [
                 Expanded(
@@ -254,7 +254,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
 
             const SizedBox(height: 20),
 
-            // ── Açıklama alanı ───────────────────────────────────────────
+            // ── Açıklama alanı ──────────────────────────────────────────────
             Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -276,7 +276,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
 
             const SizedBox(height: 28),
 
-            // ── Gönder butonu ────────────────────────────────────────────
+            // ── Gönder butonu ───────────────────────────────────────────────
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -309,6 +309,57 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
   }
 }
 
+// ─── [YENİ] Kapsam dışı banner ───────────────────────────────────────────────
+
+class _OutOfRangeBanner extends StatelessWidget {
+  final String coordName;
+  const _OutOfRangeBanner({required this.coordName});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: _orangePale,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _orangeBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.location_off_rounded, color: _orange, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Bu konumun kapsam alanı dışındasın',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: _orange,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '"$coordName" konumuna yaklaşarak o konuma paylaşım yapabilirsin. '
+                  'Şu an bulunduğun yere yeni bir konum ekleyebilirsin.',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: _orange,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // ─── Coord Info Banner (in-range) ─────────────────────────────────────────────
 
 class _CoordInfoBanner extends StatelessWidget {
@@ -327,7 +378,6 @@ class _CoordInfoBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          // Küçük yer görseli
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: imageUrl.isNotEmpty
@@ -385,7 +435,7 @@ class _CoordInfoBanner extends StatelessWidget {
   }
 }
 
-// ─── Name Field (range dışı) ──────────────────────────────────────────────────
+// ─── Name Field (kapsam dışı) ─────────────────────────────────────────────────
 
 class _NameField extends StatelessWidget {
   final TextEditingController controller;
@@ -447,10 +497,10 @@ class _LocationStatusTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        color: position != null ? _tealPale : const Color(0xFFFFF8F0),
+        color: position != null ? _tealPale : _orangePale,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: position != null ? _tealMid : const Color(0xFFFFDDB5),
+          color: position != null ? _tealMid : _orangeBorder,
         ),
       ),
       child: Row(
@@ -466,7 +516,7 @@ class _LocationStatusTile extends StatelessWidget {
               position != null
                   ? Icons.my_location_rounded
                   : Icons.location_off_rounded,
-              color: position != null ? _teal : const Color(0xFFE07B00),
+              color: position != null ? _teal : _orange,
               size: 18,
             ),
           const SizedBox(width: 10),
@@ -479,7 +529,7 @@ class _LocationStatusTile extends StatelessWidget {
                       : 'Konum alınamadı',
               style: TextStyle(
                 fontSize: 12,
-                color: position != null ? _teal : const Color(0xFFE07B00),
+                color: position != null ? _teal : _orange,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -519,7 +569,7 @@ class _ImagePreview extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _border, style: BorderStyle.solid),
+          border: Border.all(color: _border),
         ),
         child: const Center(
           child: Column(

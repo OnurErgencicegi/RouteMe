@@ -19,20 +19,25 @@ Future<List<LatLng>?> sendRouteRequestToApi({
   double? destinationLng,
   int? startCoordId,
   int? destinationCoordId,
+  // must_see_only: true ise backend sadece must_see=true coord'lardan rota kurar
+  bool mustSeeOnly = false,
+  // Opsiyonel rota ismi — verilirse backend otomatik isim yerine bunu kullanır
+  String? routeName,
 }) async {
   final apiProvider = ApiProvider();
 
-  // Kategori tercihlerini paralel oku
-  const FlutterSecureStorage secureStorage = FlutterSecureStorage();
-  final List<Future<MapEntry<int, bool>>> reads =
-      categories.map((category) async {
-    final val = await secureStorage.read(key: 'category_${category.id}');
-    return MapEntry(category.id, val == 'true');
-  }).toList();
-
-  final results = await Future.wait(reads);
-  final List<int> categoryIds =
-      results.where((e) => e.value).map((e) => e.key).toList();
+  // must_see_only açıksa kategori filtresi uygulanmaz
+  List<int> categoryIds = [];
+  if (!mustSeeOnly) {
+    const FlutterSecureStorage secureStorage = FlutterSecureStorage();
+    final List<Future<MapEntry<int, bool>>> reads =
+        categories.map((category) async {
+      final val = await secureStorage.read(key: 'category_${category.id}');
+      return MapEntry(category.id, val == 'true');
+    }).toList();
+    final results = await Future.wait(reads);
+    categoryIds = results.where((e) => e.value).map((e) => e.key).toList();
+  }
 
   final Map<String, dynamic> requestBody = {
     "city_id": cityId,
@@ -42,17 +47,19 @@ Future<List<LatLng>?> sendRouteRequestToApi({
     "mode": mode,
     "must_include_ids": mustIncludeIds,
     "category_ids": categoryIds,
+    "must_see_only": mustSeeOnly,
   };
 
+  if (routeName != null && routeName.trim().isNotEmpty) {
+    requestBody["route_name"] = routeName.trim();
+  }
   if (destinationLat != null && destinationLng != null) {
     requestBody["destination_lat"] = destinationLat;
     requestBody["destination_lng"] = destinationLng;
   }
-
   if (startCoordId != null) {
     requestBody["start_coord_id"] = startCoordId;
   }
-
   if (destinationCoordId != null) {
     requestBody["destination_coord_id"] = destinationCoordId;
   }
@@ -61,7 +68,6 @@ Future<List<LatLng>?> sendRouteRequestToApi({
     debugPrint("🚀 API'ye gönderilen body: ${json.encode(requestBody)}");
 
     final uri = Uri.parse('$baseUrl/calculate_route');
-    // authorizedPost içinde getToken() çağrılıyor — token ayrıca almaya gerek yok
     final response = await apiProvider.authorizedPost(uri, body: requestBody);
 
     if (response.statusCode == 200) {

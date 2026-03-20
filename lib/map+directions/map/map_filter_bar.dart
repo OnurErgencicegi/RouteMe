@@ -16,8 +16,6 @@ const _textMuted = Color(0xFF9B9B9B);
 enum MapFilterMode { places, people }
 
 class MapFilterBar extends StatefulWidget {
-  /// Overlay kapandığında seçili category id seti geçirilir.
-  /// Diff hesabı (eklenen/çıkarılan) map.dart'ta yapılır.
   final void Function(Set<int> selectedIds) onCategorySelectionChanged;
   final void Function(MapFilterMode mode)? onModeChanged;
 
@@ -28,16 +26,35 @@ class MapFilterBar extends StatefulWidget {
   }) : super(key: key);
 
   @override
-  State<MapFilterBar> createState() => _MapFilterBarState();
+  State<MapFilterBar> createState() => MapFilterBarState();
 }
 
-class _MapFilterBarState extends State<MapFilterBar> {
+// [DEĞİŞİKLİK] State public — GlobalKey ile dışarıdan resetToPlaces() çağrılabilir
+class MapFilterBarState extends State<MapFilterBar> {
   MapFilterMode _activeMode = MapFilterMode.places;
+
+  // ── Dışarıdan çağrılır: şehir değişince map.dart tetikler ─────────────────
+  void resetToPlaces() {
+    if (_activeMode == MapFilterMode.places) return;
+    setState(() => _activeMode = MapFilterMode.places);
+    // onModeChanged'i tetikleme — bu sadece görsel reset,
+    // map.dart _onCitySelected zaten tam refetch yapıyor.
+  }
 
   void _selectMode(MapFilterMode mode) {
     if (_activeMode == mode) return;
     setState(() => _activeMode = mode);
     widget.onModeChanged?.call(mode);
+  }
+
+  // [DEĞİŞİKLİK] Kategori değişince → otomatik Mekanlar'a geç
+  void _onCategoryChanged(Set<int> selectedIds) {
+    widget.onCategorySelectionChanged(selectedIds);
+    // Kişiler modundayken kategori overlay'ı kullanıldıysa Mekanlar'a dön
+    if (_activeMode == MapFilterMode.people) {
+      setState(() => _activeMode = MapFilterMode.places);
+      widget.onModeChanged?.call(MapFilterMode.places);
+    }
   }
 
   @override
@@ -46,7 +63,7 @@ class _MapFilterBarState extends State<MapFilterBar> {
       mainAxisSize: MainAxisSize.min,
       children: [
         CategorySearchOverlay(
-          onSelectionChanged: widget.onCategorySelectionChanged,
+          onSelectionChanged: _onCategoryChanged, // [DEĞİŞİKLİK]
         ),
         const SizedBox(width: 8),
         _TogglePill(

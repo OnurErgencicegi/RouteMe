@@ -1,4 +1,27 @@
 // 📁 lib/profile/activities/activities_tab.dart
+//
+// ZOOM HİZALAMA (v4 — kesin çözüm)
+//
+// Önceki yaklaşımların sorunu:
+//   • addPostFrameCallback içinde _mapController.camera flutter_map'in
+//     fitCamera sonucunu henüz almamış olabilir (event sırası sorunu)
+//   • deltaLat işareti yanlıştı (+lat = kuzey, panel alttan kapatıyor,
+//     kamerayı GÜNEYE taşımak gerekiyor yani -lat)
+//
+// Yeni yaklaşım — TEK ADIM, MediaQuery ile:
+//   1. MediaQuery ile haritanın PIXEl yüksekliğini al
+//   2. Panel altı görünmez alanı (collapsedHeight) düşerek
+//      görünür yüksekliği bul
+//   3. Görünür alan merkezini (visibleCenterY) hesapla
+//   4. Tam harita merkezinden (mapCenterY) farkı bul → offsetPx
+//   5. offsetPx'i Mercator formülüyle dereceye çevir
+//   6. Bounds merkezini offsetPx kadar GÜNEYE kaydır
+//   7. Kaydırılmış bounds ile tek seferlik fitCamera çağır
+//
+//   Bu yaklaşım MapController olaylarına bağımlı değil,
+//   flutter_map versiyonundan bağımsız çalışır.
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -60,39 +83,36 @@ class ActivitiesTab extends StatefulWidget {
 
 class _ActivitiesTabState extends State<ActivitiesTab>
     with TickerProviderStateMixin {
-  // ── Controllers ─────────────────────────────────────────────────────────────
   final PanelController _panelController = PanelController();
   final MapController _mapController = MapController();
   late final TabController _tabController;
   final ApiProvider _apiProvider = ApiProvider();
 
-  // ── Visited state ────────────────────────────────────────────────────────────
   List<Marker> _visitedMarkers = [];
   Map<String, Map<String, List<ActivityModel>>> _groupedActivities = {};
   Map<int, String> _cityIdToNameMap = {};
   Map<int, String> _countryIdToNameMap = {};
   Map<String, int> _countryNameToIdMap = {};
 
-  // ── Wishlist state ───────────────────────────────────────────────────────────
   List<WishlistItemModel> _wishlistItems = [];
   List<Marker> _wishlistMarkers = [];
-  Set<int> _wishlistCoordIds = {}; // ← eklendi
+  Set<int> _wishlistCoordIds = {};
   bool _wishlistLoaded = false;
   bool _wishlistLoading = false;
 
-  // ── Shared ───────────────────────────────────────────────────────────────────
   ActivityModel? _selectedActivity;
   WishlistItemModel? _selectedWishlistItem;
   bool _isSliderOpen = false;
 
-  static const double _collapsedHeight = 72;
+  OverlayEntry? _sliderOverlayEntry;
 
+  static const double _collapsedHeight = 72;
   String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
 
   List<Marker> get _activeMarkers =>
       _tabController.index == 0 ? _visitedMarkers : _wishlistMarkers;
 
-  // ─── Outer scroll helpers ────────────────────────────────────────────────────
+  // ─── Outer scroll helpers ─────────────────────────────────────────────────
 
   void _syncOuterScroll(double pos) {
     final ctrl = widget.outerScrollController;
@@ -110,11 +130,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     try {
       final max = ctrl.position.maxScrollExtent;
       if (max <= 0) return;
-      ctrl.animateTo(
-        max,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeInOutCubic,
-      );
+      ctrl.animateTo(max,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeInOutCubic);
     } catch (_) {}
   }
 
@@ -122,22 +140,19 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     final ctrl = widget.outerScrollController;
     if (ctrl == null || !ctrl.hasClients) return;
     try {
-      ctrl.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOutCubic,
-      );
+      ctrl.animateTo(0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeInOutCubic);
     } catch (_) {}
   }
 
-  // ────────────────────────────────────────────────────────────────────────────
+  // ─────────────────────────────────────────────────────────────────────────
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this)
       ..addListener(_onTabChanged);
-
     _prepareDataMaps();
     _groupActivities();
     _initVisitedMarkers();
@@ -162,6 +177,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   @override
   void dispose() {
+    _removeSliderOverlay();
     _tabController
       ..removeListener(_onTabChanged)
       ..dispose();
@@ -169,12 +185,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     super.dispose();
   }
 
-  // ── Tab değişimi ─────────────────────────────────────────────────────────────
+  // ── Tab değişimi ──────────────────────────────────────────────────────────
 
   void _onTabChanged() {
     if (!_tabController.indexIsChanging) return;
-    setState(() => _isSliderOpen = false);
-
+    _closeSlider();
     if (_tabController.index == 1 && !_wishlistLoaded) {
       _loadWishlist();
     } else {
@@ -183,48 +198,81 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
-  // ── Visited markers ──────────────────────────────────────────────────────────
+  // ── Overlay slider ────────────────────────────────────────────────────────
+
+  void _showSliderOverlay() {
+    _removeSliderOverlay();
+
+    final sliderCoordId =
+        _selectedActivity?.coordId ?? _selectedWishlistItem?.coordId ?? 0;
+    final sliderTitle =
+        _selectedActivity?.placeName ?? _selectedWishlistItem?.name ?? '';
+    final sliderImageUrl = _selectedActivity?.placeImageUrl ??
+        _selectedWishlistItem?.imageUrl ??
+        '';
+
+    if (sliderCoordId <= 0) return;
+
+    _sliderOverlayEntry = OverlayEntry(
+      builder: (context) => SliderWidget(
+        isOpen: true,
+        coordId: sliderCoordId,
+        title: sliderTitle,
+        imageUrl: sliderImageUrl,
+        onClose: _closeSlider,
+      ),
+    );
+
+    Overlay.of(context, rootOverlay: true).insert(_sliderOverlayEntry!);
+  }
+
+  void _removeSliderOverlay() {
+    _sliderOverlayEntry?.remove();
+    _sliderOverlayEntry = null;
+  }
+
+  // ── Visited markers ───────────────────────────────────────────────────────
 
   Future<void> _initVisitedMarkers() async {
     if (widget.activities.isEmpty) return;
     await CustomMarkers.loadIcons();
     if (!mounted) return;
     await _rebuildVisitedMarkers();
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _fitBoundsForActiveTab());
+    // Harita widget'ı ilk frame'ini render etsin, sonra fit uygula
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _fitBoundsForActiveTab();
+    });
   }
 
-  /// Wishlist bilgisi değişince de çağrılır — marker'lar güncellenir.
   Future<void> _rebuildVisitedMarkers() async {
     if (!mounted) return;
-
     final markers = await MarkerHelper.createMarkersFromActivities(
       widget.activities,
       setState,
-      wishlistIds: _wishlistCoordIds, // ← wishlist durumu geçiliyor
+      wishlistIds: _wishlistCoordIds,
       onMarkerTap: (activity) {
-        setState(() => _isSliderOpen = false);
+        _closeSlider();
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           setState(() {
             _selectedActivity = activity;
             _selectedWishlistItem = null;
             _isSliderOpen = true;
           });
           _scrollOuterToMax();
+          _showSliderOverlay();
         });
       },
     );
-
     if (!mounted) return;
     setState(() => _visitedMarkers = markers);
   }
 
-  // ── Wishlist ─────────────────────────────────────────────────────────────────
+  // ── Wishlist ──────────────────────────────────────────────────────────────
 
   Future<void> _loadWishlist() async {
     if (_wishlistLoading) return;
     setState(() => _wishlistLoading = true);
-
     try {
       final raw = await _apiProvider.fetchMyWishlist(limit: 200);
       if (!mounted) return;
@@ -233,28 +281,24 @@ class _ActivitiesTabState extends State<ActivitiesTab>
           .map((j) => WishlistItemModel.fromJson(j))
           .where((w) => w.hasCoords)
           .toList();
-
-      // Wishlist coord ID set'ini çıkar
       final coordIds = items.map((w) => w.coordId).toSet();
 
       await CustomMarkers.loadIcons();
       if (!mounted) return;
 
       final markers = _buildWishlistMarkers(items);
-
       setState(() {
         _wishlistItems = items;
         _wishlistMarkers = markers;
-        _wishlistCoordIds = coordIds; // ← kaydet
+        _wishlistCoordIds = coordIds;
         _wishlistLoaded = true;
         _wishlistLoading = false;
       });
 
-      // Visited marker'ları wishlist bilgisiyle yeniden oluştur
       await _rebuildVisitedMarkers();
-
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _fitBoundsForActiveTab());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fitBoundsForActiveTab();
+      });
     } catch (e) {
       debugPrint('❌ [WISHLIST TAB] load error: $e');
       if (mounted) setState(() => _wishlistLoading = false);
@@ -271,16 +315,16 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
-            setState(() => _isSliderOpen = false);
+            _closeSlider();
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                setState(() {
-                  _selectedWishlistItem = item;
-                  _selectedActivity = null;
-                  _isSliderOpen = true;
-                });
-                _scrollOuterToMax();
-              }
+              if (!mounted) return;
+              setState(() {
+                _selectedWishlistItem = item;
+                _selectedActivity = null;
+                _isSliderOpen = true;
+              });
+              _scrollOuterToMax();
+              _showSliderOverlay();
             });
           },
           child: MicroMarkerPainter.get(
@@ -294,7 +338,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }).toList();
   }
 
-  // ── Fit bounds ───────────────────────────────────────────────────────────────
+  // ── Fit bounds ────────────────────────────────────────────────────────────
 
   void _fitBoundsForActiveTab() {
     if (_tabController.index == 0) {
@@ -321,12 +365,29 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     _fitToPoints(pts);
   }
 
+  /// Panel hizalaması için TEK ADIMLI, MediaQuery tabanlı yaklaşım.
+  ///
+  /// Problem: SlidingUpPanel alt kısmı _collapsedHeight (72px) kadar kapatıyor.
+  /// Bu yüzden "görünür alan merkezi" tam harita merkezinin 36px üzerinde.
+  ///
+  /// Çözüm: Bunu bounds'u önceden GÜNEYE kaydırarak telafi ediyoruz.
+  ///   • Harita piksel yüksekliği: MediaQuery ile ölçülür → her telefonda doğru
+  ///   • Piksel kaydırma = collapsedHeight / 2
+  ///   • Referans zoom = fitCamera'nın uygulayacağı tahmini zoom
+  ///   • Mercator: δlat = δpx × 360 × cos(lat) / (256 × 2^zoom)
+  ///   • Bounds merkezi bu kadar güneye kaydırılır → fitCamera tek seferde doğru hizalar
+  ///
+  /// flutter_map'in MapController event sırasına bağımlı değil.
   void _fitToPoints(List<LatLng> points) {
-    if (points.isEmpty) return;
+    if (!mounted || points.isEmpty) return;
+
+    // ── Tek nokta ──────────────────────────────────────────────────────────
     if (points.length == 1) {
-      _mapController.move(points.first, 12);
+      _mapController.move(points.first, 13);
       return;
     }
+
+    // ── Bounding box ───────────────────────────────────────────────────────
     double minLat = points.first.latitude, maxLat = points.first.latitude;
     double minLng = points.first.longitude, maxLng = points.first.longitude;
     for (final p in points) {
@@ -335,36 +396,120 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       if (p.longitude < minLng) minLng = p.longitude;
       if (p.longitude > maxLng) maxLng = p.longitude;
     }
-    _mapController.fitCamera(
-      CameraFit.bounds(
-        bounds: LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng)),
-        padding: const EdgeInsets.all(50),
-      ),
-    );
+
+    // ── Minimum span (~2 km) ───────────────────────────────────────────────
+    const minSpan = 0.02;
+    if ((maxLat - minLat) < minSpan) {
+      final c = (minLat + maxLat) / 2;
+      minLat = c - minSpan / 2;
+      maxLat = c + minSpan / 2;
+    }
+    if ((maxLng - minLng) < minSpan) {
+      final c = (minLng + maxLng) / 2;
+      minLng = c - minSpan / 2;
+      maxLng = c + minSpan / 2;
+    }
+
+    // ── Panel offset hesabı ────────────────────────────────────────────────
+    //
+    // Harita piksel yüksekliğini MediaQuery'den al.
+    // NestedScrollView body, tab bar yüksekliğini çıkarmış halde gelir;
+    // biz de onu kullanıyoruz — kToolbarHeight çıkarmaya gerek yok.
+    final mq = MediaQuery.of(context);
+    final mapHeightPx = mq.size.height -
+        mq.padding.top - // status bar
+        kToolbarHeight - // SliverAppBar pinned yüksekliği
+        kTextTabBarHeight; // tab bar yüksekliği (~46px Flutter default)
+
+    // Görünür alan (panel üstü) merkezi haritanın ortasından ne kadar yukarıda?
+    //   harita merkezi    = mapHeightPx / 2
+    //   görünür merkez    = (mapHeightPx - _collapsedHeight) / 2
+    //   fark              = _collapsedHeight / 2  (görünür merkez daha yukarda)
+    //
+    // Kamerayı görünür merkeze hizalamak için bounds merkezini GÜNEYE
+    // (ekranda aşağı = haritada güney) kaydırıyoruz.
+    final offsetPx = _collapsedHeight / 2.0;
+
+    // Bounds merkezi ve tahmini zoom
+    final centerLat = (minLat + maxLat) / 2;
+    final centerLng = (minLng + maxLng) / 2;
+
+    // Tahmini zoom: bounds'un haritaya sığması için gereken zoom.
+    // CameraFit.bounds ile aynı lojiği kullanıyoruz (min of lat/lng zoom).
+    const basePad = 60.0;
+    final availH = mapHeightPx - 2 * basePad;
+    final availW = mq.size.width - 2 * basePad;
+
+    final latSpan = maxLat - minLat;
+    final lngSpan = maxLng - minLng;
+
+    // Mercator'da enlem span → piksel: tileH = 256 * 2^zoom * latSpan/360
+    // Çöz: zoom = log2(availH * 360 / (256 * latSpan))
+    double estimatedZoom = 13.0;
+    if (latSpan > 0 && lngSpan > 0 && availH > 0 && availW > 0) {
+      final zoomLat = math.log(availH * 360 / (256 * latSpan)) / math.ln2;
+      final zoomLng = math.log(availW * 360 / (256 * lngSpan)) / math.ln2;
+      estimatedZoom = math.min(zoomLat, zoomLng).clamp(1.0, 14.0);
+    }
+
+    // Mercator: δlat(°) = δy(px) × 360 × cos(lat°) / (256 × 2^zoom)
+    final latRad = centerLat * math.pi / 180.0;
+    final deltaLat = offsetPx *
+        360.0 *
+        math.cos(latRad) /
+        (256.0 * math.pow(2.0, estimatedZoom));
+
+    // Bounds merkezini güneye kaydır (ekranda aşağı = lat azalır)
+    final shiftedCenterLat = centerLat - deltaLat;
+    final shiftedMinLat = minLat - deltaLat;
+    final shiftedMaxLat = maxLat - deltaLat;
+
+    try {
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: LatLngBounds(
+            LatLng(shiftedMinLat, minLng),
+            LatLng(shiftedMaxLat, maxLng),
+          ),
+          padding: const EdgeInsets.all(basePad),
+          maxZoom: 14,
+        ),
+      );
+    } catch (e) {
+      debugPrint('⚠️ fitCamera hatası: $e');
+      _mapController.move(LatLng(shiftedCenterLat, centerLng), estimatedZoom);
+    }
   }
 
-  // ── Slider helpers ───────────────────────────────────────────────────────────
+  // ── Slider helpers ────────────────────────────────────────────────────────
 
   void _openSliderForActivity(ActivityModel activity) {
-    setState(() => _isSliderOpen = false);
+    _closeSlider();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        setState(() {
-          _selectedActivity = activity;
-          _selectedWishlistItem = null;
-          _isSliderOpen = true;
-        });
-        _scrollOuterToMax();
-      }
+      if (!mounted) return;
+      setState(() {
+        _selectedActivity = activity;
+        _selectedWishlistItem = null;
+        _isSliderOpen = true;
+      });
+      _scrollOuterToMax();
+      _showSliderOverlay();
     });
   }
 
   void _closeSlider() {
-    setState(() => _isSliderOpen = false);
+    _removeSliderOverlay();
+    if (mounted) {
+      setState(() {
+        _isSliderOpen = false;
+        _selectedActivity = null;
+        _selectedWishlistItem = null;
+      });
+    }
     _scrollOuterToZero();
   }
 
-  // ── Data helpers ─────────────────────────────────────────────────────────────
+  // ── Data helpers ──────────────────────────────────────────────────────────
 
   void _prepareDataMaps() {
     _cityIdToNameMap = cityNameToId.map((k, v) => MapEntry(v, _cap(k)));
@@ -403,65 +548,43 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     final screenHeight = MediaQuery.of(context).size.height;
     final panelMaxHeight = screenHeight - kToolbarHeight;
 
-    final sliderCoordId =
-        _selectedActivity?.coordId ?? _selectedWishlistItem?.coordId ?? 0;
-    final sliderTitle =
-        _selectedActivity?.placeName ?? _selectedWishlistItem?.name ?? '';
-    final sliderImageUrl = _selectedActivity?.placeImageUrl ??
-        _selectedWishlistItem?.imageUrl ??
-        '';
-
     return Scaffold(
       backgroundColor: _bgColor,
-      body: Stack(
-        children: [
-          SlidingUpPanel(
-            controller: _panelController,
-            minHeight: _collapsedHeight,
-            maxHeight: panelMaxHeight,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            parallaxEnabled: true,
-            parallaxOffset: 0.25,
-            color: _cardColor,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.08),
-                blurRadius: 24,
-                offset: const Offset(0, -6),
-              ),
-            ],
-            onPanelSlide: _syncOuterScroll,
-            body: FlutterMap(
-              mapController: _mapController,
-              options: const MapOptions(
-                initialCenter: LatLng(41.0082, 28.9784),
-                initialZoom: 5,
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png'
-                      '?key={apiKey}&tileSize=256',
-                  additionalOptions: {'apiKey': _tomtomKey},
-                  userAgentPackageName: 'com.yourcompany.routeapp',
-                ),
-                if (_activeMarkers.isNotEmpty)
-                  MarkerLayer(markers: _activeMarkers),
-              ],
-            ),
-            collapsed: _collapsedHeader(),
-            panel: _panelContent(),
+      body: SlidingUpPanel(
+        controller: _panelController,
+        minHeight: _collapsedHeight,
+        maxHeight: panelMaxHeight,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        parallaxEnabled: true,
+        parallaxOffset: 0.25,
+        color: _cardColor,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 24,
+            offset: const Offset(0, -6),
           ),
-          if (sliderCoordId > 0 &&
-              (_selectedActivity != null || _selectedWishlistItem != null))
-            SliderWidget(
-              isOpen: _isSliderOpen,
-              coordId: sliderCoordId,
-              title: sliderTitle,
-              imageUrl: sliderImageUrl,
-              onClose: _closeSlider,
-            ),
         ],
+        onPanelSlide: _syncOuterScroll,
+        body: FlutterMap(
+          mapController: _mapController,
+          options: const MapOptions(
+            initialCenter: LatLng(41.0082, 28.9784),
+            initialZoom: 5,
+          ),
+          children: [
+            TileLayer(
+              urlTemplate:
+                  'https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png'
+                  '?key={apiKey}&tileSize=256',
+              additionalOptions: {'apiKey': _tomtomKey},
+              userAgentPackageName: 'com.yourcompany.routeapp',
+            ),
+            if (_activeMarkers.isNotEmpty) MarkerLayer(markers: _activeMarkers),
+          ],
+        ),
+        collapsed: _collapsedHeader(),
+        panel: _panelContent(),
       ),
     );
   }
@@ -695,6 +818,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
             if (item.hasCoords) {
               _mapController.move(LatLng(item.latitude!, item.longitude!), 16);
             }
+            setState(() {
+              _selectedWishlistItem = item;
+              _selectedActivity = null;
+              _isSliderOpen = true;
+            });
+            _scrollOuterToMax();
+            _showSliderOverlay();
           },
         );
       },
@@ -1080,21 +1210,16 @@ class _EmptyState extends StatelessWidget {
             child: Icon(icon, size: 36, color: color),
           ),
           const SizedBox(height: 20),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 17,
-              color: _textPrimary,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 17,
+                  color: _textPrimary,
+                  fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          Text(
-            subtitle,
-            textAlign: TextAlign.center,
-            style:
-                const TextStyle(fontSize: 14, color: _textMuted, height: 1.5),
-          ),
+          Text(subtitle,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 14, color: _textMuted, height: 1.5)),
         ],
       ),
     );
@@ -1186,15 +1311,12 @@ class _CountrySectionState extends State<_CountrySection> {
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Text(
-                          widget.countryName,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: _textPrimary,
-                            letterSpacing: -0.3,
-                          ),
-                        ),
+                        child: Text(widget.countryName,
+                            style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: _textPrimary,
+                                letterSpacing: -0.3)),
                       ),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -1205,20 +1327,17 @@ class _CountrySectionState extends State<_CountrySection> {
                           border: Border.all(
                               color: widget.accent.withOpacity(0.22), width: 1),
                         ),
-                        child: Text(
-                          '$_totalPlaces',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: widget.accent,
-                          ),
-                        ),
+                        child: Text('$_totalPlaces',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: widget.accent)),
                       ),
                       const SizedBox(width: 8),
                       AnimatedRotation(
                         turns: _expanded ? 0.0 : -0.25,
                         duration: const Duration(milliseconds: 220),
-                        child: Icon(Icons.keyboard_arrow_down_rounded,
+                        child: const Icon(Icons.keyboard_arrow_down_rounded,
                             color: _textMuted, size: 22),
                       ),
                     ],
@@ -1294,23 +1413,18 @@ class _CityGroupState extends State<_CityGroup> {
                     size: 15, color: widget.accent),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    widget.cityName,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: widget.accent,
-                      letterSpacing: -0.2,
-                    ),
-                  ),
+                  child: Text(widget.cityName,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: widget.accent,
+                          letterSpacing: -0.2)),
                 ),
-                Text(
-                  '${widget.places.length}',
-                  style: const TextStyle(
-                      fontSize: 12,
-                      color: _textMuted,
-                      fontWeight: FontWeight.w500),
-                ),
+                Text('${widget.places.length}',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        color: _textMuted,
+                        fontWeight: FontWeight.w500)),
                 const SizedBox(width: 6),
                 AnimatedRotation(
                   turns: _expanded ? 0.0 : -0.25,
@@ -1456,30 +1570,25 @@ class _PlaceRowState extends State<_PlaceRow>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      widget.activity.placeName,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: _textPrimary,
-                        letterSpacing: -0.2,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    Text(widget.activity.placeName,
+                        style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: _textPrimary,
+                            letterSpacing: -0.2),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 5),
                     Row(
                       children: [
                         const Icon(Icons.calendar_today_outlined,
                             size: 11, color: _textMuted),
                         const SizedBox(width: 4),
-                        Text(
-                          widget.date,
-                          style: const TextStyle(
-                              fontSize: 12,
-                              color: _textMuted,
-                              fontWeight: FontWeight.w400),
-                        ),
+                        Text(widget.date,
+                            style: const TextStyle(
+                                fontSize: 12,
+                                color: _textMuted,
+                                fontWeight: FontWeight.w400)),
                       ],
                     ),
                   ],

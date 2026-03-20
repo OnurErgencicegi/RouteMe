@@ -20,7 +20,15 @@ const _border = Color(0xFFEDEBE6);
 class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onCityChanged;
 
-  const CustomAppBar({super.key, required this.onCityChanged});
+  /// GPS'ten otomatik çözümlenen ya da dropdown'dan seçilen şehir ID'si.
+  /// Bu değer değiştiğinde dropdown kendi kendini günceller.
+  final int? selectedCityId;
+
+  const CustomAppBar({
+    super.key,
+    required this.onCityChanged,
+    this.selectedCityId,
+  });
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight + 8);
@@ -64,7 +72,10 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 
               // City dropdown
               Expanded(
-                child: _CityDropdown(onCityChanged: onCityChanged),
+                child: _CityDropdown(
+                  onCityChanged: onCityChanged,
+                  selectedCityId: selectedCityId,
+                ),
               ),
             ],
           ),
@@ -78,7 +89,14 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 
 class _CityDropdown extends StatefulWidget {
   final VoidCallback onCityChanged;
-  const _CityDropdown({required this.onCityChanged});
+
+  /// Dışarıdan gelir; değişince dropdown güncellenir (GPS auto-detect için).
+  final int? selectedCityId;
+
+  const _CityDropdown({
+    required this.onCityChanged,
+    this.selectedCityId,
+  });
 
   @override
   State<_CityDropdown> createState() => _CityDropdownState();
@@ -86,6 +104,34 @@ class _CityDropdown extends StatefulWidget {
 
 class _CityDropdownState extends State<_CityDropdown> {
   String? _selected;
+
+  // cityId → cityName reverse map (bir kez oluşturulur)
+  static final Map<int, String> _idToName = {
+    for (final e in cityNameToId.entries) e.value: e.key,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _syncFromId(widget.selectedCityId);
+  }
+
+  @override
+  void didUpdateWidget(_CityDropdown old) {
+    super.didUpdateWidget(old);
+    // Dışarıdan gelen cityId değişince (GPS çözünce) dropdown güncelle
+    if (old.selectedCityId != widget.selectedCityId) {
+      _syncFromId(widget.selectedCityId);
+    }
+  }
+
+  void _syncFromId(int? cityId) {
+    if (cityId == null) return;
+    final name = _idToName[cityId];
+    if (name != null && name != _selected) {
+      setState(() => _selected = name);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +153,7 @@ class _CityDropdownState extends State<_CityDropdown> {
               child: Text(
                 _selected != null
                     ? _selected![0].toUpperCase() + _selected!.substring(1)
-                    : 'Select a city to explore',
+                    : 'Şehir seçin',
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight:

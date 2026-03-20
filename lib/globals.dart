@@ -3,53 +3,184 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 
+// ─── Global state ─────────────────────────────────────────────────────────────
+// null  → henüz tespit edilmedi veya izin yok
+// > 0   → geçerli şehir (plaka kodu)
+// Herhangi bir hardcode fallback (ör: 1) ASLA yazılmaz.
 int? globalCityId;
 Set<int> cachedCityIds = {};
 
-/// Mevcut GPS konumundan şehir ID'sini döner.
-/// İzin yoksa veya konum alınamazsa null döner — varsayılan 1 atamaz.
-/// Çağıran taraf null durumunu yönetir.
+// ─────────────────────────────────────────────────────────────────────────────
+// detectCityIdFromLocation
+// ─────────────────────────────────────────────────────────────────────────────
 Future<int?> detectCityIdFromLocation() async {
   try {
-    final position = await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
-    ).timeout(const Duration(seconds: 10));
+    // ── 1. İzin kontrol (dialog göstermez) ──────────────────────────────────
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied ||
+        permission == LocationPermission.deniedForever) {
+      debugPrint('📍 detectCityIdFromLocation: izin yok, atlanıyor.');
+      return null;
+    }
 
-    final placemarks = await placemarkFromCoordinates(
-      position.latitude,
-      position.longitude,
-    );
+    // ── 2. Konum al — üç kademeli strateji ──────────────────────────────────
+    // Önce lastKnown (anında, timeout yok), sonra getCurrentPosition.
+    // Position timeout'u AYRI yakalanır ki koordinat fallback çalışsın.
+    Position? position = await _getPosition();
 
+    if (position == null) {
+      debugPrint('❌ Konum alınamadı, şehir tespit edilemiyor.');
+      return null;
+    }
+
+    debugPrint('📍 Konum: ${position.latitude}, ${position.longitude}');
+
+    // ── 3. Reverse geocode (hata olursa koordinat fallback'e geç) ────────────
+    List<Placemark> placemarks = [];
+    try {
+      placemarks = await placemarkFromCoordinates(
+        position.latitude,
+        position.longitude,
+      ).timeout(const Duration(seconds: 8));
+    } catch (e) {
+      debugPrint(
+          '⚠️ geocoding başarısız: $e → koordinat eşleştirmeye geçiliyor');
+    }
+
+    // ── 4a. Placemark → şehir eşleştir ──────────────────────────────────────
+    // geocoding.Placemark alanları:
+    //   administrativeArea     → il adı — Android'de en güvenilir ("İzmir")
+    //   subAdministrativeArea  → alt idari bölge
+    //   locality               → ilçe/şehir merkezi
+    //   subLocality            → alt mahalle
     if (placemarks.isNotEmpty) {
       final p = placemarks.first;
-      final raw = (p.locality?.isNotEmpty == true)
-          ? p.locality!
-          : (p.administrativeArea?.isNotEmpty == true)
-              ? p.administrativeArea!
-              : '';
-
-      final cityName = normalizeCityName(raw);
-
-      final matchedEntry = cityNameToId.entries.firstWhere(
-        (entry) => cityName.contains(entry.key),
-        orElse: () => const MapEntry('', -1),
+      debugPrint(
+        '📍 Placemark → '
+        'adminArea="${p.administrativeArea}" '
+        'subAdminArea="${p.subAdministrativeArea}" '
+        'locality="${p.locality}" '
+        'subLocality="${p.subLocality}"',
       );
 
-      if (matchedEntry.value != -1) {
-        debugPrint(
-            "🌍 Şehir tespit edildi: $cityName → id: ${matchedEntry.value}");
-        return matchedEntry.value;
+      // Android'de il adı çoğunlukla administrativeArea'da gelir
+      final candidates = [
+        p.administrativeArea,
+        p.subAdministrativeArea,
+        p.locality,
+        p.subLocality,
+      ].whereType<String>().where((s) => s.isNotEmpty).toList();
+
+      for (final raw in candidates) {
+        final id = _matchCityId(raw);
+        if (id != null) {
+          debugPrint('✅ Şehir eşleşti: "$raw" → id: $id');
+          globalCityId = id;
+          return id;
+        }
+        debugPrint('  ↳ "$raw" eşleşmedi');
       }
+      debugPrint('⚠️ Hiçbir placemark adayı eşleşmedi: $candidates');
     }
+
+    // ── 4b. Koordinat tabanlı en yakın il (son güvence) ──────────────────────
+    // Geocoding başarısız olsa bile bu her zaman çalışır.
+    final coordId = _cityIdFromCoords(position.latitude, position.longitude);
+    if (coordId != null) {
+      debugPrint('✅ Koordinat eşleşmesi: id=$coordId');
+      globalCityId = coordId;
+      return coordId;
+    }
+
+    debugPrint('❌ Şehir tespit edilemedi, globalCityId null kalıyor.');
     return null;
   } catch (e) {
-    debugPrint("❌ detectCityIdFromLocation: $e");
+    debugPrint('❌ detectCityIdFromLocation exception: $e');
     return null;
   }
 }
 
-/// Türkçe karakterleri ASCII'ye çeker, küçük harfe dönüştürür.
-/// main.dart, tomtom_city_resolver.dart ve custom_app_bar.dart için tek kaynak.
+// ─────────────────────────────────────────────────────────────────────────────
+// Konum alma — üç kademe
+// 1. getLastKnownPosition  → anında döner, emülatörde bile çalışır
+// 2. getCurrentPosition (low accuracy, 15sn)
+// 3. null → koordinat fallback olmayacak
+// ─────────────────────────────────────────────────────────────────────────────
+Future<Position?> _getPosition() async {
+  // Kademe 1: son bilinen konum (cache) — en hızlı
+  try {
+    final last = await Geolocator.getLastKnownPosition();
+    if (last != null) {
+      debugPrint(
+          '📍 getLastKnownPosition: ${last.latitude}, ${last.longitude}');
+      return last;
+    }
+  } catch (e) {
+    debugPrint('⚠️ getLastKnownPosition hata: $e');
+  }
+
+  // Kademe 2: canlı konum — düşük hassasiyet, 15sn timeout
+  try {
+    final pos = await Geolocator.getCurrentPosition(
+      desiredAccuracy: LocationAccuracy.low, // emülatörde daha hızlı fix
+    ).timeout(const Duration(seconds: 15));
+    debugPrint('📍 getCurrentPosition: ${pos.latitude}, ${pos.longitude}');
+    return pos;
+  } catch (e) {
+    debugPrint('⚠️ getCurrentPosition başarısız: $e');
+  }
+
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// İsim eşleştirme
+// ─────────────────────────────────────────────────────────────────────────────
+int? _matchCityId(String raw) {
+  final normalized = normalizeCityName(raw);
+  if (normalized.isEmpty) return null;
+
+  // 1. Tam eşleşme
+  for (final entry in cityNameToId.entries) {
+    if (normalizeCityName(entry.key) == normalized) return entry.value;
+  }
+  // 2. İçerme ("İzmir Province" → "izmir")
+  for (final entry in cityNameToId.entries) {
+    final nKey = normalizeCityName(entry.key);
+    if (normalized.contains(nKey) || nKey.contains(normalized)) {
+      return entry.value;
+    }
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Koordinattan en yakın il merkezi
+// ─────────────────────────────────────────────────────────────────────────────
+int? _cityIdFromCoords(double lat, double lng) {
+  double bestDist = double.infinity;
+  int? bestId;
+
+  for (final entry in cityNameToCoords.entries) {
+    final d = _distSq(lat, lng, entry.value.latitude, entry.value.longitude);
+    if (d < bestDist) {
+      bestDist = d;
+      bestId = cityNameToId[entry.key];
+    }
+  }
+  // ~250 km threshold (4.0 derece kare ≈ 250 km)
+  return bestDist <= 4.0 ? bestId : null;
+}
+
+double _distSq(double lat1, double lng1, double lat2, double lng2) {
+  final dlat = lat1 - lat2;
+  final dlng = lng1 - lng2;
+  return dlat * dlat + dlng * dlng;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Türkçe normalize
+// ─────────────────────────────────────────────────────────────────────────────
 String normalizeCityName(String s) {
   return s
       .toLowerCase()
