@@ -43,7 +43,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   bool _showEndLocationSelector = false;
 
-  final String _travelMode = 'walking';
   int? startCoordId;
   int? destinationCoordId;
   int lastClicked = 0;
@@ -229,6 +228,40 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         lastClicked = 2;
       });
 
+  // ─── Reset ────────────────────────────────────────────────────────────────
+
+  void _resetForm() {
+    setState(() {
+      // Konum alanları
+      _latitudeController.clear();
+      _longitudeController.clear();
+      destinationLatController.clear();
+      destinationLngController.clear();
+      _startMarkerPos = null;
+      _destinationMarkerPos = null;
+
+      // Input yöntemleri
+      _selectedInputMethod = 2;
+      _selectedDestinationInputMethod = 0;
+      _isDestinationSelectionEnabled = false;
+      lastClicked = 0;
+
+      // Diğer seçimler
+      _mustIncludePlaces = [];
+      _mustIncludeTab = 0;
+      _mustSeeOnly = false;
+      _showEndLocationSelector = false;
+      startCoordId = null;
+      destinationCoordId = null;
+
+      // Text alanları
+      _locationCountController.text = '8';
+      _routeNameController.clear();
+    });
+  }
+
+  // ─── API ──────────────────────────────────────────────────────────────────
+
   Future<void> _sendRequestToApi() async {
     setState(() => _isButtonDisabled = true);
 
@@ -271,7 +304,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       latitude: double.tryParse(_latitudeController.text) ?? 0.0,
       longitude: double.tryParse(_longitudeController.text) ?? 0.0,
       locationCount: int.tryParse(_locationCountController.text) ?? 0,
-      mode: _travelMode,
       mustIncludeIds: _mustIncludePlaces
           .map((p) => int.tryParse(p['id'].toString()) ?? 0)
           .toList(),
@@ -285,7 +317,27 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
           : _routeNameController.text.trim(),
     );
 
-    if (coords != null && mounted) _snack('Rota başarıyla oluşturuldu!');
+    if (coords != null && mounted) {
+      _snack('Rota başarıyla oluşturuldu!');
+      // Snack bar'ın görünmesi için kısa bir bekleme
+      await Future.delayed(const Duration(milliseconds: 800));
+      if (mounted) {
+        _resetForm();
+        // ── Eğer named route kullanıyorsan: ──────────────────────────────
+        Navigator.of(context).pushNamedAndRemoveUntil(
+          '/profile',
+          (route) => false,
+        );
+        // ── Eğer direkt widget kullanıyorsan yukarısını sil, bunu aç: ───
+        // Navigator.of(context).pushAndRemoveUntil(
+        //   MaterialPageRoute(builder: (_) => const ProfileScreen()),
+        //   (route) => false,
+        // );
+        // ── BottomNavigationBar / tab-based navigation kullanıyorsan: ───
+        // tabController.index = profileTabIndex; // kendi yapına göre ayarla
+      }
+    }
+
     _enableButton();
   }
 
@@ -781,7 +833,6 @@ class _MustIncludeTabBar extends StatelessWidget {
 
   const _MustIncludeTabBar({required this.selected, required this.onChanged});
 
-  // Wishlist tab için pembe, Ara tab için teal
   static const _wishlistActive = Color(0xFFE91E8C);
   static const _wishlistPale = Color(0xFFFCE4F3);
   static const _wishlistMid = Color(0xFFF48FB1);
@@ -872,53 +923,6 @@ class _MustIncludeTabBar extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// _TabItem artık kullanılmıyor — _MustIncludeTabBar inline yapıldı
-class _TabItem extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _TabItem({
-    required this.label,
-    required this.icon,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          margin: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: isSelected ? _cardColor : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 14, color: isSelected ? _teal : _textMuted),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color: isSelected ? _teal : _textMuted,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

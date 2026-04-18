@@ -1,26 +1,3 @@
-// 📁 lib/profile/activities/activities_tab.dart
-//
-// ZOOM HİZALAMA (v4 — kesin çözüm)
-//
-// Önceki yaklaşımların sorunu:
-//   • addPostFrameCallback içinde _mapController.camera flutter_map'in
-//     fitCamera sonucunu henüz almamış olabilir (event sırası sorunu)
-//   • deltaLat işareti yanlıştı (+lat = kuzey, panel alttan kapatıyor,
-//     kamerayı GÜNEYE taşımak gerekiyor yani -lat)
-//
-// Yeni yaklaşım — TEK ADIM, MediaQuery ile:
-//   1. MediaQuery ile haritanın PIXEl yüksekliğini al
-//   2. Panel altı görünmez alanı (collapsedHeight) düşerek
-//      görünür yüksekliği bul
-//   3. Görünür alan merkezini (visibleCenterY) hesapla
-//   4. Tam harita merkezinden (mapCenterY) farkı bul → offsetPx
-//   5. offsetPx'i Mercator formülüyle dereceye çevir
-//   6. Bounds merkezini offsetPx kadar GÜNEYE kaydır
-//   7. Kaydırılmış bounds ile tek seferlik fitCamera çağır
-//
-//   Bu yaklaşım MapController olaylarına bağımlı değil,
-//   flutter_map versiyonundan bağımsız çalışır.
-
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -40,8 +17,6 @@ import 'package:routeappyeni/map+directions/slider.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
-
-// ─── Design Tokens ────────────────────────────────────────────────────────────
 
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFF3EC9B4);
@@ -63,18 +38,22 @@ const _accents = [
   Color(0xFFD4A843),
 ];
 
-// ─────────────────────────────────────────────────────────────────────────────
-
 class ActivitiesTab extends StatefulWidget {
   final List<ActivityModel> activities;
   final ActivityModel? pendingOpenActivity;
   final ScrollController? outerScrollController;
+  final bool isPrivate;
+  final String checkinVisibility;
+  final String wishlistVisibility;
 
   const ActivitiesTab({
     super.key,
     required this.activities,
     this.pendingOpenActivity,
     this.outerScrollController,
+    required this.isPrivate,
+    required this.checkinVisibility,
+    required this.wishlistVisibility,
   });
 
   @override
@@ -87,6 +66,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   final MapController _mapController = MapController();
   late final TabController _tabController;
   final ApiProvider _apiProvider = ApiProvider();
+  final ScrollController _panelListScrollController = ScrollController();
 
   List<Marker> _visitedMarkers = [];
   Map<String, Map<String, List<ActivityModel>>> _groupedActivities = {};
@@ -106,13 +86,18 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   OverlayEntry? _sliderOverlayEntry;
 
+  // Visibility state — dışarıdan prop olarak gelir, içeride güncellenebilir
+  late String _checkinVisibility;
+  late String _wishlistVisibility;
+  bool _isUpdatingVisibility = false;
+
   static const double _collapsedHeight = 72;
   String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
 
   List<Marker> get _activeMarkers =>
       _tabController.index == 0 ? _visitedMarkers : _wishlistMarkers;
 
-  // ─── Outer scroll helpers ─────────────────────────────────────────────────
+  // ── Outer scroll ──────────────────────────────────────────────────────────
 
   void _syncOuterScroll(double pos) {
     final ctrl = widget.outerScrollController;
@@ -146,11 +131,14 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     } catch (_) {}
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
+  // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
   void initState() {
     super.initState();
+    _checkinVisibility = widget.checkinVisibility;
+    _wishlistVisibility = widget.wishlistVisibility;
+
     _tabController = TabController(length: 2, vsync: this)
       ..addListener(_onTabChanged);
     _prepareDataMaps();
@@ -167,6 +155,14 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   @override
   void didUpdateWidget(covariant ActivitiesTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    if (widget.checkinVisibility != oldWidget.checkinVisibility) {
+      setState(() => _checkinVisibility = widget.checkinVisibility);
+    }
+    if (widget.wishlistVisibility != oldWidget.wishlistVisibility) {
+      setState(() => _wishlistVisibility = widget.wishlistVisibility);
+    }
+
     if (widget.pendingOpenActivity != null &&
         widget.pendingOpenActivity != oldWidget.pendingOpenActivity) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -178,6 +174,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   @override
   void dispose() {
     _removeSliderOverlay();
+    _panelListScrollController.dispose();
     _tabController
       ..removeListener(_onTabChanged)
       ..dispose();
@@ -185,7 +182,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     super.dispose();
   }
 
-  // ── Tab değişimi ──────────────────────────────────────────────────────────
+  // ── Tab ───────────────────────────────────────────────────────────────────
 
   void _onTabChanged() {
     if (!_tabController.indexIsChanging) return;
@@ -198,11 +195,216 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
+  // ── Visibility helpers ────────────────────────────────────────────────────
+
+  static String _visibilityLabel(String v) => switch (v) {
+        'only_me' => 'Sadece Ben',
+        'followers' => 'Arkadaşlar',
+        _ => 'Herkes',
+      };
+
+  static IconData _visibilityIcon(String v) => switch (v) {
+        'only_me' => Icons.lock_rounded,
+        'followers' => Icons.people_rounded,
+        _ => Icons.public_rounded,
+      };
+
+  Future<void> _showVisibilitySheet({required bool isWishlist}) async {
+    final current = isWishlist ? _wishlistVisibility : _checkinVisibility;
+    final color = isWishlist ? _wishlistRed : _teal;
+
+    final options = widget.isPrivate
+        ? ['only_me', 'followers']
+        : ['only_me', 'followers', 'everyone'];
+
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _cardColor,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: _border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Text(
+                isWishlist ? 'Wishlist Görünürlüğü' : 'Checkin Görünürlüğü',
+                style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: _textPrimary),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isWishlist
+                    ? 'Wishlist\'ini kimler görebilir?'
+                    : 'Otomatik check-in\'lerini kimler görebilir?',
+                style: const TextStyle(fontSize: 13, color: _textMuted),
+              ),
+              const SizedBox(height: 16),
+              ...options.map((opt) {
+                final isSelected = opt == current;
+                return GestureDetector(
+                  onTap: () => Navigator.pop(context, opt),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: isSelected ? color.withOpacity(0.10) : _bgColor,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: isSelected ? color.withOpacity(0.40) : _border,
+                        width: isSelected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? color.withOpacity(0.12)
+                                : _cardColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                                color: isSelected
+                                    ? color.withOpacity(0.30)
+                                    : _border),
+                          ),
+                          child: Icon(
+                            _visibilityIcon(opt),
+                            size: 18,
+                            color: isSelected ? color : _textMuted,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Text(
+                            _visibilityLabel(opt),
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: isSelected ? color : _textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (isSelected)
+                          Icon(Icons.check_circle_rounded,
+                              color: color, size: 20),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              if (widget.isPrivate) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Icon(Icons.info_outline_rounded,
+                        size: 13, color: _textMuted),
+                    const SizedBox(width: 6),
+                    const Flexible(
+                      child: Text(
+                        'Gizli hesaplarda "Herkes" seçeneği kullanılamaz.',
+                        style: TextStyle(fontSize: 11, color: _textMuted),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (selected == null || selected == current || _isUpdatingVisibility)
+      return;
+
+    setState(() => _isUpdatingVisibility = true);
+    final result = await _apiProvider.updateVisibilitySettings(
+      checkinVisibility: isWishlist ? null : selected,
+      wishlistVisibility: isWishlist ? selected : null,
+    );
+    if (mounted) {
+      if (result != null) {
+        setState(() {
+          if (isWishlist) {
+            _wishlistVisibility =
+                result['wishlist_visibility'] as String? ?? selected;
+          } else {
+            _checkinVisibility =
+                result['checkin_visibility'] as String? ?? selected;
+          }
+        });
+      }
+      setState(() => _isUpdatingVisibility = false);
+    }
+  }
+
+  Widget _buildVisibilityChip({required bool isWishlist}) {
+    final vis = isWishlist ? _wishlistVisibility : _checkinVisibility;
+    final color = isWishlist ? _wishlistRed : _teal;
+
+    if (_isUpdatingVisibility) {
+      return SizedBox(
+        width: 16,
+        height: 16,
+        child: CircularProgressIndicator(strokeWidth: 2, color: color),
+      );
+    }
+
+    return GestureDetector(
+      onTap: () => _showVisibilitySheet(isWishlist: isWishlist),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: color.withOpacity(0.28), width: 1),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(_visibilityIcon(vis), size: 12, color: color),
+            const SizedBox(width: 5),
+            Text(
+              _visibilityLabel(vis),
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+            const SizedBox(width: 3),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 13, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+
   // ── Overlay slider ────────────────────────────────────────────────────────
 
   void _showSliderOverlay() {
     _removeSliderOverlay();
-
     final sliderCoordId =
         _selectedActivity?.coordId ?? _selectedWishlistItem?.coordId ?? 0;
     final sliderTitle =
@@ -210,9 +412,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     final sliderImageUrl = _selectedActivity?.placeImageUrl ??
         _selectedWishlistItem?.imageUrl ??
         '';
-
     if (sliderCoordId <= 0) return;
-
     _sliderOverlayEntry = OverlayEntry(
       builder: (context) => SliderWidget(
         isOpen: true,
@@ -222,7 +422,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         onClose: _closeSlider,
       ),
     );
-
     Overlay.of(context, rootOverlay: true).insert(_sliderOverlayEntry!);
   }
 
@@ -231,14 +430,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     _sliderOverlayEntry = null;
   }
 
-  // ── Visited markers ───────────────────────────────────────────────────────
+  // ── Markers ───────────────────────────────────────────────────────────────
 
   Future<void> _initVisitedMarkers() async {
     if (widget.activities.isEmpty) return;
     await CustomMarkers.loadIcons();
     if (!mounted) return;
     await _rebuildVisitedMarkers();
-    // Harita widget'ı ilk frame'ini render etsin, sonra fit uygula
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fitBoundsForActiveTab();
     });
@@ -276,16 +474,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     try {
       final raw = await _apiProvider.fetchMyWishlist(limit: 200);
       if (!mounted) return;
-
       final items = raw
           .map((j) => WishlistItemModel.fromJson(j))
           .where((w) => w.hasCoords)
           .toList();
       final coordIds = items.map((w) => w.coordId).toSet();
-
       await CustomMarkers.loadIcons();
       if (!mounted) return;
-
       final markers = _buildWishlistMarkers(items);
       setState(() {
         _wishlistItems = items;
@@ -294,7 +489,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         _wishlistLoaded = true;
         _wishlistLoading = false;
       });
-
       await _rebuildVisitedMarkers();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _fitBoundsForActiveTab();
@@ -365,29 +559,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     _fitToPoints(pts);
   }
 
-  /// Panel hizalaması için TEK ADIMLI, MediaQuery tabanlı yaklaşım.
-  ///
-  /// Problem: SlidingUpPanel alt kısmı _collapsedHeight (72px) kadar kapatıyor.
-  /// Bu yüzden "görünür alan merkezi" tam harita merkezinin 36px üzerinde.
-  ///
-  /// Çözüm: Bunu bounds'u önceden GÜNEYE kaydırarak telafi ediyoruz.
-  ///   • Harita piksel yüksekliği: MediaQuery ile ölçülür → her telefonda doğru
-  ///   • Piksel kaydırma = collapsedHeight / 2
-  ///   • Referans zoom = fitCamera'nın uygulayacağı tahmini zoom
-  ///   • Mercator: δlat = δpx × 360 × cos(lat) / (256 × 2^zoom)
-  ///   • Bounds merkezi bu kadar güneye kaydırılır → fitCamera tek seferde doğru hizalar
-  ///
-  /// flutter_map'in MapController event sırasına bağımlı değil.
   void _fitToPoints(List<LatLng> points) {
     if (!mounted || points.isEmpty) return;
-
-    // ── Tek nokta ──────────────────────────────────────────────────────────
     if (points.length == 1) {
       _mapController.move(points.first, 13);
       return;
     }
 
-    // ── Bounding box ───────────────────────────────────────────────────────
     double minLat = points.first.latitude, maxLat = points.first.latitude;
     double minLng = points.first.longitude, maxLng = points.first.longitude;
     for (final p in points) {
@@ -397,7 +575,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       if (p.longitude > maxLng) maxLng = p.longitude;
     }
 
-    // ── Minimum span (~2 km) ───────────────────────────────────────────────
     const minSpan = 0.02;
     if ((maxLat - minLat) < minSpan) {
       final c = (minLat + maxLat) / 2;
@@ -410,41 +587,18 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       maxLng = c + minSpan / 2;
     }
 
-    // ── Panel offset hesabı ────────────────────────────────────────────────
-    //
-    // Harita piksel yüksekliğini MediaQuery'den al.
-    // NestedScrollView body, tab bar yüksekliğini çıkarmış halde gelir;
-    // biz de onu kullanıyoruz — kToolbarHeight çıkarmaya gerek yok.
     final mq = MediaQuery.of(context);
-    final mapHeightPx = mq.size.height -
-        mq.padding.top - // status bar
-        kToolbarHeight - // SliverAppBar pinned yüksekliği
-        kTextTabBarHeight; // tab bar yüksekliği (~46px Flutter default)
-
-    // Görünür alan (panel üstü) merkezi haritanın ortasından ne kadar yukarıda?
-    //   harita merkezi    = mapHeightPx / 2
-    //   görünür merkez    = (mapHeightPx - _collapsedHeight) / 2
-    //   fark              = _collapsedHeight / 2  (görünür merkez daha yukarda)
-    //
-    // Kamerayı görünür merkeze hizalamak için bounds merkezini GÜNEYE
-    // (ekranda aşağı = haritada güney) kaydırıyoruz.
+    final mapHeightPx =
+        mq.size.height - mq.padding.top - kToolbarHeight - kTextTabBarHeight;
     final offsetPx = _collapsedHeight / 2.0;
-
-    // Bounds merkezi ve tahmini zoom
     final centerLat = (minLat + maxLat) / 2;
     final centerLng = (minLng + maxLng) / 2;
-
-    // Tahmini zoom: bounds'un haritaya sığması için gereken zoom.
-    // CameraFit.bounds ile aynı lojiği kullanıyoruz (min of lat/lng zoom).
     const basePad = 60.0;
     final availH = mapHeightPx - 2 * basePad;
     final availW = mq.size.width - 2 * basePad;
-
     final latSpan = maxLat - minLat;
     final lngSpan = maxLng - minLng;
 
-    // Mercator'da enlem span → piksel: tileH = 256 * 2^zoom * latSpan/360
-    // Çöz: zoom = log2(availH * 360 / (256 * latSpan))
     double estimatedZoom = 13.0;
     if (latSpan > 0 && lngSpan > 0 && availH > 0 && availW > 0) {
       final zoomLat = math.log(availH * 360 / (256 * latSpan)) / math.ln2;
@@ -452,14 +606,12 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       estimatedZoom = math.min(zoomLat, zoomLng).clamp(1.0, 14.0);
     }
 
-    // Mercator: δlat(°) = δy(px) × 360 × cos(lat°) / (256 × 2^zoom)
     final latRad = centerLat * math.pi / 180.0;
     final deltaLat = offsetPx *
         360.0 *
         math.cos(latRad) /
         (256.0 * math.pow(2.0, estimatedZoom));
 
-    // Bounds merkezini güneye kaydır (ekranda aşağı = lat azalır)
     final shiftedCenterLat = centerLat - deltaLat;
     final shiftedMinLat = minLat - deltaLat;
     final shiftedMaxLat = maxLat - deltaLat;
@@ -481,7 +633,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
-  // ── Slider helpers ────────────────────────────────────────────────────────
+  // ── Slider ────────────────────────────────────────────────────────────────
 
   void _openSliderForActivity(ActivityModel activity) {
     _closeSlider();
@@ -541,7 +693,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
-  // ─── Build ────────────────────────────────────────────────────────────────
+  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -589,8 +741,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     );
   }
 
-  // ─── Collapsed Header ─────────────────────────────────────────────────────
-
   Widget _collapsedHeader() {
     return Container(
       height: _collapsedHeight,
@@ -616,11 +766,10 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     );
   }
 
-  // ─── Panel Content ────────────────────────────────────────────────────────
-
   Widget _panelContent() {
     return Column(
       children: [
+        // ── Başlık ───────────────────────────────────────────────────────────
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
           child: Row(
@@ -707,13 +856,45 @@ class _ActivitiesTabState extends State<ActivitiesTab>
             ],
           ),
         ),
+
         const SizedBox(height: 14),
+
+        // ── Tab bar ───────────────────────────────────────────────────────────
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: _FullTabBar(controller: _tabController),
         ),
+
+        // ── Visibility satırı ─────────────────────────────────────────────────
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          child: AnimatedBuilder(
+            animation: _tabController,
+            builder: (_, __) {
+              final isWishlistTab = _tabController.index == 1;
+              return Row(
+                children: [
+                  Icon(Icons.visibility_outlined, size: 13, color: _textMuted),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'Görünürlük',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _textMuted,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const Spacer(),
+                  _buildVisibilityChip(isWishlist: isWishlistTab),
+                ],
+              );
+            },
+          ),
+        ),
+
+        // ── Gradient divider ──────────────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
           child: Container(
             height: 1,
             decoration: BoxDecoration(
@@ -723,6 +904,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
             ),
           ),
         ),
+
         Expanded(
           child: TabBarView(
             controller: _tabController,
@@ -737,8 +919,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     );
   }
 
-  // ─── Visited list ─────────────────────────────────────────────────────────
-
   Widget _buildVisitedList() {
     if (widget.activities.isEmpty) {
       return const _EmptyState(
@@ -749,6 +929,8 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       );
     }
     return ListView(
+      controller: _panelListScrollController,
+      physics: const ClampingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: _buildCountryGroups(),
     );
@@ -775,8 +957,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     });
   }
 
-  // ─── Wishlist content ─────────────────────────────────────────────────────
-
   Widget _buildWishlistContent() {
     if (_wishlistLoading) {
       return const Center(
@@ -785,15 +965,12 @@ class _ActivitiesTabState extends State<ActivitiesTab>
           children: [
             CircularProgressIndicator(color: _wishlistRed),
             SizedBox(height: 16),
-            Text(
-              'Loading wishlist...',
-              style: TextStyle(color: _textMuted, fontSize: 14),
-            ),
+            Text('Loading wishlist...',
+                style: TextStyle(color: _textMuted, fontSize: 14)),
           ],
         ),
       );
     }
-
     if (_wishlistLoaded && _wishlistItems.isEmpty) {
       return const _EmptyState(
         icon: Icons.favorite_border_rounded,
@@ -802,10 +979,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         color: _wishlistRed,
       );
     }
-
     if (!_wishlistLoaded) return const SizedBox.shrink();
 
     return ListView.builder(
+      controller: _panelListScrollController,
+      physics: const ClampingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       itemCount: _wishlistItems.length,
       itemBuilder: (_, index) {

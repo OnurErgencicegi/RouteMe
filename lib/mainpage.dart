@@ -19,10 +19,81 @@ const _textMuted = Color(0xFF9B9B9B);
 
 enum _Scope { myCity, turkey, otherCity }
 
-// city_id null veya <= 0 ise geçersiz sayılır.
-// ÖNEMLİ: globals.dart'taki detectCityIdFromLocation fonksiyonunda
-// şehir bulunamazsa "globalCityId = 1" yerine "globalCityId = null" set edilmeli!
 bool _isValidCityId(int? id) => id != null && id > 0;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Responsive Helper
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Ekran boyutuna göre responsive değerler üretir.
+/// Tablet (≥600px), küçük telefon (<360px) ve normal telefon ayrımı yapılır.
+class _R {
+  final double screenW;
+  final double screenH;
+
+  const _R(this.screenW, this.screenH);
+
+  factory _R.of(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return _R(size.width, size.height);
+  }
+
+  bool get isTablet => screenW >= 600;
+  bool get isSmallPhone => screenW < 360;
+
+  /// Ekran genişliğinin [fraction] oranı kadar — min/max arasında klamp.
+  double w(double fraction, {double min = 0, double max = double.infinity}) =>
+      (screenW * fraction).clamp(min, max);
+
+  double h(double fraction, {double min = 0, double max = double.infinity}) =>
+      (screenH * fraction).clamp(min, max);
+
+  // ── Typography ──────────────────────────────────────────────────────────────
+  double get fontAppTitle => isTablet ? 30 : (isSmallPhone ? 22 : 26);
+  double get fontSubtitle => isTablet ? 15 : (isSmallPhone ? 11 : 13);
+  double get fontSection => isTablet ? 18 : (isSmallPhone ? 14 : 16);
+  double get fontSectionSub => isTablet ? 14 : 12;
+  double get fontCard => isTablet ? 16 : (isSmallPhone ? 12 : 14);
+  double get fontSmall => isTablet ? 13 : (isSmallPhone ? 10 : 11);
+  double get fontPill => isTablet ? 14 : 12;
+  double get fontLeaderNick => isTablet ? 17 : 15;
+  double get fontLeaderCount => isTablet ? 15 : 13;
+
+  // ── Spacing ──────────────────────────────────────────────────────────────────
+  double get hPad => isTablet ? 28 : (isSmallPhone ? 14 : 20);
+  double get sectionGap => isTablet ? 40 : 32;
+  double get cardGap => isTablet ? 18 : (isSmallPhone ? 10 : 14);
+
+  // ── AppBar ───────────────────────────────────────────────────────────────────
+  double get appBarExpandedHeight =>
+      isTablet ? 160 : (isSmallPhone ? 120 : 130);
+  EdgeInsets get appBarPadding => isTablet
+      ? const EdgeInsets.fromLTRB(28, 10, 28, 20)
+      : (isSmallPhone
+          ? const EdgeInsets.fromLTRB(16, 6, 16, 12)
+          : const EdgeInsets.fromLTRB(22, 8, 22, 16));
+
+  // ── Route Cards ──────────────────────────────────────────────────────────────
+  /// Yatay listedeki rota kartı genişliği; ekrana göre max 2 kart görünmeli.
+  double get routeCardWidth =>
+      isTablet ? w(0.26, min: 180, max: 260) : w(0.44, min: 145, max: 200);
+  double get routeCardHeight =>
+      isTablet ? h(0.20, min: 150, max: 200) : h(0.18, min: 130, max: 160);
+
+  // ── Coord Cards ──────────────────────────────────────────────────────────────
+  double get coordCardWidth =>
+      isTablet ? w(0.27, min: 200, max: 280) : w(0.46, min: 160, max: 210);
+  double get coordCardHeight =>
+      isTablet ? h(0.26, min: 200, max: 280) : h(0.26, min: 200, max: 240);
+
+  // ── Avatar ───────────────────────────────────────────────────────────────────
+  double get avatarRadius => isTablet ? 28 : 23;
+  double get medalIconSize => isTablet ? 30 : 26;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MainPage
+// ─────────────────────────────────────────────────────────────────────────────
 
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
@@ -34,12 +105,9 @@ class MainPage extends StatefulWidget {
 class _MainPageState extends State<MainPage> {
   final ApiProvider _api = ApiProvider();
 
-  // Varsayılan her zaman Türkiye.
-  // "Şehrim" ancak: izin VE geçerli globalCityId (>0) varsa aktif olur.
   _Scope _scope = _Scope.turkey;
   int? _selectedCityId;
   String _selectedCityName = '';
-
   bool _locationPermissionGranted = false;
 
   bool _isLoading = true;
@@ -59,11 +127,9 @@ class _MainPageState extends State<MainPage> {
     if (mounted) {
       setState(() {
         _locationPermissionGranted = granted;
-        // Şehrim: izin VAR ve geçerli bir city_id tespit edilmiş (null değil, > 0)
         if (granted && _isValidCityId(globalCityId)) {
           _scope = _Scope.myCity;
         } else {
-          // İzin yok VEYA city tespit başarısız → Türkiye (city_id=null)
           _scope = _Scope.turkey;
         }
       });
@@ -111,7 +177,7 @@ class _MainPageState extends State<MainPage> {
         }
       } else if (status == LocationPermission.deniedForever) {
         _showSnackbar(
-          'Konum izni kalıcı olarak reddedildi. Uygulama ayarlarından izin verebilirsiniz.',
+          'Konum izni kalıcı olarak reddedildi.',
           actionLabel: 'Ayarlar',
           onAction: () => Geolocator.openAppSettings(),
         );
@@ -142,16 +208,15 @@ class _MainPageState extends State<MainPage> {
     );
   }
 
-  // "Şehrim" pill'i ancak izin VE geçerli city_id varsa aktif
   bool get _myCityEnabled =>
       _locationPermissionGranted && _isValidCityId(globalCityId);
 
   int? get _activeCityId {
     switch (_scope) {
       case _Scope.myCity:
-        return globalCityId; // buraya gelindiyse geçerli olduğu garanti
+        return globalCityId;
       case _Scope.turkey:
-        return null; // city_id yok → backend tüm Türkiye'yi döner
+        return null;
       case _Scope.otherCity:
         return _selectedCityId;
     }
@@ -286,6 +351,8 @@ class _MainPageState extends State<MainPage> {
 
   @override
   Widget build(BuildContext context) {
+    final r = _R.of(context);
+
     return Scaffold(
       backgroundColor: _bg,
       body: RefreshIndicator(
@@ -294,7 +361,7 @@ class _MainPageState extends State<MainPage> {
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
-            _buildAppBar(),
+            _buildAppBar(r),
             if (_isLoading)
               const SliverFillRemaining(
                 child: Center(child: CircularProgressIndicator(color: _teal)),
@@ -302,47 +369,61 @@ class _MainPageState extends State<MainPage> {
             else
               SliverList(
                 delegate: SliverChildListDelegate([
-                  const SizedBox(height: 24),
+                  SizedBox(height: r.isTablet ? 28 : 24),
                   _SectionHeader(
                     title: '$_scopeLabel\'deki Son Rotalar',
                     icon: Icons.route_rounded,
+                    r: r,
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: r.isTablet ? 18 : 14),
                   _RecentRoutesRow(
-                      routes: _recentRoutes, onTap: _openRouteOnMap),
-                  const SizedBox(height: 32),
+                    routes: _recentRoutes,
+                    onTap: _openRouteOnMap,
+                    r: r,
+                  ),
+                  SizedBox(height: r.sectionGap),
                   _SectionHeader(
                     title: 'Tüm Zamanların En Çok Ziyaret Edilenleri',
                     icon: Icons.emoji_events_rounded,
                     subtitle: 'En fazla ziyaretten en aza',
+                    r: r,
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: r.isTablet ? 18 : 14),
                   _HorizontalCoordsRow(
-                      coords: _topCoords, onTap: _openCoordOnMap),
-                  const SizedBox(height: 32),
+                    coords: _topCoords,
+                    onTap: _openCoordOnMap,
+                    r: r,
+                  ),
+                  SizedBox(height: r.sectionGap),
                   _SectionHeader(
                     title: 'Şu Sıralar Popüler',
                     icon: Icons.local_fire_department_rounded,
                     subtitle: 'Son 1 haftada en çok ziyaret edilenler',
+                    r: r,
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: r.isTablet ? 18 : 14),
                   _HorizontalCoordsRow(
                     coords: _topCoordsRecent,
                     onTap: _openCoordOnMap,
                     accentColor: const Color(0xFFFF6B35),
+                    r: r,
                   ),
-                  const SizedBox(height: 32),
+                  SizedBox(height: r.sectionGap),
                   _SectionHeader(
                     title: 'En Çok Gezenler',
                     icon: Icons.military_tech_rounded,
                     subtitle: _scope == _Scope.turkey
                         ? 'Türkiye geneli sıralama'
                         : '$_scopeLabel sıralaması',
+                    r: r,
                   ),
-                  const SizedBox(height: 14),
+                  SizedBox(height: r.isTablet ? 18 : 14),
                   _LeaderboardList(
-                      users: _leaderboard, onTap: _openUserProfile),
-                  const SizedBox(height: 36),
+                    users: _leaderboard,
+                    onTap: _openUserProfile,
+                    r: r,
+                  ),
+                  SizedBox(height: r.isTablet ? 48 : 36),
                 ]),
               ),
           ],
@@ -351,9 +432,9 @@ class _MainPageState extends State<MainPage> {
     );
   }
 
-  SliverAppBar _buildAppBar() {
+  SliverAppBar _buildAppBar(_R r) {
     return SliverAppBar(
-      expandedHeight: 130,
+      expandedHeight: r.appBarExpandedHeight,
       floating: true,
       snap: true,
       pinned: false,
@@ -370,16 +451,16 @@ class _MainPageState extends State<MainPage> {
           ),
           child: SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 16),
+              padding: r.appBarPadding,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  const Text(
+                  Text(
                     'RouteApp',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: 26,
+                      fontSize: r.fontAppTitle,
                       fontWeight: FontWeight.w900,
                       letterSpacing: -0.8,
                     ),
@@ -389,12 +470,13 @@ class _MainPageState extends State<MainPage> {
                     'Keşfet · Gez · Paylaş',
                     style: TextStyle(
                       color: Colors.white.withOpacity(0.82),
-                      fontSize: 13,
+                      fontSize: r.fontSubtitle,
                       fontWeight: FontWeight.w400,
                       letterSpacing: 0.2,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: r.isTablet ? 16 : 12),
+                  // Tablet'te pill'ler daha büyük
                   Row(
                     children: [
                       _ScopePill(
@@ -405,15 +487,17 @@ class _MainPageState extends State<MainPage> {
                         active: _scope == _Scope.myCity,
                         onTap: () => _onScopeTap(_Scope.myCity),
                         disabled: !_myCityEnabled,
+                        r: r,
                       ),
-                      const SizedBox(width: 8),
+                      SizedBox(width: r.isTablet ? 10 : 8),
                       _ScopePill(
                         label: 'Türkiye',
                         icon: Icons.public_rounded,
                         active: _scope == _Scope.turkey,
                         onTap: () => _onScopeTap(_Scope.turkey),
+                        r: r,
                       ),
-                      const SizedBox(width: 8),
+                      SizedBox(width: r.isTablet ? 10 : 8),
                       _ScopePill(
                         label: _scope == _Scope.otherCity &&
                                 _selectedCityName.isNotEmpty
@@ -423,6 +507,7 @@ class _MainPageState extends State<MainPage> {
                         active: _scope == _Scope.otherCity,
                         onTap: () => _onScopeTap(_Scope.otherCity),
                         showChevron: true,
+                        r: r,
                       ),
                     ],
                   ),
@@ -447,12 +532,14 @@ class _ScopePill extends StatelessWidget {
   final VoidCallback onTap;
   final bool showChevron;
   final bool disabled;
+  final _R r;
 
   const _ScopePill({
     required this.label,
     required this.icon,
     required this.active,
     required this.onTap,
+    required this.r,
     this.showChevron = false,
     this.disabled = false,
   });
@@ -467,11 +554,15 @@ class _ScopePill extends StatelessWidget {
       return Colors.white;
     }
 
+    final hPad = r.isTablet ? 16.0 : 12.0;
+    final vPad = r.isTablet ? 8.0 : 6.0;
+    final iconSize = r.isTablet ? 15.0 : 13.0;
+
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
         decoration: BoxDecoration(
           color: effectiveActive
               ? Colors.white
@@ -491,22 +582,26 @@ class _ScopePill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 13, color: fgColor()),
+            Icon(icon, size: iconSize, color: fgColor()),
             const SizedBox(width: 5),
-            Text(label,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: fgColor())),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: r.fontPill,
+                fontWeight: FontWeight.w700,
+                color: fgColor(),
+              ),
+            ),
             if (showChevron) ...[
               const SizedBox(width: 2),
               Icon(Icons.keyboard_arrow_down_rounded,
-                  size: 14, color: fgColor()),
+                  size: r.isTablet ? 16 : 14, color: fgColor()),
             ],
             if (disabled) ...[
               const SizedBox(width: 3),
               Icon(Icons.lock_rounded,
-                  size: 10, color: Colors.white.withOpacity(0.28)),
+                  size: r.isTablet ? 12 : 10,
+                  color: Colors.white.withOpacity(0.28)),
             ],
           ],
         ),
@@ -544,107 +639,124 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.6,
-      minChildSize: 0.4,
-      maxChildSize: 0.9,
-      expand: false,
-      builder: (_, scrollController) => Container(
-        decoration: const BoxDecoration(
-          color: _bg,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: Column(
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: _textMuted.withOpacity(0.3),
-                borderRadius: BorderRadius.circular(2),
-              ),
+    final r = _R.of(context);
+    // Tablet'te sheet daha dar ve ortada görünsün
+    final sheetWidth = r.isTablet ? r.w(0.55, max: 480) : double.infinity;
+
+    return Center(
+      child: SizedBox(
+        width: sheetWidth,
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.6,
+          minChildSize: 0.4,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (_, scrollController) => Container(
+            decoration: const BoxDecoration(
+              color: _bg,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             ),
-            const SizedBox(height: 16),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Şehir Seç',
-                    style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: _textPrimary,
-                        letterSpacing: -0.4)),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: TextField(
-                autofocus: true,
-                onChanged: (v) => setState(() => _query = v),
-                decoration: InputDecoration(
-                  hintText: 'Şehir ara...',
-                  hintStyle: const TextStyle(color: _textMuted, fontSize: 14),
-                  prefixIcon: const Icon(Icons.search_rounded,
-                      color: _textMuted, size: 20),
-                  filled: true,
-                  fillColor: _cardBg,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: BorderSide.none,
+            child: Column(
+              children: [
+                const SizedBox(height: 12),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _textMuted.withOpacity(0.3),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: widget.cities.isEmpty
-                  ? const Center(child: CircularProgressIndicator(color: _teal))
-                  : ListView.builder(
-                      controller: scrollController,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: _filtered.length,
-                      itemBuilder: (_, i) {
-                        final city = _filtered[i];
-                        final id = city['id'] as int;
-                        final name = city['name'] as String;
-                        final isSelected = id == widget.selectedId;
-                        return ListTile(
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                          leading: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: isSelected ? _tealLight : _cardBg,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Icon(Icons.location_city_rounded,
-                                color: isSelected ? _teal : _textMuted,
-                                size: 18),
-                          ),
-                          title: Text(name,
-                              style: TextStyle(
+                const SizedBox(height: 16),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: r.hPad),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Şehir Seç',
+                      style: TextStyle(
+                        fontSize: r.isTablet ? 22 : 18,
+                        fontWeight: FontWeight.w800,
+                        color: _textPrimary,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: r.hPad),
+                  child: TextField(
+                    autofocus: true,
+                    onChanged: (v) => setState(() => _query = v),
+                    decoration: InputDecoration(
+                      hintText: 'Şehir ara...',
+                      hintStyle:
+                          TextStyle(color: _textMuted, fontSize: r.fontCard),
+                      prefixIcon: Icon(Icons.search_rounded,
+                          color: _textMuted, size: r.isTablet ? 22 : 20),
+                      filled: true,
+                      fillColor: _cardBg,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: widget.cities.isEmpty
+                      ? const Center(
+                          child: CircularProgressIndicator(color: _teal))
+                      : ListView.builder(
+                          controller: scrollController,
+                          padding: EdgeInsets.symmetric(horizontal: r.hPad - 4),
+                          itemCount: _filtered.length,
+                          itemBuilder: (_, i) {
+                            final city = _filtered[i];
+                            final id = city['id'] as int;
+                            final name = city['name'] as String;
+                            final isSelected = id == widget.selectedId;
+                            return ListTile(
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12)),
+                              leading: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: isSelected ? _tealLight : _cardBg,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(Icons.location_city_rounded,
+                                    color: isSelected ? _teal : _textMuted,
+                                    size: r.isTablet ? 22 : 18),
+                              ),
+                              title: Text(
+                                name,
+                                style: TextStyle(
                                   fontWeight: isSelected
                                       ? FontWeight.w800
                                       : FontWeight.w500,
                                   color: isSelected ? _teal : _textPrimary,
-                                  fontSize: 15)),
-                          trailing: isSelected
-                              ? const Icon(Icons.check_circle_rounded,
-                                  color: _teal, size: 20)
-                              : null,
-                          onTap: () {
-                            Navigator.pop(context);
-                            widget.onSelect(id, name);
+                                  fontSize: r.isTablet ? 17 : 15,
+                                ),
+                              ),
+                              trailing: isSelected
+                                  ? Icon(Icons.check_circle_rounded,
+                                      color: _teal, size: r.isTablet ? 24 : 20)
+                                  : null,
+                              onTap: () {
+                                Navigator.pop(context);
+                                widget.onSelect(id, name);
+                              },
+                            );
                           },
-                        );
-                      },
-                    ),
+                        ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -659,45 +771,59 @@ class _SectionHeader extends StatelessWidget {
   final String title;
   final IconData icon;
   final String? subtitle;
+  final _R r;
 
-  const _SectionHeader(
-      {required this.title, required this.icon, this.subtitle});
+  const _SectionHeader({
+    required this.title,
+    required this.icon,
+    required this.r,
+    this.subtitle,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      padding: EdgeInsets.symmetric(horizontal: r.hPad),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(9),
+            padding: EdgeInsets.all(r.isTablet ? 11 : 9),
             decoration: BoxDecoration(
-                color: _tealLight, borderRadius: BorderRadius.circular(12)),
-            child: Icon(icon, color: _teal, size: 18),
+              color: _tealLight,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: _teal, size: r.isTablet ? 22 : 18),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: r.isTablet ? 14 : 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: _textPrimary,
-                        letterSpacing: -0.3)),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: r.fontSection,
+                    fontWeight: FontWeight.w800,
+                    color: _textPrimary,
+                    letterSpacing: -0.3,
+                  ),
+                ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
-                  Text(subtitle!,
-                      style: const TextStyle(
-                          fontSize: 12,
-                          color: _textMuted,
-                          fontWeight: FontWeight.w400)),
+                  Text(
+                    subtitle!,
+                    style: TextStyle(
+                      fontSize: r.fontSectionSub,
+                      color: _textMuted,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
                 ],
               ],
             ),
           ),
-          const Icon(Icons.chevron_right_rounded, color: _textMuted, size: 22),
+          Icon(Icons.chevron_right_rounded,
+              color: _textMuted, size: r.isTablet ? 26 : 22),
         ],
       ),
     );
@@ -711,8 +837,13 @@ class _SectionHeader extends StatelessWidget {
 class _RecentRoutesRow extends StatelessWidget {
   final List<Map<String, dynamic>> routes;
   final void Function(int routeId) onTap;
+  final _R r;
 
-  const _RecentRoutesRow({required this.routes, required this.onTap});
+  const _RecentRoutesRow({
+    required this.routes,
+    required this.onTap,
+    required this.r,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -720,12 +851,12 @@ class _RecentRoutesRow extends StatelessWidget {
       return const _EmptyState(message: 'Bu şehirde henüz rota oluşturulmamış');
     }
     return SizedBox(
-      height: 148,
+      height: r.routeCardHeight,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.symmetric(horizontal: r.hPad),
         itemCount: routes.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        separatorBuilder: (_, __) => SizedBox(width: r.cardGap),
         itemBuilder: (_, i) => _RouteCard(
           route: routes[i],
           index: i,
@@ -733,6 +864,7 @@ class _RecentRoutesRow extends StatelessWidget {
             final id = routes[i]['id'] as int?;
             if (id != null) onTap(id);
           },
+          r: r,
         ),
       ),
     );
@@ -743,9 +875,14 @@ class _RouteCard extends StatelessWidget {
   final Map<String, dynamic> route;
   final int index;
   final VoidCallback onTap;
+  final _R r;
 
-  const _RouteCard(
-      {required this.route, required this.index, required this.onTap});
+  const _RouteCard({
+    required this.route,
+    required this.index,
+    required this.onTap,
+    required this.r,
+  });
 
   static const _gradients = [
     [Color(0xFF2BAE9A), Color(0xFF1E8C7E)],
@@ -764,7 +901,7 @@ class _RouteCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 175,
+        width: r.routeCardWidth,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(18),
           boxShadow: [
@@ -804,38 +941,45 @@ class _RouteCard extends StatelessWidget {
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.all(r.isTablet ? 20 : 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(7),
+                    padding: EdgeInsets.all(r.isTablet ? 9 : 7),
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.22),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.route_rounded,
-                        color: Colors.white, size: 18),
+                    child: Icon(Icons.route_rounded,
+                        color: Colors.white, size: r.isTablet ? 22 : 18),
                   ),
                   const Spacer(),
-                  Text(name,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
-                          height: 1.25),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 8),
+                  Text(
+                    name,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: r.fontCard,
+                      height: 1.25,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  SizedBox(height: r.isTablet ? 10 : 8),
                   Row(children: [
                     Icon(Icons.map_rounded,
-                        color: Colors.white.withOpacity(0.72), size: 11),
+                        color: Colors.white.withOpacity(0.72),
+                        size: r.isTablet ? 13 : 11),
                     const SizedBox(width: 4),
-                    Text('Haritada Gör',
-                        style: TextStyle(
-                            color: Colors.white.withOpacity(0.72),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600)),
+                    Text(
+                      'Haritada Gör',
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.72),
+                        fontSize: r.fontSmall,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ]),
                 ],
               ),
@@ -855,9 +999,10 @@ class _RouteGradientBg extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
-              colors: colors,
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight),
+            colors: colors,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
         ),
       );
 }
@@ -870,25 +1015,31 @@ class _HorizontalCoordsRow extends StatelessWidget {
   final List<Map<String, dynamic>> coords;
   final void Function(Map<String, dynamic>) onTap;
   final Color accentColor;
+  final _R r;
 
-  const _HorizontalCoordsRow(
-      {required this.coords, required this.onTap, this.accentColor = _teal});
+  const _HorizontalCoordsRow({
+    required this.coords,
+    required this.onTap,
+    required this.r,
+    this.accentColor = _teal,
+  });
 
   @override
   Widget build(BuildContext context) {
     if (coords.isEmpty) return const _EmptyState(message: 'Henüz veri yok');
     return SizedBox(
-      height: 220,
+      height: r.coordCardHeight,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.symmetric(horizontal: r.hPad),
         itemCount: coords.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 14),
+        separatorBuilder: (_, __) => SizedBox(width: r.cardGap),
         itemBuilder: (_, i) => _HorizontalCoordCard(
           coord: coords[i],
           rank: i + 1,
           accentColor: accentColor,
           onTap: () => onTap(coords[i]),
+          r: r,
         ),
       ),
     );
@@ -900,12 +1051,15 @@ class _HorizontalCoordCard extends StatelessWidget {
   final int rank;
   final Color accentColor;
   final VoidCallback onTap;
+  final _R r;
 
-  const _HorizontalCoordCard(
-      {required this.coord,
-      required this.rank,
-      required this.accentColor,
-      required this.onTap});
+  const _HorizontalCoordCard({
+    required this.coord,
+    required this.rank,
+    required this.accentColor,
+    required this.onTap,
+    required this.r,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -917,14 +1071,15 @@ class _HorizontalCoordCard extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 190,
+        width: r.coordCardWidth,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withOpacity(0.14),
-                blurRadius: 16,
-                offset: const Offset(0, 5))
+              color: Colors.black.withOpacity(0.14),
+              blurRadius: 16,
+              offset: const Offset(0, 5),
+            )
           ],
         ),
         child: ClipRRect(
@@ -951,57 +1106,70 @@ class _HorizontalCoordCard extends StatelessWidget {
               ),
             ),
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: 12,
+              left: r.isTablet ? 16 : 12,
+              right: r.isTablet ? 16 : 12,
+              bottom: r.isTablet ? 16 : 12,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(name,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                          height: 1.2),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis),
-                  const SizedBox(height: 6),
+                  Text(
+                    name,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: r.fontCard,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      height: 1.2,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  SizedBox(height: r.isTablet ? 8 : 6),
                   Row(children: [
-                    const Icon(Icons.people_alt_rounded,
-                        color: Colors.white70, size: 12),
+                    Icon(Icons.people_alt_rounded,
+                        color: Colors.white70, size: r.isTablet ? 14 : 12),
                     const SizedBox(width: 4),
-                    Text('$visitCount ziyaret',
-                        style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500)),
+                    Text(
+                      '$visitCount ziyaret',
+                      style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: r.fontSmall,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(8)),
-                      child:
-                          const Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.map_rounded, color: Colors.white, size: 11),
-                        SizedBox(width: 3),
-                        Text('Aç',
+                        color: Colors.white.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.map_rounded,
+                              color: Colors.white, size: r.isTablet ? 13 : 11),
+                          const SizedBox(width: 3),
+                          Text(
+                            'Aç',
                             style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700)),
-                      ]),
+                              color: Colors.white,
+                              fontSize: r.fontSmall,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ]),
                 ],
               ),
             ),
             Positioned(
-              top: 10,
-              left: 10,
+              top: r.isTablet ? 12 : 10,
+              left: r.isTablet ? 12 : 10,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                 decoration: BoxDecoration(
@@ -1012,15 +1180,18 @@ class _HorizontalCoordCard extends StatelessWidget {
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (rank <= 3) ...[
-                    const Icon(Icons.star_rounded,
-                        color: Colors.white, size: 11),
+                    Icon(Icons.star_rounded,
+                        color: Colors.white, size: r.isTablet ? 13 : 11),
                     const SizedBox(width: 3),
                   ],
-                  Text('#$rank',
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 11)),
+                  Text(
+                    '#$rank',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: r.isTablet ? 13 : 11,
+                    ),
+                  ),
                 ]),
               ),
             ),
@@ -1039,12 +1210,14 @@ class _CoordPlaceholder extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
-              colors: [color, color.withOpacity(0.7)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight),
+            colors: [color, color.withOpacity(0.7)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
         ),
         child: const Center(
-            child: Icon(Icons.place_rounded, color: Colors.white30, size: 48)),
+          child: Icon(Icons.place_rounded, color: Colors.white30, size: 48),
+        ),
       );
 }
 
@@ -1055,22 +1228,28 @@ class _CoordPlaceholder extends StatelessWidget {
 class _LeaderboardList extends StatelessWidget {
   final List<Map<String, dynamic>> users;
   final void Function(String nickName) onTap;
+  final _R r;
 
-  const _LeaderboardList({required this.users, required this.onTap});
+  const _LeaderboardList({
+    required this.users,
+    required this.onTap,
+    required this.r,
+  });
 
   @override
   Widget build(BuildContext context) {
     if (users.isEmpty) return const _EmptyState(message: 'Henüz veri yok');
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
+      margin: EdgeInsets.symmetric(horizontal: r.hPad),
       decoration: BoxDecoration(
         color: _cardBg,
         borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(0.07),
-              blurRadius: 18,
-              offset: const Offset(0, 4))
+            color: Colors.black.withOpacity(0.07),
+            blurRadius: 18,
+            offset: const Offset(0, 4),
+          )
         ],
       ),
       child: ClipRRect(
@@ -1082,14 +1261,16 @@ class _LeaderboardList extends StatelessWidget {
                 rank: i + 1,
                 user: users[i],
                 onTap: () => onTap(users[i]['nick_name'] as String? ?? ''),
+                r: r,
               ),
               if (i < users.length - 1)
                 const Divider(
-                    height: 1,
-                    thickness: 1,
-                    indent: 72,
-                    endIndent: 20,
-                    color: Color(0xFFF0EEE9)),
+                  height: 1,
+                  thickness: 1,
+                  indent: 72,
+                  endIndent: 20,
+                  color: Color(0xFFF0EEE9),
+                ),
             ],
           ],
         ),
@@ -1102,9 +1283,14 @@ class _LeaderboardTile extends StatelessWidget {
   final int rank;
   final Map<String, dynamic> user;
   final VoidCallback onTap;
+  final _R r;
 
-  const _LeaderboardTile(
-      {required this.rank, required this.user, required this.onTap});
+  const _LeaderboardTile({
+    required this.rank,
+    required this.user,
+    required this.onTap,
+    required this.r,
+  });
 
   Color get _medalColor {
     switch (rank) {
@@ -1138,54 +1324,73 @@ class _LeaderboardTile extends StatelessWidget {
     final pfp = user['pfp_image_url'] as String? ?? '';
     final visitCount = user['visit_count'] as int? ?? 0;
 
+    final vPad = r.isTablet ? 18.0 : 14.0;
+    final hPad = r.isTablet ? 20.0 : 16.0;
+
     return InkWell(
       onTap: onTap,
       splashColor: _tealLight,
       highlightColor: _tealLight.withOpacity(0.5),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
         child: Row(children: [
           SizedBox(
-            width: 32,
+            width: r.isTablet ? 38 : 32,
             child: rank <= 3
-                ? Icon(_medalIcon, color: _medalColor, size: 26)
-                : Text('$rank',
+                ? Icon(_medalIcon, color: _medalColor, size: r.medalIconSize)
+                : Text(
+                    '$rank',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        color: _textMuted,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15)),
+                    style: TextStyle(
+                      color: _textMuted,
+                      fontWeight: FontWeight.w800,
+                      fontSize: r.isTablet ? 17 : 15,
+                    ),
+                  ),
           ),
-          const SizedBox(width: 12),
+          SizedBox(width: r.isTablet ? 14 : 12),
           CircleAvatar(
-            radius: 23,
+            radius: r.avatarRadius,
             backgroundColor: _tealLight,
             backgroundImage: pfp.isNotEmpty ? NetworkImage(pfp) : null,
             child: pfp.isEmpty
-                ? const Icon(Icons.person_rounded, color: _teal, size: 22)
+                ? Icon(Icons.person_rounded,
+                    color: _teal, size: r.isTablet ? 26 : 22)
                 : null,
           ),
-          const SizedBox(width: 14),
+          SizedBox(width: r.isTablet ? 16 : 14),
           Expanded(
             child: Text(
               nick.isNotEmpty ? nick : 'Kullanıcı',
-              style: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                  color: _textPrimary),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: r.fontLeaderNick,
+                color: _textPrimary,
+              ),
               overflow: TextOverflow.ellipsis,
             ),
           ),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            padding: EdgeInsets.symmetric(
+              horizontal: r.isTablet ? 14 : 11,
+              vertical: r.isTablet ? 8 : 6,
+            ),
             decoration: BoxDecoration(
-                color: _tealLight, borderRadius: BorderRadius.circular(14)),
+              color: _tealLight,
+              borderRadius: BorderRadius.circular(14),
+            ),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.location_on_rounded, color: _teal, size: 13),
+              Icon(Icons.location_on_rounded,
+                  color: _teal, size: r.isTablet ? 16 : 13),
               const SizedBox(width: 4),
-              Text('$visitCount',
-                  style: const TextStyle(
-                      color: _teal, fontWeight: FontWeight.w800, fontSize: 13)),
+              Text(
+                '$visitCount',
+                style: TextStyle(
+                  color: _teal,
+                  fontWeight: FontWeight.w800,
+                  fontSize: r.fontLeaderCount,
+                ),
+              ),
             ]),
           ),
         ]),
@@ -1206,9 +1411,11 @@ class _EmptyState extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
         child: Center(
-          child: Text(message,
-              style: const TextStyle(color: _textMuted, fontSize: 14),
-              textAlign: TextAlign.center),
+          child: Text(
+            message,
+            style: const TextStyle(color: _textMuted, fontSize: 14),
+            textAlign: TextAlign.center,
+          ),
         ),
       );
 }

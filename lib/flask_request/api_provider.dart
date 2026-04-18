@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'dart:io';
@@ -12,26 +13,60 @@ import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/comment_model.dart';
 import 'notification_model.dart';
 
+// ── Feed parse isolate fonksiyonları (top-level zorunlu) ─────────────────────
+// compute() Dart isolate'ında çalıştırır; UI thread bloke olmaz.
+List<ActivityModel> _parseActivityList(List<dynamic> json) => json
+    .map((e) {
+      try {
+        return ActivityModel.fromJson(e as Map<String, dynamic>);
+      } catch (_) {
+        return null;
+      }
+    })
+    .whereType<ActivityModel>()
+    .toList();
+
 class ApiProvider {
   static final ApiProvider _instance = ApiProvider._internal();
   factory ApiProvider() => _instance;
   ApiProvider._internal();
 
-  final String baseUrl =
-      dotenv.env['API_BASE_URL'] ?? 'http://192.168.50.44:5000';
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // TOKEN MUTEX
-  // Paralel istekler aynı anda refresh yapmaya çalışırsa
-  // "refresh_token_already_used" hatası oluşur.
-  // _refreshFuture ile sadece bir refresh aynı anda çalışır,
-  // diğerleri onu bekler.
-  // ─────────────────────────────────────────────────────────────────────────
+  // ── Base URL ───────────────────────────────────────────────────────────────
+  // Fallback olarak http:// içeren bir adres BIRAKMIYORUZ.
+  // Env eksikse uygulama debug'da hemen crash eder, production'a geçemez.
+  // Bu sayede şifresiz trafik riski ortadan kalkar.
+  final String baseUrl = () {
+    final url = dotenv.env['API_BASE_URL'];
+    assert(
+      url != null && url.isNotEmpty && url.startsWith('https://'),
+      'API_BASE_URL tanımlanmamış veya https:// ile başlamıyor. '
+      '.env dosyasını kontrol edin.',
+    );
+    return url!;
+  }();
 
   static Future<String>? _refreshFuture;
 
+  // ── Singleton HTTP client ──────────────────────────────────────────────────
+  // Tüm uygulama boyunca tek bir client kullanılır.
+  // TCP bağlantıları keep-alive ile yeniden kullanılır.
+  // Logout'ta _client.close() çağrılmalıdır.
+  static final http.Client _client = http.Client();
+
+  // ── Timeout sabitleri ──────────────────────────────────────────────────────
+  static const _defaultTimeout = Duration(seconds: 15);
+  static const _uploadTimeout = Duration(seconds: 45);
+
+  // ── Logout ────────────────────────────────────────────────────────────────
+  // Kullanıcı çıkış yaptığında Supabase oturumu + HTTP bağlantıları kapatılır.
+  static Future<void> logout() async {
+    await Supabase.instance.client.auth.signOut();
+    _client.close();
+    if (kDebugMode) debugPrint('⛔ Logout: client kapatıldı');
+  }
+
   // ===========================================================================
-  // 🔐 AUTH VE KAYIT İŞLEMLERİ
+  // 🔐 AUTH
   // ===========================================================================
 
   Future<Map<String, dynamic>> loginSmart({
@@ -39,26 +74,20 @@ class ApiProvider {
     required String password,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/login_smart');
-    debugPrint("➡️ [LOGIN SMART] Sending request to: $uri");
-
+    if (kDebugMode) debugPrint("➡️ [LOGIN SMART] $uri");
     try {
-      final response = await http.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({
-          'identifier': identifier,
-          'password': password,
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
-      } else {
-        final errorData = jsonDecode(response.body);
-        throw Exception(errorData['error'] ?? 'Giriş başarısız');
-      }
+      final response = await _client
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'identifier': identifier, 'password': password}),
+          )
+          .timeout(_defaultTimeout);
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      final errorData = jsonDecode(response.body);
+      throw Exception(errorData['error'] ?? 'Giriş başarısız');
     } catch (e) {
-      debugPrint("🛑 [LOGIN SMART] Error: $e");
+      if (kDebugMode) debugPrint("🛑 [LOGIN SMART] $e");
       rethrow;
     }
   }
@@ -70,18 +99,18 @@ class ApiProvider {
     required String birthDate,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/register_init');
-
-    final response = await http.post(
-      uri,
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'email': email,
-        'password': password,
-        'nickname': nickname,
-        'birth_date': birthDate,
-      }),
-    );
-
+    final response = await _client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': email,
+            'password': password,
+            'nickname': nickname,
+            'birth_date': birthDate,
+          }),
+        )
+        .timeout(_defaultTimeout);
     if (response.statusCode != 200) {
       final errorData = jsonDecode(response.body);
       throw Exception(errorData['error'] ?? 'Kayıt başlatılamadı');
@@ -91,17 +120,16 @@ class ApiProvider {
   Future<void> resendCode(String email) async {
     final url = Uri.parse('$baseUrl/auth/resend_code');
     try {
-      final response = await http.post(
-        url,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email}),
-      );
+      final response = await _client
+          .post(
+            url,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'email': email}),
+          )
+          .timeout(_defaultTimeout);
       final data = jsonDecode(response.body);
-      if (response.statusCode == 200) {
-        return;
-      } else {
-        throw Exception(data['error'] ?? "Bilinmeyen bir hata oluştu.");
-      }
+      if (response.statusCode == 200) return;
+      throw Exception(data['error'] ?? "Bilinmeyen bir hata oluştu.");
     } catch (e) {
       throw Exception("Bağlantı hatası: $e");
     }
@@ -114,28 +142,25 @@ class ApiProvider {
     required String birthDate,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/verify_email_code');
-
-    final response = await http.post(
-      uri,
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'email': email,
-        'code': code,
-        'nickname': nickname,
-        'birth_date': birthDate,
-      }),
-    );
-
-    if (response.statusCode == 200) {
-      return jsonDecode(response.body);
-    } else {
-      final errorData = jsonDecode(response.body);
-      throw Exception(errorData['error'] ?? 'Kod hatalı');
-    }
+    final response = await _client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'email': email,
+            'code': code,
+            'nickname': nickname,
+            'birth_date': birthDate,
+          }),
+        )
+        .timeout(_defaultTimeout);
+    if (response.statusCode == 200) return jsonDecode(response.body);
+    final errorData = jsonDecode(response.body);
+    throw Exception(errorData['error'] ?? 'Kod hatalı');
   }
 
   // ===========================================================================
-  // 🔔 NOTIFICATION ACTIONS
+  // 🔔 NOTIFICATIONS
   // ===========================================================================
 
   Future<NotificationsResponse?> getNotifications({
@@ -144,25 +169,21 @@ class ApiProvider {
     bool onlyUnread = false,
     String filterType = 'all',
   }) async {
-    final queryParams = {
+    final uri = Uri.parse('$baseUrl/notification/get_notifications')
+        .replace(queryParameters: {
       'limit': limit.toString(),
       'offset': offset.toString(),
       'only_unread': onlyUnread.toString(),
       'filter_type': filterType,
-    };
-
-    final uri = Uri.parse('$baseUrl/notification/get_notifications')
-        .replace(queryParameters: queryParams);
-
+    });
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return NotificationsResponse.fromJson(data);
+        return NotificationsResponse.fromJson(jsonDecode(response.body));
       }
       return null;
     } catch (e) {
-      debugPrint("🛑 [NOTIFICATIONS] Error: $e");
+      if (kDebugMode) debugPrint("🛑 [NOTIFICATIONS] $e");
       return null;
     }
   }
@@ -170,12 +191,11 @@ class ApiProvider {
   Future<bool> markNotificationsAsRead(List<String> notificationIds) async {
     final uri = Uri.parse('$baseUrl/notification/mark_as_read');
     try {
-      final response = await authorizedPost(uri, body: {
-        "notification_ids": notificationIds,
-      });
+      final response = await authorizedPost(uri,
+          body: {"notification_ids": notificationIds});
       return response.statusCode == 200;
     } catch (e) {
-      debugPrint("🛑 [NOTIFICATIONS] Mark as read error: $e");
+      if (kDebugMode) debugPrint("🛑 [NOTIFICATIONS] mark_as_read: $e");
       return false;
     }
   }
@@ -186,7 +206,7 @@ class ApiProvider {
       final response = await authorizedPost(uri);
       return response.statusCode == 200;
     } catch (e) {
-      debugPrint("🛑 [NOTIFICATIONS] Mark all as read error: $e");
+      if (kDebugMode) debugPrint("🛑 [NOTIFICATIONS] mark_all: $e");
       return false;
     }
   }
@@ -196,18 +216,29 @@ class ApiProvider {
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['unread_count'] as int;
+        return jsonDecode(response.body)['unread_count'] as int;
       }
       return 0;
     } catch (e) {
-      debugPrint("🛑 [NOTIFICATIONS] Unread count error: $e");
+      if (kDebugMode) debugPrint("🛑 [NOTIFICATIONS] unread_count: $e");
       return 0;
     }
   }
 
+  Future<bool> deleteNotification(String notificationId) async {
+    final uri = Uri.parse('$baseUrl/notification/delete_notification');
+    try {
+      final response =
+          await authorizedPost(uri, body: {"notification_id": notificationId});
+      return response.statusCode == 200;
+    } catch (e) {
+      if (kDebugMode) debugPrint("🛑 [NOTIFICATIONS] delete: $e");
+      return false;
+    }
+  }
+
   // ===========================================================================
-  // 🌍 SOCIAL ACTIONS (LIKE & COMMENT)
+  // 🌍 SOCIAL ACTIONS
   // ===========================================================================
 
   Future<void> toggleLike(int activityId) async {
@@ -220,7 +251,7 @@ class ApiProvider {
         throw Exception('Like toggle failed: ${response.statusCode}');
       }
     } catch (e) {
-      debugPrint("❌ [API] Bağlantı Hatası (Like): $e");
+      if (kDebugMode) debugPrint("❌ [LIKE] $e");
       rethrow;
     }
   }
@@ -231,20 +262,14 @@ class ApiProvider {
     String? parentId,
   }) async {
     final uri = Uri.parse('$baseUrl/add_comment');
-    final Map<String, dynamic> body = {
-      "activity_id": activityId,
-      "text": text,
-    };
-    if (parentId != null && parentId.isNotEmpty) {
-      body["parent_id"] = parentId;
-    }
+    final Map<String, dynamic> body = {"activity_id": activityId, "text": text};
+    if (parentId != null && parentId.isNotEmpty) body["parent_id"] = parentId;
     try {
       final response = await authorizedPost(uri, body: body);
       if (response.statusCode == 200 || response.statusCode == 201) {
         return jsonDecode(response.body);
-      } else {
-        throw Exception('Yorum eklenemedi: ${response.statusCode}');
       }
+      throw Exception('Yorum eklenemedi: ${response.statusCode}');
     } catch (e) {
       rethrow;
     }
@@ -261,13 +286,177 @@ class ApiProvider {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final List<dynamic> commentsList = data['comments'] ?? [];
-        return commentsList.map((json) => Comment.fromJson(json)).toList();
+        final List<dynamic> list = data['comments'] ?? [];
+        return list.map((j) => Comment.fromJson(j)).toList();
       }
       return null;
     } catch (e) {
-      debugPrint("🛑 [GET COMMENTS] Error: $e");
+      if (kDebugMode) debugPrint("🛑 [GET COMMENTS] $e");
       return null;
+    }
+  }
+
+  // ===========================================================================
+  // 💬 COORD COMMENTS
+  // ===========================================================================
+
+  Future<Map<String, dynamic>?> addCoordComment({
+    required int coordId,
+    required String text,
+    String commentType = 'coord_info',
+    int? parentId,
+  }) async {
+    final uri = Uri.parse('$baseUrl/coord_comments/add');
+    try {
+      final Map<String, dynamic> body = {
+        'coord_id': coordId,
+        'text': text,
+        'comment_type': commentType,
+      };
+      if (parentId != null) body['parent_id'] = parentId;
+      final response = await authorizedPost(uri, body: body);
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_COMMENTS] add: $e');
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getCoordComments({
+    required int coordId,
+    String commentType = 'coord_info',
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final uri =
+        Uri.parse('$baseUrl/coord_comments/$coordId').replace(queryParameters: {
+      'type': commentType,
+      'limit': limit.toString(),
+      'offset': offset.toString(),
+    });
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['comments'] ?? []);
+      }
+      return [];
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_COMMENTS] get: $e');
+      return [];
+    }
+  }
+
+  // ===========================================================================
+  // 📍 COORD INFO
+  // ===========================================================================
+
+  Future<Map<String, dynamic>?> getCoordInfo(int coordId) async {
+    final uri = Uri.parse('$baseUrl/coord_info/$coordId');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_INFO] get: $e');
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> submitCoordInfo({
+    required int coordId,
+    required String description,
+    List<File> photos = const [],
+  }) async {
+    final uri = Uri.parse('$baseUrl/coord_info/submit');
+    final token = await getToken();
+    try {
+      final request = http.MultipartRequest('POST', uri)
+        ..headers['Authorization'] = 'Bearer $token'
+        ..fields['coord_id'] = coordId.toString()
+        ..fields['description'] = description;
+
+      for (int i = 0; i < photos.length && i < 10; i++) {
+        final f = photos[i];
+        final mimeType = lookupMimeType(f.path) ?? 'image/jpeg';
+        request.files.add(await http.MultipartFile.fromPath(
+          'photos',
+          f.path,
+          contentType: MediaType.parse(mimeType),
+          filename: basename(f.path),
+        ));
+      }
+
+      final streamed = await _client.send(request).timeout(_uploadTimeout);
+      final response = await http.Response.fromStream(streamed);
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_INFO] submit: $e');
+      return null;
+    }
+  }
+
+  // ===========================================================================
+  // 📊 COORD STATUS
+  // ===========================================================================
+
+  Future<Map<String, dynamic>?> getCoordStatus(int coordId) async {
+    final uri = Uri.parse('$baseUrl/coord_status/$coordId');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_STATUS] $e');
+      return null;
+    }
+  }
+
+  // ===========================================================================
+  // 🏢 BUSINESS CLAIM
+  // ===========================================================================
+
+  Future<bool> submitBusinessClaim({
+    required int coordId,
+    required String fullName,
+    required String email,
+    required String phone,
+    required String businessName,
+    File? document,
+  }) async {
+    final uri = Uri.parse('$baseUrl/business_claim/submit');
+    final token = await getToken();
+    try {
+      final request = http.MultipartRequest('POST', uri)
+        ..headers['Authorization'] = 'Bearer $token'
+        ..fields['coord_id'] = coordId.toString()
+        ..fields['full_name'] = fullName
+        ..fields['email'] = email
+        ..fields['phone'] = phone
+        ..fields['business_name'] = businessName;
+
+      if (document != null) {
+        final mimeType = lookupMimeType(document.path) ?? 'application/pdf';
+        request.files.add(await http.MultipartFile.fromPath(
+          'document',
+          document.path,
+          contentType: MediaType.parse(mimeType),
+          filename: basename(document.path),
+        ));
+      }
+
+      final streamed = await _client.send(request).timeout(_uploadTimeout);
+      final response = await http.Response.fromStream(streamed);
+      return response.statusCode == 200 || response.statusCode == 201;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [BUSINESS_CLAIM] $e');
+      return false;
     }
   }
 
@@ -285,7 +474,7 @@ class ApiProvider {
       }
       return null;
     } catch (e) {
-      debugPrint("❌ [FOLLOW] Error: $e");
+      if (kDebugMode) debugPrint("❌ [FOLLOW] $e");
       return null;
     }
   }
@@ -298,20 +487,22 @@ class ApiProvider {
       if (response.statusCode == 200) return jsonDecode(response.body);
       return null;
     } catch (e) {
-      debugPrint("❌ [UNFOLLOW] Error: $e");
+      if (kDebugMode) debugPrint("❌ [UNFOLLOW] $e");
       return null;
     }
   }
 
-  Future<bool> deleteNotification(String notificationId) async {
-    final uri = Uri.parse('$baseUrl/notification/delete_notification');
+  Future<Map<String, dynamic>?> removeFollower(String followerUserId) async {
+    final uri = Uri.parse('$baseUrl/remove_follower');
     try {
       final response =
-          await authorizedPost(uri, body: {"notification_id": notificationId});
-      return response.statusCode == 200;
+          await authorizedPost(uri, body: {"follower_id": followerUserId});
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      if (kDebugMode) debugPrint("❌ [REMOVE_FOLLOWER] ${response.statusCode}");
+      return null;
     } catch (e) {
-      debugPrint("🛑 [NOTIFICATIONS] Delete error: $e");
-      return false;
+      if (kDebugMode) debugPrint("❌ [REMOVE_FOLLOWER] $e");
+      return null;
     }
   }
 
@@ -324,7 +515,7 @@ class ApiProvider {
       if (response.statusCode == 200) return jsonDecode(response.body);
       return null;
     } catch (e) {
-      debugPrint("❌ [ACCEPT] Error: $e");
+      if (kDebugMode) debugPrint("❌ [ACCEPT] $e");
       return null;
     }
   }
@@ -334,18 +525,17 @@ class ApiProvider {
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['follow_status'] ?? 'not_following';
+        return jsonDecode(response.body)['follow_status'] ?? 'not_following';
       }
       return 'not_following';
     } catch (e) {
-      debugPrint("❌ [CHECK] Error: $e");
+      if (kDebugMode) debugPrint("❌ [CHECK FOLLOW] $e");
       return 'not_following';
     }
   }
 
   // ===========================================================================
-  // 🌍 EXPLORE & HOME FEED & VISIT PROFILE
+  // 🌍 EXPLORE & HOME FEED
   // ===========================================================================
 
   Future<List<ActivityModel>> fetchExploreFeed(
@@ -355,18 +545,11 @@ class ApiProvider {
           Uri.parse('$baseUrl/explore_feed?limit=$limit&offset=$offset');
       final response = await authorizedGet(uri);
       final data = jsonDecode(response.body);
-      final activitiesJson = data['activities'] as List;
-      final activities = <ActivityModel>[];
-      for (var json in activitiesJson) {
-        try {
-          activities.add(ActivityModel.fromJson(json));
-        } catch (e) {
-          debugPrint('❌ [EXPLORE] parse: $e');
-        }
-      }
-      return activities;
+      final List<dynamic> json = data['activities'] ?? [];
+      // compute() → ayrı isolate'ta parse edilir, UI thread bloke olmaz
+      return await compute(_parseActivityList, json);
     } catch (e) {
-      debugPrint('❌ [EXPLORE] Error: $e');
+      if (kDebugMode) debugPrint('❌ [EXPLORE] $e');
       rethrow;
     }
   }
@@ -378,18 +561,10 @@ class ApiProvider {
       final response = await authorizedGet(uri);
       if (response.statusCode != 200) return [];
       final data = jsonDecode(response.body);
-      final activitiesJson = data['activities'] as List;
-      final activities = <ActivityModel>[];
-      for (var json in activitiesJson) {
-        try {
-          activities.add(ActivityModel.fromJson(json));
-        } catch (e) {
-          debugPrint('❌ [HOME] parse: $e');
-        }
-      }
-      return activities;
+      final List<dynamic> json = data['activities'] ?? [];
+      return await compute(_parseActivityList, json);
     } catch (e) {
-      debugPrint('❌ [HOME] Error: $e');
+      if (kDebugMode) debugPrint('❌ [HOME] $e');
       rethrow;
     }
   }
@@ -403,10 +578,9 @@ class ApiProvider {
         final data = jsonDecode(response.body);
         return ActivityModel.fromJson(data['activity'] as Map<String, dynamic>);
       }
-      throw Exception(
-          'fetchActivityById HTTP ${response.statusCode}: ${response.body}');
+      throw Exception('fetchActivityById ${response.statusCode}');
     } catch (e) {
-      debugPrint('❌ [ACTIVITY BY ID] Error: $e');
+      if (kDebugMode) debugPrint('❌ [ACTIVITY BY ID] $e');
       rethrow;
     }
   }
@@ -422,18 +596,10 @@ class ApiProvider {
       final response = await authorizedGet(uri);
       if (response.statusCode != 200) return [];
       final data = jsonDecode(response.body);
-      final activitiesJson = data['activities'] as List;
-      final activities = <ActivityModel>[];
-      for (var json in activitiesJson) {
-        try {
-          activities.add(ActivityModel.fromJson(json));
-        } catch (e) {
-          debugPrint('❌ [LOCATION] parse: $e');
-        }
-      }
-      return activities;
+      final List<dynamic> json = data['activities'] ?? [];
+      return await compute(_parseActivityList, json);
     } catch (e) {
-      debugPrint('❌ [LOCATION] Error: $e');
+      if (kDebugMode) debugPrint('❌ [LOCATION] $e');
       rethrow;
     }
   }
@@ -445,7 +611,7 @@ class ApiProvider {
       if (response.statusCode == 200) return jsonDecode(response.body);
       return null;
     } catch (e) {
-      debugPrint("🛑 [VISIT PROFILE] Error: $e");
+      if (kDebugMode) debugPrint("🛑 [VISIT PROFILE] $e");
       return null;
     }
   }
@@ -454,21 +620,15 @@ class ApiProvider {
   // 🏠 MAINPAGE
   // ===========================================================================
 
-  /// Ana sayfa verisi: şehirdeki son rotalar, en popüler yerler, leaderboard.
-  /// [cityId] null geçilirse backend tüm Türkiye genelinde döner.
   Future<Map<String, dynamic>?> fetchMainpageData({int? cityId}) async {
     String url = '$baseUrl/mainpage_data';
     if (cityId != null) url += '?city_id=$cityId';
-
-    final uri = Uri.parse(url);
     try {
-      final response = await authorizedGet(uri);
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
-      }
+      final response = await authorizedGet(Uri.parse(url));
+      if (response.statusCode == 200) return jsonDecode(response.body);
       return null;
     } catch (e) {
-      debugPrint('❌ [MAINPAGE] fetchMainpageData error: $e');
+      if (kDebugMode) debugPrint('❌ [MAINPAGE] $e');
       return null;
     }
   }
@@ -482,12 +642,11 @@ class ApiProvider {
     try {
       final response = await authorizedPost(uri, body: {'coord_id': coordId});
       if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
-        return data['wishlisted'] as bool;
+        return jsonDecode(response.body)['wishlisted'] as bool;
       }
       return null;
     } catch (e) {
-      debugPrint('❌ [WISHLIST] toggle error: $e');
+      if (kDebugMode) debugPrint('❌ [WISHLIST] toggle: $e');
       return null;
     }
   }
@@ -497,12 +656,11 @@ class ApiProvider {
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['wishlisted'] as bool? ?? false;
+        return jsonDecode(response.body)['wishlisted'] as bool? ?? false;
       }
       return false;
     } catch (e) {
-      debugPrint('❌ [WISHLIST] check error: $e');
+      if (kDebugMode) debugPrint('❌ [WISHLIST] check: $e');
       return false;
     }
   }
@@ -514,12 +672,12 @@ class ApiProvider {
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return List<Map<String, dynamic>>.from(data['wishlist'] ?? []);
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['wishlist'] ?? []);
       }
       return [];
     } catch (e) {
-      debugPrint('❌ [WISHLIST] my_list error: $e');
+      if (kDebugMode) debugPrint('❌ [WISHLIST] my_list: $e');
       return [];
     }
   }
@@ -527,18 +685,15 @@ class ApiProvider {
   Future<Set<int>> fetchWishlistCoordIds({int? cityId}) async {
     String url = '$baseUrl/wishlist/coord_ids';
     if (cityId != null) url += '?city_id=$cityId';
-
-    final uri = Uri.parse(url);
     try {
-      final response = await authorizedGet(uri);
+      final response = await authorizedGet(Uri.parse(url));
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final list = data['coord_ids'] as List? ?? [];
+        final list = jsonDecode(response.body)['coord_ids'] as List? ?? [];
         return list.map((e) => (e as num).toInt()).toSet();
       }
       return {};
     } catch (e) {
-      debugPrint('❌ [WISHLIST] fetchWishlistCoordIds error: $e');
+      if (kDebugMode) debugPrint('❌ [WISHLIST] coord_ids: $e');
       return {};
     }
   }
@@ -596,22 +751,20 @@ class ApiProvider {
     if (postCaption != null && postCaption.trim().isNotEmpty) {
       request.fields["post_caption"] = postCaption.trim();
     }
-
     if (postImage != null) {
-      final fileName = basename(postImage.path);
       final mimeType = lookupMimeType(postImage.path) ?? 'image/jpeg';
-      final mediaType = MediaType.parse(mimeType);
       request.files.add(await http.MultipartFile.fromPath(
         "post_image",
         postImage.path,
-        contentType: mediaType,
-        filename: fileName,
+        contentType: MediaType.parse(mimeType),
+        filename: basename(postImage.path),
       ));
     }
 
-    final streamedResponse = await request.send();
+    // _client.send → singleton client ile gönder (connection reuse)
+    final streamedResponse =
+        await _client.send(request).timeout(_uploadTimeout);
     final response = await http.Response.fromStream(streamedResponse);
-
     if (response.statusCode != 200 && response.statusCode != 201) {
       throw Exception('Mark visited failed: ${response.statusCode}');
     }
@@ -622,242 +775,237 @@ class ApiProvider {
     required double latitude,
     required double longitude,
     required int cityId,
+    int typeId = 71,
+    bool useImageAsCoordCover = true,
     String? postCaption,
     File? postImage,
   }) async {
     final uri = Uri.parse('$baseUrl/create_user_coord');
     final token = await getToken();
 
-    debugPrint(
-        "📍 [CREATE_USER_COORD] name=$name lat=$latitude lng=$longitude city=$cityId");
-
     final request = http.MultipartRequest("POST", uri)
       ..headers["Authorization"] = "Bearer $token"
       ..fields["name"] = name
       ..fields["latitude"] = latitude.toString()
       ..fields["longitude"] = longitude.toString()
-      ..fields["city_id"] = cityId.toString();
+      ..fields["city_id"] = cityId.toString()
+      ..fields["type_id"] = typeId.toString()
+      ..fields["use_image_as_coord_cover"] = useImageAsCoordCover.toString();
 
     if (postCaption != null && postCaption.trim().isNotEmpty) {
       request.fields["post_caption"] = postCaption.trim();
     }
-
     if (postImage != null) {
-      final fileName = basename(postImage.path);
       final mimeType = lookupMimeType(postImage.path) ?? 'image/jpeg';
-      final mediaType = MediaType.parse(mimeType);
       request.files.add(await http.MultipartFile.fromPath(
         "post_image",
         postImage.path,
-        contentType: mediaType,
-        filename: fileName,
+        contentType: MediaType.parse(mimeType),
+        filename: basename(postImage.path),
       ));
     }
 
     final streamedResponse =
-        await request.send().timeout(const Duration(seconds: 30));
+        await _client.send(request).timeout(_uploadTimeout);
     final response = await http.Response.fromStream(streamedResponse);
-
-    debugPrint("⬅️ [CREATE_USER_COORD] ${response.statusCode}");
 
     if (response.statusCode == 200 || response.statusCode == 201) {
       return jsonDecode(response.body);
     }
-
-    debugPrint("❌ [CREATE_USER_COORD] body: ${response.body}");
     throw Exception('createUserCoord failed: ${response.statusCode}');
   }
 
   // ===========================================================================
-  // 🔧 HTTP & AUTH HELPERS
+  // ✏️ BIO
   // ===========================================================================
 
-  /// Token yönetimi:
-  /// - Token expire yakınsa (300sn) refresh yapılır.
-  /// - Paralel istekler aynı anda refresh yapmaz (mutex: _refreshFuture).
-  ///   İkinci istek birincinin tamamlanmasını bekler → "refresh_token_already_used" önlenir.
-  /// - Refresh başarısız olursa oturum sonlandırılır.
-  Future<String> getToken() async {
-    final supabase = Supabase.instance.client;
-    final session = supabase.auth.currentSession;
-
-    if (session == null) {
-      throw Exception("Giriş yapılmamış ya da token alınamadı.");
-    }
-
-    final expiresAt = session.expiresAt;
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-
-    // Token expire yakın değilse direkt döndür
-    if (expiresAt == null || expiresAt - now >= 300) {
-      return session.accessToken;
-    }
-
-    // Refresh gerekiyor — mutex ile tek seferlik yap
-    debugPrint(
-        "⚠️ Token expire yakın (${expiresAt - now}sn kaldı), refresh yapılıyor...");
-
-    // Başka bir refresh zaten devam ediyorsa onu bekle
-    if (_refreshFuture != null) {
-      debugPrint("⏳ Başka bir refresh bekleniyor...");
-      return await _refreshFuture!;
-    }
-
-    // Yeni refresh başlat
-    _refreshFuture = _doRefresh(supabase);
+  Future<bool> updateBiography(String biography) async {
+    final uri = Uri.parse('$baseUrl/update_biography');
     try {
-      final token = await _refreshFuture!;
-      return token;
-    } finally {
-      _refreshFuture = null; // kilidi her koşulda aç
-    }
-  }
-
-  Future<String> _doRefresh(SupabaseClient supabase) async {
-    try {
-      final refreshed = await supabase.auth.refreshSession();
-      final newToken = refreshed.session?.accessToken;
-      if (newToken == null) throw Exception("Token refresh başarısız.");
-      debugPrint("✅ Token refresh başarılı.");
-      return newToken;
+      final response =
+          await authorizedPost(uri, body: {"biography": biography});
+      return response.statusCode == 200;
     } catch (e) {
-      debugPrint("❌ Refresh başarısız, oturum sonlandırılıyor: $e");
-      await supabase.auth.signOut();
-      throw Exception("Oturum süresi doldu. Tekrar giriş yapın.");
+      if (kDebugMode) debugPrint("❌ [BIO] $e");
+      return false;
     }
   }
 
-  Future<Map<String, String>> _getAuthHeaders({bool jsonContent = true}) async {
-    final token = await getToken();
-    final headers = <String, String>{
-      'Authorization': 'Bearer $token',
-    };
-    if (jsonContent) headers['Content-Type'] = 'application/json';
-    return headers;
-  }
+  // ===========================================================================
+  // 🔒 PRIVACY
+  // ===========================================================================
 
-  Future<http.Response> authorizedGet(Uri uri) async {
-    debugPrint("➡️ [GET] $uri");
-    final headers = await _getAuthHeaders();
-    final response = await http.get(uri, headers: headers);
-
-    if (response.statusCode == 200) {
-      debugPrint("⬅️ [GET] 200 OK");
-    } else {
-      debugPrint("⬅️ [GET] ${response.statusCode} — $uri");
-      debugPrint("⬅️ [GET] BODY: ${response.body}");
+  Future<Map<String, dynamic>?> updateAccountPrivacy({
+    required bool isPrivate,
+  }) async {
+    final uri = Uri.parse('$baseUrl/update_account_privacy');
+    try {
+      final response =
+          await authorizedPost(uri, body: {'is_private': isPrivate});
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [PRIVACY] $e');
+      return null;
     }
-
-    return response;
   }
 
-  Future<http.Response> authorizedPost(Uri uri, {Object? body}) async {
-    debugPrint("➡️ [POST] $uri");
-    final headers = await _getAuthHeaders();
-    final response = await http.post(
-      uri,
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
-    );
+  // ===========================================================================
+  // 👁️ VISIBILITY
+  // ===========================================================================
 
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      debugPrint("⬅️ [POST] ${response.statusCode} OK");
-    } else {
-      debugPrint("⬅️ [POST] ${response.statusCode} — $uri");
-      debugPrint("⬅️ [POST] BODY: ${response.body}");
+  Future<Map<String, dynamic>?> updateVisibilitySettings({
+    String? checkinVisibility,
+    String? wishlistVisibility,
+  }) async {
+    final uri = Uri.parse('$baseUrl/update_visibility_settings');
+    final body = <String, dynamic>{};
+    if (checkinVisibility != null)
+      body['checkin_visibility'] = checkinVisibility;
+    if (wishlistVisibility != null)
+      body['wishlist_visibility'] = wishlistVisibility;
+    try {
+      final response = await authorizedPost(uri, body: body);
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [VISIBILITY] $e');
+      return null;
     }
-
-    return response;
   }
 
-  Future<http.Response> authorizedPut(Uri uri, {Object? body}) async {
-    final headers = await _getAuthHeaders();
-    return await http.put(
-      uri,
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
-    );
+  // ===========================================================================
+  // 🚫 BLOCK & REPORT
+  // ===========================================================================
+
+  Future<Map<String, dynamic>?> blockUser(String targetUserId) async {
+    final uri = Uri.parse('$baseUrl/block_user');
+    try {
+      final response =
+          await authorizedPost(uri, body: {"target_user_id": targetUserId});
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [BLOCK] $e');
+      return null;
+    }
   }
 
-  Future<http.Response> authorizedDelete(Uri uri) async {
-    final headers = await _getAuthHeaders(jsonContent: false);
-    return await http.delete(uri, headers: headers);
+  Future<Map<String, dynamic>?> reportUser({
+    required String targetUserId,
+    required String reason,
+  }) async {
+    final uri = Uri.parse('$baseUrl/report_user');
+    try {
+      final response = await authorizedPost(uri,
+          body: {"target_user_id": targetUserId, "reason": reason});
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [REPORT] $e');
+      return null;
+    }
+  }
+
+  // ===========================================================================
+  // 👥 FOLLOW LIST
+  // ===========================================================================
+
+  Future<Map<String, dynamic>> fetchFollowers({
+    required String userId,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    final uri =
+        Uri.parse('$baseUrl/followers/$userId?limit=$limit&offset=$offset');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return {'users': [], 'total': 0};
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [FOLLOWERS] $e');
+      return {'users': [], 'total': 0};
+    }
+  }
+
+  Future<Map<String, dynamic>> fetchFollowing({
+    required String userId,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    final uri =
+        Uri.parse('$baseUrl/following/$userId?limit=$limit&offset=$offset');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) return jsonDecode(response.body);
+      return {'users': [], 'total': 0};
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [FOLLOWING] $e');
+      return {'users': [], 'total': 0};
+    }
   }
 
   // ===========================================================================
   // 🗺️ ROUTE LIKES
   // ===========================================================================
 
-  /// Rotayı beğen / beğeniyi kaldır (toggle).
-  /// Döner: { liked: bool, like_count: int } veya null (hata).
   Future<Map<String, dynamic>?> toggleRouteLike(int routeId) async {
     final uri = Uri.parse('$baseUrl/route_likes/toggle');
     try {
       final response = await authorizedPost(uri, body: {'route_id': routeId});
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
-      }
+      if (response.statusCode == 200) return jsonDecode(response.body);
       return null;
     } catch (e) {
-      debugPrint('❌ [ROUTE_LIKES] toggle error: $e');
+      if (kDebugMode) debugPrint('❌ [ROUTE_LIKES] toggle: $e');
       return null;
     }
   }
 
-  /// Belirli bir rotanın beğeni durumunu ve sayısını döner.
-  /// Döner: { liked: bool, like_count: int }
   Future<Map<String, dynamic>> checkRouteLike(int routeId) async {
     final uri = Uri.parse('$baseUrl/route_likes/check/$routeId');
     try {
       final response = await authorizedGet(uri);
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
-      }
+      if (response.statusCode == 200) return jsonDecode(response.body);
       return {'liked': false, 'like_count': 0};
     } catch (e) {
-      debugPrint('❌ [ROUTE_LIKES] check error: $e');
+      if (kDebugMode) debugPrint('❌ [ROUTE_LIKES] check: $e');
       return {'liked': false, 'like_count': 0};
     }
   }
 
-  /// Kullanıcının beğendiği rotaların listesini döner.
-  Future<List<Map<String, dynamic>>> fetchLikedRoutes({
-    int limit = 20,
-    int offset = 0,
-  }) async {
+  Future<List<Map<String, dynamic>>> fetchLikedRoutes(
+      {int limit = 20, int offset = 0}) async {
     final uri = Uri.parse(
         '$baseUrl/route_likes/my_liked_routes?limit=$limit&offset=$offset');
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return List<Map<String, dynamic>>.from(data['routes'] ?? []);
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['routes'] ?? []);
       }
       return [];
     } catch (e) {
-      debugPrint('❌ [ROUTE_LIKES] fetchLikedRoutes error: $e');
+      if (kDebugMode) debugPrint('❌ [ROUTE_LIKES] liked: $e');
       return [];
     }
   }
 
-  /// Bir rotanın beğeni sayısını döner.
   Future<int> fetchRouteLikeCount(int routeId) async {
     final uri = Uri.parse('$baseUrl/route_likes/count/$routeId');
     try {
       final response = await authorizedGet(uri);
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return (data['like_count'] as num?)?.toInt() ?? 0;
+        return (jsonDecode(response.body)['like_count'] as num?)?.toInt() ?? 0;
       }
       return 0;
     } catch (e) {
-      debugPrint('❌ [ROUTE_LIKES] count error: $e');
+      if (kDebugMode) debugPrint('❌ [ROUTE_LIKES] count: $e');
       return 0;
     }
   }
 
   // ===========================================================================
-  // 🖼️ PROFILE IMAGE UPDATE
+  // 🖼️ PROFILE IMAGE
   // ===========================================================================
 
   Future<String?> updateProfileImage({
@@ -867,33 +1015,168 @@ class ApiProvider {
     assert(imageType == "pfp" || imageType == "wp");
     final uri = Uri.parse('$baseUrl/update_profile_image');
     final token = await getToken();
-
     try {
-      final fileName = basename(imageFile.path);
       final mimeType = lookupMimeType(imageFile.path) ?? 'image/jpeg';
-      final mediaType = MediaType.parse(mimeType);
-
-      final multipartRequest = http.MultipartRequest("POST", uri)
+      final request = http.MultipartRequest("POST", uri)
         ..headers["Authorization"] = "Bearer $token"
         ..fields["image_type"] = imageType
         ..files.add(await http.MultipartFile.fromPath(
           "image",
           imageFile.path,
-          contentType: mediaType,
-          filename: fileName,
+          contentType: MediaType.parse(mimeType),
+          filename: basename(imageFile.path),
         ));
-
-      final streamedResponse = await multipartRequest.send();
+      final streamedResponse =
+          await _client.send(request).timeout(_uploadTimeout);
       final response = await http.Response.fromStream(streamedResponse);
-
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data["image_url"] as String?;
+        return jsonDecode(response.body)["image_url"] as String?;
       }
       return null;
     } catch (e) {
-      debugPrint("🛑 [PROFILE IMAGE] Error: $e");
+      if (kDebugMode) debugPrint("🛑 [PROFILE IMAGE] $e");
       return null;
     }
+  }
+
+  // ===========================================================================
+  // 👤 SUGGESTED USERS
+  // ===========================================================================
+
+  Future<List<Map<String, dynamic>>> fetchSuggestedUsers({
+    int? cityId,
+    int limit = 20,
+  }) async {
+    String url = '$baseUrl/suggested_users?limit=$limit';
+    if (cityId != null) url += '&city_id=$cityId';
+    try {
+      final response = await authorizedGet(Uri.parse(url));
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['users'] ?? []);
+      }
+      return [];
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [SUGGESTED_USERS] $e');
+      return [];
+    }
+  }
+
+  // ===========================================================================
+  // 🔧 AUTH HELPERS
+  // ===========================================================================
+
+  Future<String> getToken() async {
+    final supabase = Supabase.instance.client;
+    final session = supabase.auth.currentSession;
+
+    if (session == null) throw Exception("Giriş yapılmamış.");
+
+    final expiresAt = session.expiresAt;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+    if (expiresAt != null && expiresAt - now >= 300) {
+      return session.accessToken;
+    }
+
+    if (kDebugMode) {
+      debugPrint(expiresAt == null
+          ? "⚠️ Token expiresAt bilinmiyor, yenileniyor..."
+          : "⚠️ Token expire yakın (${expiresAt - now}sn)");
+    }
+
+    if (_refreshFuture != null) return await _refreshFuture!;
+
+    _refreshFuture = _doRefresh(supabase);
+    try {
+      return await _refreshFuture!;
+    } finally {
+      _refreshFuture = null;
+    }
+  }
+
+  Future<String> _doRefresh(SupabaseClient supabase) async {
+    try {
+      final refreshed = await supabase.auth.refreshSession();
+      final newToken = refreshed.session?.accessToken;
+      if (newToken == null) throw Exception("Token refresh başarısız.");
+      if (kDebugMode) debugPrint("✅ Token refresh başarılı.");
+      return newToken;
+    } catch (e) {
+      if (kDebugMode) debugPrint("❌ Refresh başarısız: $e");
+      await supabase.auth.signOut();
+      throw Exception("Oturum süresi doldu. Tekrar giriş yapın.");
+    }
+  }
+
+  Future<Map<String, String>> _getAuthHeaders({bool jsonContent = true}) async {
+    final token = await getToken();
+    final headers = <String, String>{'Authorization': 'Bearer $token'};
+    if (jsonContent) headers['Content-Type'] = 'application/json';
+    return headers;
+  }
+
+  Future<http.Response> _retryWithFreshToken(
+    Future<http.Response> Function(Map<String, String> headers) doRequest,
+  ) async {
+    final headers1 = await _getAuthHeaders();
+    final resp1 = await doRequest(headers1);
+    if (resp1.statusCode != 401) return resp1;
+
+    if (kDebugMode) debugPrint("🔄 401 → token yenileniyor...");
+    try {
+      final supabase = Supabase.instance.client;
+      final refreshed = await supabase.auth.refreshSession();
+      final newToken = refreshed.session?.accessToken;
+      if (newToken == null) throw Exception("Zorla refresh başarısız.");
+      if (kDebugMode) debugPrint("✅ Zorla refresh → istek tekrarlanıyor...");
+      return await doRequest({
+        'Authorization': 'Bearer $newToken',
+        'Content-Type': 'application/json',
+      });
+    } catch (e) {
+      if (kDebugMode) debugPrint("❌ Zorla refresh başarısız: $e");
+      return resp1;
+    }
+  }
+
+  Future<http.Response> authorizedGet(Uri uri) async {
+    if (kDebugMode) debugPrint("➡️ [GET] $uri");
+    final resp = await _retryWithFreshToken(
+      (h) => _client.get(uri, headers: h),
+    ).timeout(_defaultTimeout);
+    if (kDebugMode) {
+      resp.statusCode == 200
+          ? debugPrint("⬅️ [GET] 200 OK")
+          : debugPrint("⬅️ [GET] ${resp.statusCode} — $uri\n${resp.body}");
+    }
+    return resp;
+  }
+
+  Future<http.Response> authorizedPost(Uri uri, {Object? body}) async {
+    if (kDebugMode) debugPrint("➡️ [POST] $uri");
+    final encoded = body != null ? jsonEncode(body) : null;
+    final resp = await _retryWithFreshToken(
+      (h) => _client.post(uri, headers: h, body: encoded),
+    ).timeout(_defaultTimeout);
+    if (kDebugMode) {
+      (resp.statusCode == 200 || resp.statusCode == 201)
+          ? debugPrint("⬅️ [POST] ${resp.statusCode} OK")
+          : debugPrint("⬅️ [POST] ${resp.statusCode} — $uri\n${resp.body}");
+    }
+    return resp;
+  }
+
+  Future<http.Response> authorizedPut(Uri uri, {Object? body}) async {
+    final headers = await _getAuthHeaders();
+    return await _client
+        .put(uri,
+            headers: headers, body: body != null ? jsonEncode(body) : null)
+        .timeout(_defaultTimeout);
+  }
+
+  Future<http.Response> authorizedDelete(Uri uri) async {
+    final headers = await _getAuthHeaders(jsonContent: false);
+    return await _client.delete(uri, headers: headers).timeout(_defaultTimeout);
   }
 }

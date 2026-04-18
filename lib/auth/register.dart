@@ -33,7 +33,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   // ⚠️ TEST AMAÇLI HARDCODE – PROD ÖNCESİ SİL
   final _emailController =
       TextEditingController(text: "onurergencicegii@gmail.com");
-  final _passwordController = TextEditingController(text: "qwe12345");
+  final _passwordController = TextEditingController(text: "Asus3248!");
   final _nicknameController = TextEditingController(text: "onur_erg07");
 
   bool _isLoading = false;
@@ -164,6 +164,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
               email: email,
               nickname: nickname,
               birthDate: birthStr,
+              // RegisterScreen'in callback'ini doğrudan ilet.
+              // Gerçek navigasyon main.dart'taki auth stream'i halleder;
+              // bu callback sadece yedek/bildirim amaçlıdır.
               onVerificationSuccess: widget.onRegisterSuccess,
             ),
           ),
@@ -183,8 +186,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // _isLoading true iken Scaffold olmadan doğrudan widget döndürmek
+    // arka planı siyah gösterir. Container + _bgColor ile düzeltiyoruz.
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator(color: _teal));
+      return Container(
+        color: _bgColor,
+        child: const Center(
+          child: CircularProgressIndicator(color: _teal),
+        ),
+      );
     }
 
     return SingleChildScrollView(
@@ -193,7 +203,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Kullanıcı adı
-          _FieldLabel(label: "Kullanıcı Adı"),
+          const _FieldLabel(label: "Kullanıcı Adı"),
           const SizedBox(height: 6),
           _InputField(
             controller: _nicknameController,
@@ -208,7 +218,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           const SizedBox(height: 16),
 
           // Email
-          _FieldLabel(label: "Email"),
+          const _FieldLabel(label: "Email"),
           const SizedBox(height: 6),
           _InputField(
             controller: _emailController,
@@ -219,7 +229,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
           const SizedBox(height: 16),
 
           // Şifre
-          _FieldLabel(label: "Şifre"),
+          const _FieldLabel(label: "Şifre"),
           const SizedBox(height: 6),
           _InputField(
             controller: _passwordController,

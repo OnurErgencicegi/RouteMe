@@ -144,22 +144,36 @@ class _VerifyScreenState extends State<VerifyScreen> {
         await Supabase.instance.client.auth.setSession(refreshToken);
         debugPrint("✅ Supabase session başarıyla kuruldu.");
 
+        // UserSession'ı hemen güncelle ki auth listener
+        // _initializeUserSession'a gerek duymadan devam etsin.
         if (profile != null) {
           UserSession().saveSession(
             id: profile['user_id'],
             nick: profile['nick_name'] ?? widget.nickname,
             pfp: profile['pfp_image_url'] ?? "",
           );
+          debugPrint("✅ UserSession kaydedildi: ${UserSession().nickName}");
         }
+
+        // ── Navigasyonu main.dart'taki onAuthStateChange dinleyicisine bırak ──
+        // setSession çağrısı yukarıda AuthChangeEvent.signedIn'i tetikler.
+        // _MyAppState._setupAuthListener() bunu yakalar ve _isLoggedIn = true
+        // yaparak HomeScreen'i render eder.
+        //
+        // Burada Navigator.pop veya başka bir navigasyon YAPMA;
+        // aksi hâlde widget ağacı yeniden inşa edilirken çakışma olur
+        // ve ekran siyah kalır.
 
         if (mounted) {
           _showSnackBar("Doğrulama başarılı! Giriş yapılıyor...", color: _teal);
-          await Future.delayed(const Duration(milliseconds: 500));
-          if (mounted) {
-            Navigator.pop(context);
-            widget.onVerificationSuccess();
-          }
+          // Kısa bir gecikme: snackbar görünsün, sonra auth stream devralır.
+          await Future.delayed(const Duration(milliseconds: 600));
         }
+
+        // onVerificationSuccess callback'i hâlâ çağırıyoruz çünkü
+        // bazı durumlarda (test, mock) dışarıdan bağımlılık olabilir;
+        // ama asıl navigasyonu auth stream halleder.
+        if (mounted) widget.onVerificationSuccess();
       } catch (supabaseError) {
         debugPrint("🛑 Supabase session hatası: $supabaseError");
         if (mounted) {
@@ -167,6 +181,7 @@ class _VerifyScreenState extends State<VerifyScreen> {
             "Doğrulama başarılı ancak oturum açılamadı. Lütfen giriş yapın.",
             color: Colors.orange,
           );
+          // Session kurulamadıysa geri dön ki kullanıcı login ekranına gitsin.
           Navigator.pop(context);
         }
       }
@@ -385,4 +400,3 @@ class _VerifyScreenState extends State<VerifyScreen> {
     );
   }
 }
-

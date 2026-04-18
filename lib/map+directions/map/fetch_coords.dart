@@ -1,21 +1,16 @@
 // 📁 lib/map+directions/map/fetch_coords.dart
 //
-// DEĞİŞİKLİK: visitedFuture Future.wait'ten çıkarıldı.
-//   Coord'lar önce yüklenir, visitedIds ayrı await ile çekilir.
-//   Timeout olsa bile marker'lar her zaman gösterilir.
+// REFACTOR: Embedded-first + dynamic-only fetch
 //
-// fetchCoordsByTypeIds() eklendi.
-//   Belirli type_id'leri olan coord'ları fetch eder.
-//   map.dart _onCategorySelectionChanged tarafından incremental
-//   category ekleme için kullanılır — tam refetch yapmaz.
+// ESKİ AKIŞ:
+//   Hive cache → yoksa 14K coord API'den çek (6-87s) → render
 //
-// FIX (Hive stale-cache):
-//   • _saveToHive artık kategori anahtarını da kaydediyor.
-//   • _loadCatKeyFromHive() ile Hive'da saklanan kategori anahtarı okunuyor.
-//   • fetchCoords Hive branch'inde kategori uyumsuzluğu varsa cache temizlenip
-//     ağdan yeniden çekiliyor — serverCount kontrolüne gerek kalmıyor.
-//   • serverCount == 0 (timeout/hata) durumunda artık stale cache
-//     körü körüne kullanılmıyor; kategori anahtarı eşleşmiyorsa bypass edilir.
+// YENİ AKIŞ:
+//   1. Asset'ten şehir coord'larını oku (~50ms, isolate) → ANINDA render
+//   2. Paralel: user coords (type_71) + visited IDs fetch → merge & re-render
+//   3. Arka plan: count check → mismatch ise Hive'a güncelle
+//
+// Sunucu yükü: ~%95 azalır (14K coord transferi yok)
 
 import 'dart:async';
 import 'dart:convert';
@@ -28,6 +23,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/map/category/types.dart';
+import 'package:routeappyeni/map+directions/map/embedded_coords.dart';
 
 final apiProvider = ApiProvider();
 final baseUrl = apiProvider.baseUrl;
@@ -48,13 +44,11 @@ typedef OnMarkersFetchedCallback = void Function(
 );
 
 // ─────────────────────────────────────────────
-// HIVE CACHE
+// HIVE CACHE (güncelleme geldiğinde yazılır)
 // ─────────────────────────────────────────────
 
 const _boxName = 'coords_cache';
 
-/// Seçili kategori ID'lerinden deterministik, sıralı bir anahtar üretir.
-/// Örn: {3, 1, 7} → "1,3,7"
 String _buildCategoryKey(List<int> categoryIds) {
   final sorted = List<int>.from(categoryIds)..sort();
   return sorted.join(',');
@@ -74,18 +68,6 @@ Future<List<Map<String, dynamic>>?> _loadFromHive(int cityId) async {
   }
 }
 
-/// Hive'da saklanan kategori anahtarını döndürür.
-/// Eski cache'lerde bu key yoksa null döner → stale sayılır.
-Future<String?> _loadCatKeyFromHive(int cityId) async {
-  try {
-    final box = await Hive.openBox(_boxName);
-    return box.get('city_${cityId}_catkey') as String?;
-  } catch (e) {
-    debugPrint('❌ Hive catkey okuma: $e');
-    return null;
-  }
-}
-
 Future<void> _saveToHive(
   int cityId,
   List<Map<String, dynamic>> coords,
@@ -96,55 +78,29 @@ Future<void> _saveToHive(
         coords.where((c) => (c['type_id'] as int? ?? 0) != 71).toList();
     final box = await Hive.openBox(_boxName);
     await box.put('city_$cityId', toSave);
-    // FIX: Hangi kategorilerle çekildiğini kaydet.
-    // Bir sonraki açılışta kategori değiştiyse cache bypass edilir.
     await box.put('city_${cityId}_catkey', categoryKey);
-    debugPrint(
-        '💾 Hive yazıldı: city=$cityId, ${toSave.length} coord, catkey=$categoryKey');
   } catch (e) {
     debugPrint('❌ Hive yazma: $e');
   }
 }
 
 Future<void> clearCoordsCache(int cityId) async {
-  final box = await Hive.openBox(_boxName);
-  await box.delete('city_$cityId');
-  await box.delete('city_${cityId}_catkey');
-  debugPrint('🗑️ Hive temizlendi: city=$cityId');
+  try {
+    final box = await Hive.openBox(_boxName);
+    await box.delete('city_$cityId');
+    await box.delete('city_${cityId}_catkey');
+  } catch (e) {
+    debugPrint('❌ clearCoordsCache: $e');
+  }
 }
 
 Future<void> clearAllCoordsCache() async {
-  final box = await Hive.openBox(_boxName);
-  await box.clear();
-  debugPrint('🗑️ Tüm Hive cache temizlendi');
-}
-
-// ─────────────────────────────────────────────
-// SUNUCUDAN GÜNCEL COORD SAYISINI ÇEK
-// ─────────────────────────────────────────────
-
-Future<int> _fetchServerCount({
-  required int cityId,
-  required String categoryParam,
-  required Future<String> Function() getToken,
-}) async {
   try {
-    final token = await getToken();
-    final uri = Uri.parse(
-      '$baseUrl/fetch_coords/count?city_id=$cityId&category_ids=$categoryParam',
-    );
-    final resp = await http.get(uri, headers: {
-      'Authorization': 'Bearer $token'
-    }).timeout(const Duration(seconds: 10));
-
-    if (resp.statusCode == 200) {
-      final total = (jsonDecode(resp.body)['total'] as num?)?.toInt() ?? 0;
-      return total;
-    }
+    final box = await Hive.openBox(_boxName);
+    await box.clear();
   } catch (e) {
-    debugPrint('⚠️ _fetchServerCount hatası: $e');
+    debugPrint('❌ clearAllCoordsCache: $e');
   }
-  return 0;
 }
 
 // ─────────────────────────────────────────────
@@ -163,7 +119,7 @@ Future<List<int>> getSelectedCategoryIds() async {
 }
 
 // ─────────────────────────────────────────────
-// VISITED ID'LERİ ÇEK
+// VISITED IDs
 // ─────────────────────────────────────────────
 
 Future<Set<int>> fetchVisitedIds({
@@ -179,12 +135,23 @@ Future<Set<int>> fetchVisitedIds({
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
-      final visited = List<int>.from(data['visited'] ?? []);
-      return visited.toSet();
+      return List<int>.from(data['visited'] ?? []).toSet();
     }
     return {};
   } catch (e) {
     debugPrint('❌ fetchVisitedIds: $e');
+    return {};
+  }
+}
+
+Future<Set<int>> _safeVisitedIds({
+  required int cityId,
+  required Future<String> Function() getToken,
+}) async {
+  try {
+    return await fetchVisitedIds(cityId: cityId, getToken: getToken);
+  } catch (e) {
+    debugPrint('⚠️ visitedIds alınamadı: $e');
     return {};
   }
 }
@@ -215,7 +182,7 @@ Future<Map<String, dynamic>?> fetchCoordImageUrl({
 }
 
 // ─────────────────────────────────────────────
-// PARSE (compute isolate'te çalışır)
+// JSON PARSE (isolate)
 // ─────────────────────────────────────────────
 
 List<Map<String, dynamic>> _parseCoords(String body) {
@@ -225,317 +192,7 @@ List<Map<String, dynamic>> _parseCoords(String body) {
 }
 
 // ─────────────────────────────────────────────
-// NETWORK'TEN COORD ÇEK — PARALELLEŞTİRİLMİŞ
-// ─────────────────────────────────────────────
-
-Future<List<Map<String, dynamic>>> _fetchCoordsFromNetwork({
-  required int cityId,
-  required String categoryParam,
-  required Future<String> Function() getToken,
-  int limit = 1000,
-}) async {
-  final String token = await getToken();
-
-  int total = 0;
-  try {
-    final countUri = Uri.parse(
-      '$baseUrl/fetch_coords/count?city_id=$cityId&category_ids=$categoryParam',
-    );
-    final countResp = await http.get(countUri, headers: {
-      'Authorization': 'Bearer $token'
-    }).timeout(const Duration(seconds: 15));
-
-    if (countResp.statusCode == 200) {
-      total = (jsonDecode(countResp.body)['total'] as num?)?.toInt() ?? 0;
-    }
-  } catch (e) {
-    debugPrint('⚠️ count endpoint hatası, sıralı fallback: $e');
-  }
-
-  if (total == 0) {
-    return _fetchCoordsSequential(
-      cityId: cityId,
-      categoryParam: categoryParam,
-      token: token,
-      limit: limit,
-    );
-  }
-
-  final pageCount = (total / limit).ceil();
-  final futures = List.generate(pageCount, (i) {
-    final offset = i * limit;
-    final uri = Uri.parse(
-      '$baseUrl/fetch_coords?city_id=$cityId&offset=$offset&limit=$limit&category_ids=$categoryParam',
-    );
-    return http.get(uri, headers: {'Authorization': 'Bearer $token'}).timeout(
-        const Duration(seconds: 60));
-  });
-
-  final responses = await Future.wait(futures, eagerError: false);
-  final List<Map<String, dynamic>> all = [];
-  for (final resp in responses) {
-    if (resp.statusCode == 200) {
-      final parsed = await compute(_parseCoords, resp.body);
-      all.addAll(parsed);
-    }
-  }
-
-  debugPrint('✅ Paralel fetch: ${all.length} coord');
-  return all;
-}
-
-// ─────────────────────────────────────────────
-// SIRALIK FALLBACK
-// ─────────────────────────────────────────────
-
-Future<List<Map<String, dynamic>>> _fetchCoordsSequential({
-  required int cityId,
-  required String categoryParam,
-  required String token,
-  int limit = 1000,
-}) async {
-  int offset = 0;
-  bool hasMore = true;
-  final List<Map<String, dynamic>> all = [];
-
-  while (hasMore) {
-    try {
-      final uri = Uri.parse(
-        '$baseUrl/fetch_coords?city_id=$cityId&offset=$offset&limit=$limit&category_ids=$categoryParam',
-      );
-      final response = await http.get(uri, headers: {
-        'Authorization': 'Bearer $token'
-      }).timeout(const Duration(seconds: 60));
-
-      if (response.statusCode == 200) {
-        final locations = await compute(_parseCoords, response.body);
-        if (locations.isEmpty) {
-          hasMore = false;
-          break;
-        }
-        all.addAll(locations);
-        offset += limit;
-      } else if (response.statusCode == 404) {
-        hasMore = false;
-      } else {
-        hasMore = false;
-      }
-    } catch (e) {
-      debugPrint('❌ Ağ hatası: $e');
-      hasMore = false;
-    }
-  }
-
-  return all;
-}
-
-// ─────────────────────────────────────────────
-// INCREMENTAl FETCH: Sadece belirtilen type_id'leri çek
-// ─────────────────────────────────────────────
-
-Future<List<Map<String, dynamic>>> fetchCoordsByTypeIds({
-  required int cityId,
-  required Set<int> typeIds,
-  required Future<String> Function() getToken,
-}) async {
-  if (typeIds.isEmpty) return [];
-
-  final categoryParam = typeIds.join(',');
-  debugPrint('📡 fetchCoordsByTypeIds: city=$cityId, types=$categoryParam');
-
-  try {
-    final results = await _fetchCoordsFromNetwork(
-      cityId: cityId,
-      categoryParam: categoryParam,
-      getToken: getToken,
-    );
-    debugPrint('✅ fetchCoordsByTypeIds: ${results.length} coord');
-    return results;
-  } catch (e) {
-    debugPrint('❌ fetchCoordsByTypeIds: $e');
-    return [];
-  }
-}
-
-// ─────────────────────────────────────────────
-// VISITED'I GÜVENLİ ÇEK — ASLA THROW ETMEZ
-// ─────────────────────────────────────────────
-
-Future<Set<int>> _safeVisitedIds({
-  required int cityId,
-  required Future<String> Function() getToken,
-}) async {
-  try {
-    return await fetchVisitedIds(cityId: cityId, getToken: getToken);
-  } catch (e) {
-    debugPrint('⚠️ visitedIds alınamadı, boş devam ediliyor: $e');
-    return {};
-  }
-}
-
-// ─────────────────────────────────────────────
-// ANA FETCH FONKSİYONU (Places modu)
-//
-// FIX 1 (Hive stale-cache):
-//   Hive'dan yüklenen kategori anahtarı (catkey) mevcut seçimle
-//   karşılaştırılır. Uyuşmazlık varsa cache temizlenir ve ağdan
-//   taze veri çekilir. Bu sayede kategori değişikliği her zaman
-//   tam refetch'i tetikler.
-//
-// FIX 2 (serverCount == 0):
-//   serverCount 0 dönerse (timeout/ağ hatası) artık stale cache
-//   körü körüne kullanılmaz. Kategori anahtarı eşleşiyorsa cache
-//   güvenilir kabul edilir (ağ sorunu); eşleşmiyorsa bypass edilir.
-// ─────────────────────────────────────────────
-
-Future<void> fetchCoords({
-  required dynamic mapController,
-  required bool isPinsLoaded,
-  required Map<int, List<Map<String, dynamic>>> cityCoordsCache,
-  required Future<String> Function() getToken,
-  required CreateMarkersCallback createMarkers,
-  required OnMarkersFetchedCallback onMarkersFetched,
-  required void Function() markPinsLoaded,
-  int limit = 1000,
-}) async {
-  final int cityId = globalCityId ?? 34;
-  debugPrint('🟢 fetchCoords (cityId: $cityId)');
-
-  if (isPinsLoaded) return;
-
-  try {
-    // ── 1. In-memory cache ──────────────────────────────────────────────────
-    if (cachedCityIds.contains(cityId) &&
-        cityCoordsCache.containsKey(cityId) &&
-        cityCoordsCache[cityId]!.isNotEmpty) {
-      debugPrint('📦 In-memory cache\'den yükleniyor.');
-
-      final userCoords =
-          await _fetchUserCoords(cityId: cityId, getToken: getToken);
-      final visitedIds =
-          await _safeVisitedIds(cityId: cityId, getToken: getToken);
-
-      final cached = cityCoordsCache[cityId]!;
-      final merged = [...cached, ...userCoords];
-      cityCoordsCache[cityId] = merged;
-      onMarkersFetched(createMarkers(merged, visitedIds), merged, visitedIds);
-      return;
-    }
-
-    // ── 2. Hive cache + kategori doğrulaması + self-healing ─────────────────
-    final hiveCoords = await _loadFromHive(cityId);
-    if (hiveCoords != null && hiveCoords.isNotEmpty) {
-      final selectedCategoryIds = await getSelectedCategoryIds();
-      final currentCatKey = _buildCategoryKey(selectedCategoryIds);
-      final categoryParam = selectedCategoryIds.join(',');
-
-      // FIX 1: Kategori anahtarı kontrolü — uyuşmazlık → cache bypass
-      final cachedCatKey = await _loadCatKeyFromHive(cityId);
-
-      if (cachedCatKey == null || cachedCatKey != currentCatKey) {
-        // Eski cache farklı kategorilerle oluşturulmuş veya catkey yok.
-        // Temizle ve ağdan taze veri çek.
-        debugPrint(
-          '⚠️ Hive catkey uyumsuz: '
-          'cached=${cachedCatKey ?? "yok"}, current=$currentCatKey '
-          '→ cache temizleniyor, ağdan çekiliyor',
-        );
-        await clearCoordsCache(cityId);
-        // network bloğuna düşecek (aşağıda)
-      } else {
-        // Kategori anahtarı eşleşiyor; count kontrolü yap.
-        final serverCount = await _fetchServerCount(
-          cityId: cityId,
-          categoryParam: categoryParam,
-          getToken: getToken,
-        );
-
-        if (serverCount > 0 && hiveCoords.length < serverCount) {
-          // Cache eksik veri içeriyor — temizle ve yeniden çek.
-          debugPrint(
-            '⚠️ Hive eksik: hive=${hiveCoords.length}, '
-            'sunucu=$serverCount → yeniden çekiliyor',
-          );
-          await clearCoordsCache(cityId);
-          // network bloğuna düşecek (aşağıda)
-        } else {
-          // FIX 2: serverCount == 0 (timeout) ama catkey eşleşiyor
-          // → ağ sorunu, mevcut cache güvenilir; kullan.
-          debugPrint(
-            '⚡ Hive: ${hiveCoords.length} coord — güncel, kullanılıyor'
-            '${serverCount == 0 ? " (count timeout, catkey eşleşti)" : ""}',
-          );
-
-          final userCoords =
-              await _fetchUserCoords(cityId: cityId, getToken: getToken);
-          final visitedIds =
-              await _safeVisitedIds(cityId: cityId, getToken: getToken);
-
-          final merged = [...hiveCoords, ...userCoords];
-          onMarkersFetched(
-              createMarkers(merged, visitedIds), merged, visitedIds);
-          cityCoordsCache[cityId] = merged;
-          cachedCityIds.add(cityId);
-
-          _refreshInBackground(
-            cityId: cityId,
-            cityCoordsCache: cityCoordsCache,
-            getToken: getToken,
-            limit: limit,
-          );
-          return;
-        }
-      }
-    }
-
-    // ── 3. Network (paralel) ────────────────────────────────────────────────
-    final selectedCategoryIds = await getSelectedCategoryIds();
-    if (selectedCategoryIds.isEmpty) {
-      debugPrint('🚫 Kategori yok.');
-      return;
-    }
-
-    final currentCatKey = _buildCategoryKey(selectedCategoryIds);
-
-    final coordResults = await Future.wait([
-      _fetchCoordsFromNetwork(
-        cityId: cityId,
-        categoryParam: selectedCategoryIds.join(','),
-        getToken: getToken,
-        limit: limit,
-      ),
-      _fetchUserCoords(cityId: cityId, getToken: getToken),
-    ]);
-
-    final officialLocations = coordResults[0] as List<Map<String, dynamic>>;
-    final userCoords = coordResults[1] as List<Map<String, dynamic>>;
-    final locations = [...officialLocations, ...userCoords];
-
-    if (locations.isNotEmpty) {
-      final visitedIds =
-          await _safeVisitedIds(cityId: cityId, getToken: getToken);
-
-      onMarkersFetched(
-        createMarkers(locations, visitedIds),
-        locations,
-        visitedIds,
-      );
-      cityCoordsCache[cityId] = locations;
-      cachedCityIds.add(cityId);
-      // FIX: Kaydederken kategori anahtarını da sakla.
-      await _saveToHive(cityId, officialLocations, currentCatKey);
-    } else {
-      debugPrint('⚠️ Hiç veri gelmedi.');
-    }
-  } catch (e, stack) {
-    debugPrint('❌ fetchCoords kritik hata: $e\n$stack');
-  } finally {
-    markPinsLoaded();
-  }
-}
-
-// ─────────────────────────────────────────────
-// USER COORD'LARI
+// USER COORD'LARI (type_id=71 — sunucudan)
 // ─────────────────────────────────────────────
 
 Future<List<Map<String, dynamic>>> _fetchUserCoords({
@@ -562,37 +219,303 @@ Future<List<Map<String, dynamic>>> _fetchUserCoords({
 }
 
 // ─────────────────────────────────────────────
-// ARKA PLAN REFRESH
+// NETWORK FETCH (sayfa sayfa — fallback + güncelleme)
 // ─────────────────────────────────────────────
 
-Future<void> _refreshInBackground({
+Future<List<Map<String, dynamic>>> _fetchAllPages({
+  required String token,
   required int cityId,
-  required Map<int, List<Map<String, dynamic>>> cityCoordsCache,
+  required String categoryParam,
+  int limit = 2000,
+}) async {
+  final all = <Map<String, dynamic>>[];
+  int offset = 0;
+
+  while (true) {
+    try {
+      final uri = Uri.parse(
+        '$baseUrl/fetch_coords?city_id=$cityId'
+        '&offset=$offset&limit=$limit&category_ids=$categoryParam',
+      );
+      final resp = await http.get(uri, headers: {
+        'Authorization': 'Bearer $token'
+      }).timeout(const Duration(seconds: 60));
+
+      if (resp.statusCode != 200) break;
+      final batch = await compute(_parseCoords, resp.body);
+      if (batch.isEmpty) break;
+
+      all.addAll(batch);
+      if (batch.length < limit) break;
+      offset += limit;
+    } catch (e) {
+      debugPrint('⚠️ _fetchAllPages offset=$offset: $e');
+      break;
+    }
+  }
+  return all;
+}
+
+// ─────────────────────────────────────────────
+// ARKA PLAN COUNT CHECK
+// Backend: GET /fetch_coords/version?city_id=X
+// Dönüş:  {"city_id": 34, "count": 14312}
+//
+// Lokal count (Hive veya Asset) != sunucu count
+//   → arka planda full fetch → Hive'a yaz
+//   → bir sonraki açılışta Hive'dan yüklenir
+// ─────────────────────────────────────────────
+
+Future<void> _backgroundVersionCheck({
+  required int cityId,
   required Future<String> Function() getToken,
-  int limit = 1000,
 }) async {
   try {
+    final token = await getToken();
+
+    final uri = Uri.parse('$baseUrl/fetch_coords/version?city_id=$cityId');
+    final resp = await http.get(uri, headers: {
+      'Authorization': 'Bearer $token'
+    }).timeout(const Duration(seconds: 10));
+
+    if (resp.statusCode != 200) return;
+    final serverCount = (jsonDecode(resp.body)['count'] as num?)?.toInt() ?? 0;
+
+    if (serverCount <= 0) return;
+
+    // Lokal count: önce Hive, sonra Asset
+    final hiveCoords = await _loadFromHive(cityId);
+    final localCount = (hiveCoords != null && hiveCoords.isNotEmpty)
+        ? hiveCoords.length
+        : (await EmbeddedCoords.load(cityId)).length;
+
+    if (serverCount == localCount) {
+      debugPrint('✅ Count eşleşiyor: city=$cityId ($serverCount)');
+      return;
+    }
+
+    debugPrint('🔄 Count mismatch: city=$cityId '
+        'local=$localCount, server=$serverCount → güncelleniyor');
+
     final selected = await getSelectedCategoryIds();
     if (selected.isEmpty) return;
-    final currentCatKey = _buildCategoryKey(selected);
-    final locations = await _fetchCoordsFromNetwork(
+
+    final allCoords = await _fetchAllPages(
+      token: token,
       cityId: cityId,
       categoryParam: selected.join(','),
-      getToken: getToken,
-      limit: limit,
     );
-    if (locations.isNotEmpty) {
-      cityCoordsCache[cityId] = locations;
-      await _saveToHive(cityId, locations, currentCatKey);
-      debugPrint('✅ Arka plan refresh: ${locations.length}');
+
+    if (allCoords.isNotEmpty) {
+      await _saveToHive(cityId, allCoords, _buildCategoryKey(selected));
+      EmbeddedCoords.evict(cityId);
+      debugPrint('✅ Hive güncellendi: city=$cityId, ${allCoords.length} coord');
     }
   } catch (e) {
-    debugPrint('⚠️ Arka plan refresh: $e');
+    debugPrint('⚠️ backgroundVersionCheck: $e');
   }
 }
 
 // ─────────────────────────────────────────────
-// PEOPLE (AKTİVİTE) MODU
+// ANA FETCH — EMBEDDED-FIRST
+// ─────────────────────────────────────────────
+
+Future<void> fetchCoords({
+  required dynamic mapController,
+  required bool isPinsLoaded,
+  required Map<int, List<Map<String, dynamic>>> cityCoordsCache,
+  required Future<String> Function() getToken,
+  required CreateMarkersCallback createMarkers,
+  required OnMarkersFetchedCallback onMarkersFetched,
+  required void Function() markPinsLoaded,
+  int limit = 2000,
+}) async {
+  final int cityId = globalCityId ?? 34;
+  debugPrint('🟢 fetchCoords (cityId: $cityId)');
+
+  if (isPinsLoaded) return;
+
+  try {
+    // ── 1. In-memory cache (aynı oturumda tekrar açılış) ────
+    if (cachedCityIds.contains(cityId) &&
+        cityCoordsCache.containsKey(cityId) &&
+        cityCoordsCache[cityId]!.isNotEmpty) {
+      debugPrint('📦 In-memory cache\'den yükleniyor');
+      final userCoords =
+          await _fetchUserCoords(cityId: cityId, getToken: getToken);
+      final visitedIds =
+          await _safeVisitedIds(cityId: cityId, getToken: getToken);
+      final cached = cityCoordsCache[cityId]!;
+      final merged = [...cached, ...userCoords];
+      cityCoordsCache[cityId] = merged;
+      onMarkersFetched(createMarkers(merged, visitedIds), merged, visitedIds);
+      return;
+    }
+
+    // ── 2. EMBEDDED ASSET + HIVE ────────────────────────────
+    List<Map<String, dynamic>> officialCoords = [];
+    String source = '';
+
+    // Önce Hive'a bak (arka plan güncelleme yazmış olabilir)
+    final hiveCoords = await _loadFromHive(cityId);
+    if (hiveCoords != null && hiveCoords.isNotEmpty) {
+      officialCoords = hiveCoords;
+      source = 'Hive';
+    }
+    // Sonra asset'e bak
+    else {
+      officialCoords = await EmbeddedCoords.load(cityId);
+      source = 'Asset';
+    }
+
+    if (officialCoords.isNotEmpty) {
+      debugPrint('⚡ $source: ${officialCoords.length} coord → anında render');
+
+      // Kategori filtresi
+      final selectedCategoryIds = await getSelectedCategoryIds();
+      final selectedSet = selectedCategoryIds.toSet();
+      final filtered = selectedCategoryIds.isEmpty
+          ? officialCoords
+          : officialCoords
+              .where((c) => selectedSet.contains(c['type_id'] as int? ?? 0))
+              .toList();
+
+      // ─── İLK RENDER — pin'ler anında çıkar (~50-80ms) ────
+      onMarkersFetched(
+        createMarkers(filtered, const {}),
+        filtered,
+        const {},
+      );
+
+      // ─── Paralel: user coords + visited IDs ──────────────
+      final results = await Future.wait([
+        _fetchUserCoords(cityId: cityId, getToken: getToken),
+        _safeVisitedIds(cityId: cityId, getToken: getToken),
+      ]);
+
+      final userCoords = results[0] as List<Map<String, dynamic>>;
+      final visitedIds = results[1] as Set<int>;
+
+      // ─── İKİNCİ RENDER — visited + user coords eklenir ───
+      final merged = [...filtered, ...userCoords];
+      cityCoordsCache[cityId] = merged;
+      cachedCityIds.add(cityId);
+
+      onMarkersFetched(
+        createMarkers(merged, visitedIds),
+        merged,
+        visitedIds,
+      );
+
+      // ─── Arka plan: count check ──────────────────────────
+      _backgroundVersionCheck(cityId: cityId, getToken: getToken);
+
+      return;
+    }
+
+    // ── 3. FALLBACK: asset yok → sunucudan çek ─────────────
+    debugPrint('⚠️ Embedded veri yok: city=$cityId → network fetch');
+    await _fallbackNetworkFetch(
+      cityId: cityId,
+      cityCoordsCache: cityCoordsCache,
+      getToken: getToken,
+      createMarkers: createMarkers,
+      onMarkersFetched: onMarkersFetched,
+      limit: limit,
+    );
+  } catch (e, stack) {
+    debugPrint('❌ fetchCoords kritik hata: $e\n$stack');
+    onMarkersFetched(const [], const [], const {});
+  } finally {
+    markPinsLoaded();
+  }
+}
+
+// ─────────────────────────────────────────────
+// FALLBACK NETWORK (asset yoksa)
+// ─────────────────────────────────────────────
+
+Future<void> _fallbackNetworkFetch({
+  required int cityId,
+  required Map<int, List<Map<String, dynamic>>> cityCoordsCache,
+  required Future<String> Function() getToken,
+  required CreateMarkersCallback createMarkers,
+  required OnMarkersFetchedCallback onMarkersFetched,
+  int limit = 2000,
+}) async {
+  final selectedCategoryIds = await getSelectedCategoryIds();
+  if (selectedCategoryIds.isEmpty) return;
+
+  final categoryParam = selectedCategoryIds.join(',');
+  final token = await getToken();
+
+  final visitedIds = await _safeVisitedIds(cityId: cityId, getToken: getToken);
+  final userCoords = await _fetchUserCoords(cityId: cityId, getToken: getToken);
+
+  final officialCoords = await _fetchAllPages(
+    token: token,
+    cityId: cityId,
+    categoryParam: categoryParam,
+    limit: limit,
+  );
+
+  final locations = [...officialCoords, ...userCoords];
+
+  if (locations.isNotEmpty) {
+    cityCoordsCache[cityId] = locations;
+    cachedCityIds.add(cityId);
+    await _saveToHive(
+        cityId, officialCoords, _buildCategoryKey(selectedCategoryIds));
+    onMarkersFetched(
+      createMarkers(locations, visitedIds),
+      locations,
+      visitedIds,
+    );
+  } else {
+    onMarkersFetched(const [], const [], const {});
+  }
+}
+
+// ─────────────────────────────────────────────
+// INCREMENTAL FETCH — kategori değişimi
+// ─────────────────────────────────────────────
+
+Future<List<Map<String, dynamic>>> fetchCoordsByTypeIds({
+  required int cityId,
+  required Set<int> typeIds,
+  required Future<String> Function() getToken,
+}) async {
+  if (typeIds.isEmpty) return [];
+
+  // Önce Hive/Asset'ten bak
+  final hiveCoords = await _loadFromHive(cityId);
+  final allLocal = (hiveCoords != null && hiveCoords.isNotEmpty)
+      ? hiveCoords
+      : await EmbeddedCoords.load(cityId);
+
+  if (allLocal.isNotEmpty) {
+    final filtered = allLocal
+        .where((c) => typeIds.contains(c['type_id'] as int? ?? 0))
+        .toList();
+
+    if (filtered.isNotEmpty) {
+      debugPrint('📦 Local category filter: ${filtered.length} coord');
+      return filtered;
+    }
+  }
+
+  // Lokalde yoksa sunucudan çek
+  debugPrint('📡 Network category fetch: types=$typeIds');
+  final token = await getToken();
+  return _fetchAllPages(
+    token: token,
+    cityId: cityId,
+    categoryParam: typeIds.join(','),
+  );
+}
+
+// ─────────────────────────────────────────────
+// PEOPLE MODU (sunucudan — değişmedi)
 // ─────────────────────────────────────────────
 
 Future<void> fetchPeopleCoords({
@@ -610,12 +533,11 @@ Future<void> fetchPeopleCoords({
     final token = await getToken();
     final uri = Uri.parse('$baseUrl/fetch_coords/people?city_id=$cityId');
     final response = await http.get(uri, headers: {
-      'Authorization': 'Bearer $token',
+      'Authorization': 'Bearer $token'
     }).timeout(const Duration(seconds: 30));
 
     if (response.statusCode == 200) {
       final locations = await compute(_parseCoords, response.body);
-
       final visitedIds =
           await _safeVisitedIds(cityId: cityId, getToken: getToken);
 

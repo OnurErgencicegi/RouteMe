@@ -107,7 +107,14 @@ Future<int?> detectCityIdFromLocation() async {
 // 3. null → koordinat fallback olmayacak
 // ─────────────────────────────────────────────────────────────────────────────
 Future<Position?> _getPosition() async {
-  // Kademe 1: son bilinen konum (cache) — en hızlı
+  // Konum servisi açık mı? (izin ≠ servis açık — bu eksikti)
+  final bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+  if (!serviceEnabled) {
+    debugPrint('⚠️ Konum servisi kapalı (GPS/Ağ ayarlarından açılmalı)');
+    return null;
+  }
+
+  // Kademe 1: son bilinen konum
   try {
     final last = await Geolocator.getLastKnownPosition();
     if (last != null) {
@@ -119,15 +126,38 @@ Future<Position?> _getPosition() async {
     debugPrint('⚠️ getLastKnownPosition hata: $e');
   }
 
-  // Kademe 2: canlı konum — düşük hassasiyet, 15sn timeout
+  // Kademe 2: forceLocationManager ile low accuracy
   try {
     final pos = await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.low, // emülatörde daha hızlı fix
-    ).timeout(const Duration(seconds: 15));
-    debugPrint('📍 getCurrentPosition: ${pos.latitude}, ${pos.longitude}');
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.low,
+        forceLocationManager:
+            true, // ← Fused API yerine doğrudan Android Location Manager
+        timeLimit: const Duration(seconds: 10),
+      ),
+    );
+    debugPrint(
+        '📍 getCurrentPosition (low): ${pos.latitude}, ${pos.longitude}');
     return pos;
   } catch (e) {
-    debugPrint('⚠️ getCurrentPosition başarısız: $e');
+    debugPrint('⚠️ low accuracy başarısız: $e');
+  }
+
+  // Kademe 3: medium accuracy son çare
+  try {
+    final pos = await Geolocator.getCurrentPosition(
+      locationSettings: AndroidSettings(
+        
+        accuracy: LocationAccuracy.medium,
+        forceLocationManager: true,
+        timeLimit: const Duration(seconds: 20),
+      ),
+    );
+    debugPrint(
+        '📍 getCurrentPosition (medium): ${pos.latitude}, ${pos.longitude}');
+    return pos;
+  } catch (e) {
+    debugPrint('❌ getCurrentPosition başarısız: $e');
   }
 
   return null;

@@ -1,9 +1,4 @@
 // 📁 lib/map+directions/map/coord_range_listener.dart
-//
-// google_maps_flutter TAMAMEN KALDIRILDI
-//   Set<Marker> markers       → List<Map<String, dynamic>> locations
-//   marker.position.lat/lng   → loc['latitude'] / loc['longitude']
-//   marker.markerId.value     → loc['id']
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -11,16 +6,11 @@ import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 
 class CoordRangeListener {
-  /// google_maps Marker yerine doğrudan koordinat listesi kullanılıyor.
-  /// Her eleman en az {'id': int, 'latitude': num, 'longitude': num} içermeli.
   final List<Map<String, dynamic>> locations;
-
   final BuildContext context;
   final double triggerDistance;
   final Future<void> Function(int coordId, BuildContext context)?
       onUserNearCoordinate;
-
-  /// type_id = 71 olan user_coord id'leri.
   final Set<int> userCoordIds;
 
   final Set<int> activeMarkers = {};
@@ -30,8 +20,6 @@ class CoordRangeListener {
   DateTime _lastTriggerTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   CoordRangeListener({
-    // Eski API uyumu: map.dart'ta `markers:` key'i kullanılıyordu.
-    // Şimdi `locations:` olarak yeniden adlandırıldı.
     required this.locations,
     required this.context,
     this.triggerDistance = 50.0,
@@ -51,7 +39,11 @@ class CoordRangeListener {
     final positionStream = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 50,
+        // distanceFilter, triggerDistance ile aynı olmamalı.
+        // Örnek: triggerDistance=50m ise distanceFilter=50m olursa
+        // kullanıcı konuma girip çıkarken GPS hiç update göndermeyebilir.
+        // 10m ile her anlamlı harekette update alınır, batarya makul kalır.
+        distanceFilter: 10,
       ),
     );
 
@@ -65,12 +57,21 @@ class CoordRangeListener {
       for (final loc in locations) {
         final lat = (loc['latitude'] as num?)?.toDouble();
         final lng = (loc['longitude'] as num?)?.toDouble();
-        final dynamic rawId = loc['id'];
+        final rawId = loc['id'];
         if (lat == null || lng == null || rawId == null) continue;
 
         final int? coordId =
             rawId is int ? rawId : int.tryParse(rawId.toString());
         if (coordId == null) continue;
+
+        // Kaba mesafe filtresi: 1 km'den uzak lokasyonlar için
+        // Geolocator.distanceBetween çağrısı yapılmaz → CPU tasarrufu
+        final latDiff = (position.latitude - lat).abs();
+        final lngDiff = (position.longitude - lng).abs();
+        if (latDiff > 0.01 || lngDiff > 0.01) continue; // ~1.1 km
+
+        // type_id=71 user_coord → otomatik tetikleme yok
+        if (userCoordIds.contains(coordId)) continue;
 
         final distance = Geolocator.distanceBetween(
           position.latitude,
@@ -79,18 +80,13 @@ class CoordRangeListener {
           lng,
         );
 
-        if (distance > 1000) continue;
-
-        // type_id=71 user_coord'ları için otomatik tetikleme yok
-        if (userCoordIds.contains(coordId)) continue;
-
         if (distance < triggerDistance) {
           stillInside.add(coordId);
 
           if (!activeMarkers.contains(coordId)) {
             activeMarkers.add(coordId);
             debugPrint(
-                "✅ Marker'a ulaşıldı: $coordId | mesafe: ${distance.toStringAsFixed(1)} m");
+                "✅ Marker'a ulaşıldı: $coordId | ${distance.toStringAsFixed(1)} m");
 
             try {
               if (onUserNearCoordinate != null) {
@@ -116,7 +112,6 @@ class CoordRangeListener {
     });
   }
 
-  /// Verilen lat/lng'nin triggerDistance içinde olup olmadığını kontrol eder.
   static Future<bool> isNear({
     required double targetLat,
     required double targetLng,
@@ -134,8 +129,7 @@ class CoordRangeListener {
         targetLng,
       );
 
-      debugPrint(
-          '📏 isNear: mesafe=${dist.toStringAsFixed(1)}m, limit=$maxDistance');
+      debugPrint('📏 isNear: ${dist.toStringAsFixed(1)}m / limit=$maxDistance');
       return dist <= maxDistance;
     } catch (e) {
       debugPrint('❌ isNear konum hatası: $e');
