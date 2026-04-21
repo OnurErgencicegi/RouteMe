@@ -138,16 +138,18 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
 
   Future<void> _addComment(String text, String? parentId) async {
     try {
-      await ApiProvider().addComment(
+      final result = await ApiProvider().addComment(
         activityId: widget.activity.id,
         text: text,
         parentId: parentId,
       );
       if (!mounted) return;
       final session = UserSession();
+      final realId = result?["comment_id"]?.toString() ??
+          "temp_${DateTime.now().millisecondsSinceEpoch}";
       setState(() {
         _comments.add(Comment(
-          id: "temp_${DateTime.now().millisecondsSinceEpoch}",
+          id: realId,
           text: text,
           nickName: session.nickName ?? "Ben",
           pfpImageUrl: session.pfpUrl ?? "",

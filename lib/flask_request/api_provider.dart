@@ -38,8 +38,10 @@ class ApiProvider {
   final String baseUrl = () {
     final url = dotenv.env['API_BASE_URL'];
     assert(
-      url != null && url.isNotEmpty && url.startsWith('https://'),
-      'API_BASE_URL tanımlanmamış veya https:// ile başlamıyor. '
+      // 'https://' yerine sadece 'http' ile başlamasını kontrol ediyoruz.
+      // Bu sayede hem http:// hem de https:// kabul edilmiş oluyor.
+      url != null && url.isNotEmpty && url.startsWith('http'),
+      'API_BASE_URL tanımlanmamış veya geçerli bir URL değil. '
       '.env dosyasını kontrol edin.',
     );
     return url!;
@@ -247,7 +249,7 @@ class ApiProvider {
     try {
       final response =
           await authorizedPost(uri, body: {"activity_id": activityId});
-      if (response.statusCode != 200) {
+      if (response.statusCode != 200 && response.statusCode != 201) {
         throw Exception('Like toggle failed: ${response.statusCode}');
       }
     } catch (e) {
