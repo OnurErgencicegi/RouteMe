@@ -1,3 +1,5 @@
+// 📁 lib/map+directions/directions_service/tomtom_city_resolver.dart
+
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -10,6 +12,8 @@ import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 class TomTomCityResolver {
   TomTomCityResolver._();
 
+  /// Eski API — geriye dönük uyumluluk için korundu.
+  /// Yeni kod CityDetectionService.detect() kullanmalı.
   static Future<bool> resolveAndSetCityId() async {
     final cityId = await getCityIdFromGps();
     if (cityId == null) return false;
@@ -18,8 +22,8 @@ class TomTomCityResolver {
     return true;
   }
 
+  /// Eski API — geriye dönük uyumluluk.
   static Future<int?> getCityIdFromGps() async {
-    // 1. İzin kontrolü
     try {
       final permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied ||
@@ -32,18 +36,18 @@ class TomTomCityResolver {
       return null;
     }
 
-    // 2. Konum al — önce düşük accuracy ile hızlı dene,
-    //    başarısız olursa medium ile tekrar dene
     Position? pos = await _getPositionWithFallback();
     if (pos == null) return null;
-
-    // 3. TomTom Reverse Geocode
-    return await _reverseGeocode(pos.latitude, pos.longitude);
+    return await resolveFromCoords(pos.latitude, pos.longitude);
   }
 
-  /// Önce low accuracy (hızlı, ~3s), başarısız olursa medium (~12s)
+  /// Koordinat → cityId. CityDetectionService tarafından çağrılır.
+  /// GPS işi serviste, geocoding işi burada.
+  static Future<int?> resolveFromCoords(double lat, double lng) async {
+    return await _reverseGeocode(lat, lng);
+  }
+
   static Future<Position?> _getPositionWithFallback() async {
-    // Deneme 1: low accuracy — kapalı alanda bile çalışır, çok hızlı
     try {
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.low,
@@ -56,7 +60,6 @@ class TomTomCityResolver {
           '⚠️ TomTomCityResolver: low accuracy başarısız, medium deneniyor...');
     }
 
-    // Deneme 2: medium accuracy — daha uzun bekle
     try {
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.medium,
@@ -74,7 +77,6 @@ class TomTomCityResolver {
     final apiKey = dotenv.env['TOMTOM_API_KEY'];
     if (apiKey == null || apiKey.isEmpty) {
       debugPrint("❌ TomTomCityResolver: .env'de TOMTOM_API_KEY yok");
-
       return null;
     }
 
@@ -97,8 +99,7 @@ class TomTomCityResolver {
       if (addresses == null || addresses.isEmpty) return null;
 
       final address = addresses[0]['address'] as Map<String, dynamic>? ?? {};
-
-      debugPrint('🗺️ TomTom raw address: $address'); // ← DOĞRU YER
+      debugPrint('🗺️ TomTom raw address: $address');
 
       final candidates = [
         address['municipality'],
@@ -106,9 +107,6 @@ class TomTomCityResolver {
         address['municipalitySubdivision'],
         address['countrySecondarySubdivision'],
       ]
-
-          // TomTom farklı alanlarda şehir döndürebiliyor — hepsini sırayla dene
-
           .whereType<String>()
           .map((s) => s.trim())
           .where((s) => s.isNotEmpty)
@@ -135,12 +133,10 @@ class TomTomCityResolver {
   static int? _matchCityId(String rawCity) {
     final String normalized = _normalize(rawCity);
 
-    // Tam eşleşme
     for (final entry in cityNameToId.entries) {
       if (_normalize(entry.key) == normalized) return entry.value;
     }
 
-    // İçerik eşleşmesi (İstanbul → "istanbul" içeriyor mu?)
     for (final entry in cityNameToId.entries) {
       final String nKey = _normalize(entry.key);
       if (normalized.contains(nKey) || nKey.contains(normalized)) {

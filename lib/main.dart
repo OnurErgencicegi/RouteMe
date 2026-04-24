@@ -16,6 +16,7 @@ import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'auth/secure_storage.dart';
 import 'social/custom_header.dart';
+import 'map+directions/directions_service/city_detection_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,29 +26,42 @@ Future<void> main() async {
   await _initSupabase();
 
   // ── Şehir tespiti ──────────────────────────────────────────────────────────
-  // runApp'ı BLOKLAMAZ. İzin zaten verilmişse arka planda çalışır.
-  // İzin yoksa globals.dart anında null döner — hiçbir fallback YOK.
-  _detectCityInBackground();
+  // CityDetectionService üç katman dener:
+  //   1. Hive cache → anında, UI'ı bloklamaz
+  //   2. lastKnownPosition → GPS fix beklenmez
+  //   3. getCurrentPosition → low/medium fallback
+  //
+  // Katman 1 veya 2 hızlıysa runApp'tan önce globalCityId set olur →
+  // MainPage ilk açılışta doğru şehri gösterir.
+  // Katman 3 ise arka planda devam eder.
+  await _detectCity();
   // ──────────────────────────────────────────────────────────────────────────
 
   runApp(const ProviderScope(child: MyApp()));
 }
 
-/// runApp'tan sonra arka planda çalışır — UI'ı bloklamaz.
-/// detectCityIdFromLocation() zaten globalCityId'yi set eder;
-/// burada sadece log basıyoruz.
-void _detectCityInBackground() {
-  detectCityIdFromLocation().then((cityId) {
-    if (cityId != null) {
-      // globalCityId zaten globals.dart içinde set edildi
-      debugPrint('✅ Arka plan şehir tespiti tamamlandı: $cityId');
+Future<void> _detectCity() async {
+  // Hive cache veya lastKnownPosition varsa bu anında döner (<50ms).
+  // Dolayısıyla runApp'ı pratik olarak bloklamaz.
+  // Sadece taze GPS gerekmesi durumunda bu çağrı uzar — o durumda
+  // timeout'u 3s ile sınırlıyoruz; arka plan taze veriyi günceller.
+  try {
+    await CityDetectionService.detect().timeout(const Duration(seconds: 3),
+        onTimeout: () {
+      debugPrint('⏱ _detectCity: 3s timeout — arka planda devam ediyor');
+      // Zaman aşımında bile servis içeride çalışmaya devam eder;
+      // globalCityId daha sonra set edilecek.
+      return globalCityId; // mevcut değeri koru
+    });
+
+    if (globalCityId != null) {
+      debugPrint('✅ _detectCity: cityId = $globalCityId');
     } else {
-      // İzin yok veya şehir tespit edilemedi → globalCityId null kalır
-      // mainpage.dart bunu görür ve Türkiye genelini gösterir
-      debugPrint(
-          '📍 Şehir tespit edilemedi, globalCityId = null → Türkiye geneli');
+      debugPrint('📍 _detectCity: şehir tespit edilemedi → globalCityId null');
     }
-  });
+  } catch (e) {
+    debugPrint('⚠️ _detectCity: $e');
+  }
 }
 
 Future<void> _loadEnv() async {

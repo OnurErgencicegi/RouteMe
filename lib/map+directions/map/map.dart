@@ -9,6 +9,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
+import 'package:routeappyeni/map+directions/directions_service/city_detection_service.dart';
 
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
@@ -58,8 +59,10 @@ class _MapScreenState extends State<MapScreen>
   List<Polyline> _polylines = [];
   List<Polyline> _walkPolylines = [];
   List<Polyline> _carPolylines = [];
+
   List<Marker> _markers = [];
   List<Marker> _wishlistMarkers = [];
+  List<Marker> _routeMarkers = [];
 
   bool _isLoading = false;
 
@@ -83,18 +86,14 @@ class _MapScreenState extends State<MapScreen>
 
   bool _isPinsLoaded = false;
 
-  // ── Static cache ──────────────────────────────────────────────────────────
-  // Bu alanlar ekran yeniden oluşturulduğunda veriyi korumak için static.
-  // Ancak sonsuz büyüme önlemek için TTL uygulanmaktadır:
-  // _cacheTimestamp'tan itibaren _cacheTTL geçtiyse cache temizlenir.
-  static List<Marker> _cachedMarkers = [];
-  static List<Map<String, dynamic>> _cachedLocations = [];
-  static Set<int> _cachedVisitedIds = {};
-  static List<Map<String, dynamic>> _rangeLocations = [];
-  static DateTime? _cacheTimestamp;
-
-  // 30 dakika sonra cache geçersiz sayılır; aynı şehirde uzun süre
-  // kalan kullanıcılar için bellek birikimini önler.
+  // ── Instance cache ─────────────────────────────────────────────────────────
+  // FIX: static'ten instance'a alındı — birden fazla MapScreen aynı anda
+  // açıksa biri diğerinin cache'ini silemez.
+  List<Marker> _cachedMarkers = [];
+  List<Map<String, dynamic>> _cachedLocations = [];
+  Set<int> _cachedVisitedIds = {};
+  List<Map<String, dynamic>> _rangeLocations = [];
+  DateTime? _cacheTimestamp;
   static const _cacheTTL = Duration(minutes: 30);
 
   SpatialIndex? _spatialIndex;
@@ -132,6 +131,9 @@ class _MapScreenState extends State<MapScreen>
 
   Set<int> _wishlistCoordIds = {};
   bool _wishlistLoading = false;
+
+  // FIX: _initAsync + _handleCityDetection aynı anda çağırırsa çift fetch engeli
+  bool _isFetchingCoords = false;
 
   String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
 
@@ -181,13 +183,11 @@ class _MapScreenState extends State<MapScreen>
     return 0;
   }
 
-  // ── Cache TTL kontrolü ────────────────────────────────────────────────────
-  // Static cache çok uzun süre bellekte kaldıysa temizle.
   void _evictCacheIfStale() {
     if (_cacheTimestamp == null) return;
     if (DateTime.now().difference(_cacheTimestamp!) > _cacheTTL) {
       debugPrint('♻️ Cache TTL doldu, temizleniyor...');
-      _clearStaticCache();
+      _clearCache();
     }
   }
 
@@ -216,6 +216,8 @@ class _MapScreenState extends State<MapScreen>
     super.dispose();
   }
 
+  // ── Progress bar ────────────────────────────────────────────────────────────
+
   void _setProgress(double value) {
     if (!mounted) return;
     setState(() {
@@ -236,6 +238,9 @@ class _MapScreenState extends State<MapScreen>
     _barFadeController.value = 1.0;
   }
 
+  // ── Filtre ──────────────────────────────────────────────────────────────────
+
+  // null ve false aynı davranış: must_see true olmayanlar filtrelenir
   List<Map<String, dynamic>> _applyMustSeeFilter(
       List<Map<String, dynamic>> locs) {
     if (!_mustSeeOnly) return locs;
@@ -254,6 +259,8 @@ class _MapScreenState extends State<MapScreen>
       _markMarkersBuilt(_currentZoom);
     }
   }
+
+  // ── Marker tap ──────────────────────────────────────────────────────────────
 
   void _handleMarkerTap(Map<String, dynamic> locationData) {
     final imageUrl = locationData['imageUrl'] as String? ?? '';
@@ -291,6 +298,8 @@ class _MapScreenState extends State<MapScreen>
     return 0;
   }
 
+  // ── Wishlist ────────────────────────────────────────────────────────────────
+
   Future<void> _loadWishlistIds() async {
     if (_wishlistLoading) return;
     _wishlistLoading = true;
@@ -316,9 +325,12 @@ class _MapScreenState extends State<MapScreen>
     } catch (e) {
       debugPrint('⚠️ _loadWishlistIds: $e');
     } finally {
+      // FIX: finally garantisi — dispose sonrası tekrar mount'ta flag sıkışmaz
       _wishlistLoading = false;
     }
   }
+
+  // ── Marker oluşturma ────────────────────────────────────────────────────────
 
   ({List<Marker> regular, List<Marker> wishlist}) _buildSplitMarkers(
     List<Map<String, dynamic>> locations,
@@ -372,6 +384,8 @@ class _MapScreenState extends State<MapScreen>
         isPeopleMode: _currentMode == MapFilterMode.people);
   }
 
+  // ── Snackbar ────────────────────────────────────────────────────────────────
+
   void _showRetrySnackbar() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -392,6 +406,8 @@ class _MapScreenState extends State<MapScreen>
     ));
   }
 
+  // ── Init ────────────────────────────────────────────────────────────────────
+
   Future<void> _initAsync() async {
     if (widget.singleCoordData != null) {
       setState(() => _isLoading = true);
@@ -406,7 +422,6 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
 
-    // Cache TTL kontrolü: 30 dakikadan eski cache temizlenir
     _evictCacheIfStale();
 
     _setProgress(0.10);
@@ -451,6 +466,8 @@ class _MapScreenState extends State<MapScreen>
     if (permissionGranted) _startRangeListener();
   }
 
+  // ── Rota yükleme ────────────────────────────────────────────────────────────
+
   Future<void> _loadRoute() async {
     await loadRoute(
       routeId: widget.routeId!,
@@ -464,7 +481,7 @@ class _MapScreenState extends State<MapScreen>
           _walkPolylines = List<Polyline>.from(walkPoly);
           _carPolylines = List<Polyline>.from(carPoly);
           _polylines = _isWalking ? _walkPolylines : _carPolylines;
-          _markers = List<Marker>.from(markers);
+          _routeMarkers = List<Marker>.from(markers);
           _orderedCoords = orderedCoords;
           routeCoordinates = routeCoords;
           _isRouteVisible = true;
@@ -485,61 +502,73 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
+  // ── Coord fetch ─────────────────────────────────────────────────────────────
+
   Future<void> _doFetchCoords({required bool isPinsLoaded}) async {
-    await fetchcoords.fetchCoords(
-      mapController: null,
-      isPinsLoaded: isPinsLoaded,
-      cityCoordsCache: _cityCoordsCache,
-      getToken: _apiProvider.getToken,
-      createMarkers: _createMarkers,
-      onMarkersFetched: (markers, locations, visitedIds) async {
-        if (!mounted) return;
+    // FIX: _initAsync + _handleCityDetection aynı anda çağırırsa ikinci engellenir
+    if (_isFetchingCoords) return;
+    _isFetchingCoords = true;
+    try {
+      await fetchcoords.fetchCoords(
+        mapController: null,
+        isPinsLoaded: isPinsLoaded,
+        cityCoordsCache: _cityCoordsCache,
+        getToken: _apiProvider.getToken,
+        createMarkers: _createMarkers,
+        onMarkersFetched: (markers, locations, visitedIds) async {
+          if (!mounted) return;
 
-        if (locations.isEmpty && markers.isEmpty) {
-          debugPrint('⚠️ onMarkersFetched: boş — mevcut cache korunuyor');
+          // Route modu aktifken embedded pin render'ını engelle
+          if (_isRouteVisible) return;
+
+          if (locations.isEmpty && markers.isEmpty) {
+            debugPrint('⚠️ onMarkersFetched: boş — mevcut cache korunuyor');
+            setState(() {
+              _isLoading = false;
+              _isPinsLoaded = false;
+            });
+            _showRetrySnackbar();
+            return;
+          }
+
+          _store.loadedCityId = _activeCityId;
+          _store.addLocations(locations);
+          _store.visitedIds = visitedIds;
+
+          _setProgress(0.90);
+          _cacheTimestamp = DateTime.now();
+
           setState(() {
-            _isLoading = false;
-            _isPinsLoaded = false;
+            _markers = markers;
+            _wishlistMarkers = [];
+            _cachedMarkers = markers;
+            _cachedLocations = locations;
+            _cachedVisitedIds = visitedIds;
           });
-          _showRetrySnackbar();
-          return;
-        }
 
-        _store.loadedCityId = _activeCityId;
-        _store.addLocations(locations);
-        _store.visitedIds = visitedIds;
-
-        _setProgress(0.90);
-
-        // Cache güncelleme zamanını kaydet
-        _cacheTimestamp = DateTime.now();
-
-        setState(() {
-          _markers = markers;
-          _wishlistMarkers = [];
-          _cachedMarkers = markers;
-          _cachedLocations = locations;
-          _cachedVisitedIds = visitedIds;
-        });
-
-        _markMarkersBuilt(_currentZoom);
-        _rangeLocations = List.from(locations);
-        _buildSpatialIndex(locations);
-        if (_rangeListener != null) _startRangeListener();
-        _loadWishlistIds();
-      },
-      markPinsLoaded: () {
-        if (!mounted) return;
-        if (_cachedLocations.isNotEmpty) {
-          setState(() {
-            _isLoading = false;
-            _isPinsLoaded = true;
-          });
-        }
-        _completeProgress();
-      },
-    );
+          _markMarkersBuilt(_currentZoom);
+          _rangeLocations = List.from(locations);
+          _buildSpatialIndex(locations);
+          if (_rangeListener != null) _startRangeListener();
+          _loadWishlistIds();
+        },
+        markPinsLoaded: () {
+          if (!mounted) return;
+          if (_cachedLocations.isNotEmpty) {
+            setState(() {
+              _isLoading = false;
+              _isPinsLoaded = true;
+            });
+          }
+          _completeProgress();
+        },
+      );
+    } finally {
+      _isFetchingCoords = false;
+    }
   }
+
+  // ── Konum izni ──────────────────────────────────────────────────────────────
 
   Future<bool> _checkLocationPermission() async {
     final status = await Permission.location.request();
@@ -558,37 +587,55 @@ class _MapScreenState extends State<MapScreen>
     if (status.isGranted) await _handleCityDetection();
   }
 
-  static bool _cityDetectionDone = false;
+  // ── Şehir tespiti ───────────────────────────────────────────────────────────
+  // FIX: static bool → static Future?
+  // İki instance aynı anda çağırırsa ikincisi birincisini await eder;
+  // flag yarışı ve finally sıfırlanmaması sorunu ortadan kalktı.
+  static Future<void>? _cityDetectionFuture;
 
   Future<void> _handleCityDetection() async {
     if (globalCityId != null) return;
-    if (_cityDetectionDone) return;
-    _cityDetectionDone = true;
-
+    if (_cityDetectionFuture != null) {
+      await _cityDetectionFuture;
+      // Diğer instance tamamladıysa haritayı güncelle
+      if (globalCityId != null) await _afterCityDetected(globalCityId!);
+      return;
+    }
+    _cityDetectionFuture = _doCityDetection();
     try {
-      await Future.delayed(const Duration(milliseconds: 500));
-      final int? detected = await TomTomCityResolver.getCityIdFromGps()
-          .timeout(const Duration(seconds: 20));
+      await _cityDetectionFuture!;
+    } finally {
+      _cityDetectionFuture = null;
+    }
+  }
 
+  Future<void> _doCityDetection() async {
+    // CityDetectionService: Hive cache → lastKnown → GPS/network
+    // 500ms yapay gecikme kaldırıldı, tek servis üzerinden gidiyor
+    try {
+      final detected = await CityDetectionService.detect();
       if (detected != null) {
-        globalCityId = detected;
         debugPrint('✅ map.dart city detection: $detected');
-        final cityName = _cityIdToName(detected);
-        if (cityName != null && cityNameToCoords.containsKey(cityName)) {
-          Future.microtask(() {
-            if (mounted) _mapController.move(cityNameToCoords[cityName]!, 13.0);
-          });
-          if (mounted) await _doFetchCoords(isPinsLoaded: false);
-        }
+        await _afterCityDetected(detected);
       } else {
         debugPrint('⚠️ map.dart city detection: cityId tespit edilemedi');
       }
     } catch (e) {
-      debugPrint('⚠️ City detection: $e');
-    } finally {
-      _cityDetectionDone = false;
+      debugPrint('⚠️ map.dart city detection: $e');
     }
   }
+
+  Future<void> _afterCityDetected(int cityId) async {
+    final cityName = _cityIdToName(cityId);
+    if (cityName != null && cityNameToCoords.containsKey(cityName)) {
+      Future.microtask(() {
+        if (mounted) _mapController.move(cityNameToCoords[cityName]!, 13.0);
+      });
+      if (mounted) await _doFetchCoords(isPinsLoaded: false);
+    }
+  }
+
+  // ── Range listener ──────────────────────────────────────────────────────────
 
   void _startRangeListener() {
     _rangeListener?.stop();
@@ -619,6 +666,8 @@ class _MapScreenState extends State<MapScreen>
     );
     _rangeListener!.start();
   }
+
+  // ── Single coord modu ───────────────────────────────────────────────────────
 
   Future<void> _initSingleCoord() async {
     await CustomMarkers.loadIcons();
@@ -654,12 +703,16 @@ class _MapScreenState extends State<MapScreen>
     _loadWishlistIds();
   }
 
+  // ── Spatial index ───────────────────────────────────────────────────────────
+
   Future<void> _buildSpatialIndex(List<Map<String, dynamic>> locations) async {
     final idx = SpatialIndex(locations);
     final scored = await CoordPrescorer.score(locations);
     idx.setPrecomputedScores(scored.scores, scored.tiers);
     if (mounted) setState(() => _spatialIndex = idx);
   }
+
+  // ── Camera ──────────────────────────────────────────────────────────────────
 
   void _onCameraIdle(MapCamera camera) {
     if (_isRouteVisible || widget.singleCoordData != null) return;
@@ -698,6 +751,8 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
+  // ── Şehir seçimi ────────────────────────────────────────────────────────────
+
   Future<void> _onCitySelected(int cityId, String cityName) async {
     final coords = cityNameToCoords[cityName];
     if (coords != null) _mapController.move(coords, 13.0);
@@ -707,7 +762,10 @@ class _MapScreenState extends State<MapScreen>
     _cityCoordsCache.remove(cityId);
     cachedCityIds.remove(cityId);
     _store.clearForCity(cityId);
-    _clearStaticCache();
+    _clearCache();
+    // FIX: manuel şehir seçiminde Hive cache sıfırlanır,
+    // yoksa eski şehir bir sonraki açılışta geri gelir
+    CityDetectionService.clearCache();
     _filterBarKey.currentState?.resetToPlaces();
 
     setState(() {
@@ -728,6 +786,8 @@ class _MapScreenState extends State<MapScreen>
     _setProgress(0.40);
     await _doFetchCoords(isPinsLoaded: false);
   }
+
+  // ── Kategori filtresi ───────────────────────────────────────────────────────
 
   Future<void> _onCategorySelectionChanged(Set<int> newSelectedIds) async {
     if (!mounted) return;
@@ -794,7 +854,7 @@ class _MapScreenState extends State<MapScreen>
     cachedCityIds.remove(cityId);
     await fetchcoords.clearCoordsCache(cityId);
     _store.clearForCity(cityId);
-    _clearStaticCache();
+    _clearCache();
     setState(() {
       _markers.clear();
       _wishlistMarkers = [];
@@ -809,13 +869,16 @@ class _MapScreenState extends State<MapScreen>
     await _doFetchCoords(isPinsLoaded: false);
   }
 
-  void _clearStaticCache() {
+  // FIX: instance method — artık static field temizlenmiyor
+  void _clearCache() {
     _cachedMarkers.clear();
     _cachedLocations.clear();
     _cachedVisitedIds = {};
     _rangeLocations = [];
-    _cacheTimestamp = null; // TTL sıfırla
+    _cacheTimestamp = null;
   }
+
+  // ── Mod değişimi ────────────────────────────────────────────────────────────
 
   Future<void> _onModeChanged(MapFilterMode mode) async {
     if (_currentMode == mode || !mounted) return;
@@ -861,6 +924,8 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
+  // ── Seyahat modu ────────────────────────────────────────────────────────────
+
   Future<void> _toggleTravelMode() async {
     if (!_isRouteVisible) return;
     setState(() {
@@ -869,6 +934,8 @@ class _MapScreenState extends State<MapScreen>
     });
   }
 
+  // ── Bounds fit ──────────────────────────────────────────────────────────────
+  // FIX: RouteLister ekranın alt yarısını kaplar → bottom padding screenH * 0.50
   void _fitBounds(List<LatLng> pts) {
     if (pts.isEmpty) return;
     final screenH = MediaQuery.of(context).size.height;
@@ -884,50 +951,31 @@ class _MapScreenState extends State<MapScreen>
       bounds:
           LatLngBounds(LatLng(minLat - 0.004, minLng), LatLng(maxLat, maxLng)),
       padding:
-          EdgeInsets.only(left: 48, right: 48, top: 56, bottom: screenH * 0.57),
+          EdgeInsets.only(left: 48, right: 48, top: 56, bottom: screenH * 0.50),
     ));
   }
 
+  // ── Aktivite paylaş ─────────────────────────────────────────────────────────
+  // FIX: duplicate GPS çağrısı kaldırıldı — tek kaynak _rangeListener.activeMarkers
   Future<void> _onShareActivityPressed() async {
-    Position? pos;
-    try {
-      pos = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
-      ).timeout(const Duration(seconds: 6));
-    } catch (_) {}
-
-    const double shareRange = 50.0;
-    Map<String, dynamic>? nearestCoord;
-    double nearestDist = double.infinity;
-
-    if (pos != null) {
-      final locsToSearch =
-          _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
-      for (final loc in locsToSearch) {
-        final lat = (loc['latitude'] as num?)?.toDouble();
-        final lng = (loc['longitude'] as num?)?.toDouble();
-        if (lat == null || lng == null) continue;
-        final dist =
-            Geolocator.distanceBetween(pos.latitude, pos.longitude, lat, lng);
-        if (dist < shareRange && dist < nearestDist) {
-          nearestDist = dist;
-          nearestCoord = loc;
-        }
-      }
-    }
-
     if (!mounted) return;
 
-    if (nearestCoord != null) {
-      debugPrint('📍 Yakın coord: "${nearestCoord['name']}" '
-          '(${nearestDist.toStringAsFixed(1)}m)');
+    final nearbyId = _rangeListener?.activeMarkers.isNotEmpty == true
+        ? _rangeListener!.activeMarkers.first
+        : null;
+
+    if (nearbyId != null) {
+      final locsToSearch =
+          _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
+      final nearLoc =
+          locsToSearch.where((l) => _locId(l) == nearbyId).firstOrNull;
       await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => ShareActivityScreen(
-              coordId: _locId(nearestCoord!) > 0 ? _locId(nearestCoord!) : null,
-              coordName: nearestCoord!['name'] as String?,
-              coordImageUrl: nearestCoord!['imageUrl'] as String?,
+              coordId: nearbyId,
+              coordName: nearLoc?['name'] as String?,
+              coordImageUrl: nearLoc?['imageUrl'] as String?,
               isInRange: true,
             ),
           ));
@@ -953,38 +1001,19 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
 
-    final nearbyId = _rangeListener?.activeMarkers.isNotEmpty == true
-        ? _rangeListener!.activeMarkers.first
-        : null;
-
-    if (nearbyId != null) {
-      final nearLoc =
-          (_rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations)
-              .where((l) => _locId(l) == nearbyId)
-              .firstOrNull;
-      await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ShareActivityScreen(
-              coordId: nearbyId,
-              coordName: nearLoc?['name'] as String?,
-              coordImageUrl: nearLoc?['imageUrl'] as String?,
-              isInRange: true,
-            ),
-          ));
-    } else {
-      await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const ShareActivityScreen(
-              coordId: null,
-              coordName: null,
-              coordImageUrl: null,
-              isInRange: false,
-            ),
-          ));
-    }
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const ShareActivityScreen(
+            coordId: null,
+            coordName: null,
+            coordImageUrl: null,
+            isInRange: false,
+          ),
+        ));
   }
+
+  // ── Konumuma git ────────────────────────────────────────────────────────────
 
   Future<void> _goToMyLocation() async {
     try {
@@ -994,6 +1023,8 @@ class _MapScreenState extends State<MapScreen>
       _mapController.move(LatLng(pos.latitude, pos.longitude), 15);
     } catch (_) {}
   }
+
+  // ── Build ────────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -1054,13 +1085,18 @@ class _MapScreenState extends State<MapScreen>
               ),
               if (_polylines.isNotEmpty)
                 RepaintBoundary(child: PolylineLayer(polylines: _polylines)),
-              if (_markers.isNotEmpty)
+              // Embedded pin'ler — sadece route modu kapalıyken gösterilir
+              if (!_isRouteVisible && _markers.isNotEmpty)
                 RepaintBoundary(
                     child: MarkerLayer(markers: _markers, rotate: false)),
-              if (_wishlistMarkers.isNotEmpty)
+              if (!_isRouteVisible && _wishlistMarkers.isNotEmpty)
                 RepaintBoundary(
                     child:
                         MarkerLayer(markers: _wishlistMarkers, rotate: false)),
+              // Rota marker'ları — sadece route modu açıkken gösterilir
+              if (_isRouteVisible && _routeMarkers.isNotEmpty)
+                RepaintBoundary(
+                    child: MarkerLayer(markers: _routeMarkers, rotate: false)),
             ],
           ),
         ),
@@ -1175,6 +1211,7 @@ class _MapScreenState extends State<MapScreen>
 }
 
 // ── Loading bar ───────────────────────────────────────────────────────────────
+
 class _TealLoadingBar extends StatelessWidget {
   final double progress;
   const _TealLoadingBar({required this.progress});
@@ -1196,6 +1233,7 @@ class _TealLoadingBar extends StatelessWidget {
 }
 
 // ── Must-see toggle ───────────────────────────────────────────────────────────
+
 class _MustSeeToggle extends StatelessWidget {
   final bool active;
   final VoidCallback onToggle;
@@ -1235,6 +1273,7 @@ class _MustSeeToggle extends StatelessWidget {
 }
 
 // ── Share FAB ─────────────────────────────────────────────────────────────────
+
 class _ShareActivityFab extends StatelessWidget {
   final bool hasSelection;
   final VoidCallback onPressed;
@@ -1329,6 +1368,7 @@ class _CameraPainter extends CustomPainter {
 }
 
 // ── Route Loading Overlay ─────────────────────────────────────────────────────
+
 class _RouteLoadingOverlay extends StatefulWidget {
   const _RouteLoadingOverlay();
   @override
@@ -1340,6 +1380,8 @@ class _RouteLoadingOverlayState extends State<_RouteLoadingOverlay>
   late final AnimationController _ctrl;
   late final Animation<double> _barAnim, _fadeAnim;
   late final List<String> _shuffled;
+  // FIX: Future.delayed zinciri → Timer.periodic (dispose'da kesin temizlik)
+  late final Timer _factTimer;
   int _factIndex = 0;
 
   @override
@@ -1353,19 +1395,22 @@ class _RouteLoadingOverlayState extends State<_RouteLoadingOverlay>
     _fadeAnim = Tween<double>(begin: 0.0, end: 1.0).animate(CurvedAnimation(
         parent: _ctrl,
         curve: const Interval(0.0, 0.04, curve: Curves.easeOut)));
-    Future.delayed(const Duration(milliseconds: 3000), _nextFact);
+    _factTimer = Timer.periodic(
+      const Duration(milliseconds: 3000),
+      (_) => _nextFact(),
+    );
   }
 
   void _nextFact() {
     if (!mounted) return;
     setState(
         () => _factIndex = (_factIndex + 1).clamp(0, _shuffled.length - 1));
-    if (_factIndex < _shuffled.length - 1)
-      Future.delayed(const Duration(milliseconds: 3000), _nextFact);
+    if (_factIndex >= _shuffled.length - 1) _factTimer.cancel();
   }
 
   @override
   void dispose() {
+    _factTimer.cancel();
     _ctrl.dispose();
     super.dispose();
   }
