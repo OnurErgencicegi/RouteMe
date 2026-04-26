@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/social/home.dart';
 import 'package:routeappyeni/social/explore.dart';
+import 'package:routeappyeni/social/search_overlay.dart';
 
 const _teal = Color(0xFF2BAE9A);
 const _cardColor = Color(0xFFFFFFFF);
@@ -31,28 +32,76 @@ class _SocialPageState extends State<SocialPage>
     super.dispose();
   }
 
+  void _openSearch() {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => const SearchOverlay(),
+        transitionsBuilder: (_, animation, __, child) {
+          return FadeTransition(
+            opacity: animation,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, -0.04),
+                end: Offset.zero,
+              ).animate(
+                  CurvedAnimation(parent: animation, curve: Curves.easeOut)),
+              child: child,
+            ),
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 220),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
+        // ── Arama çubuğu (tıklanabilir, kalması gereken alan input) ────────────────────
+        Container(
+          color: _cardColor,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: GestureDetector(
+            onTap: _openSearch,
+            child: Container(
+              height: 40,
+              decoration: BoxDecoration(
+                color: _bg,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _border),
+              ),
+              child: const Row(
+                children: [
+                  SizedBox(width: 10),
+                  Icon(Icons.search_rounded, size: 18, color: _textMuted),
+                  SizedBox(width: 8),
+                  Text(
+                    'Rotalar, kullanıcılar ra...',
+                    style: TextStyle(fontSize: 14, color: _textMuted),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        // ── Tab Bar ───────────────────────────────────────────────────────
         Container(
           color: _cardColor,
           child: Column(
             children: [
-              // Üst çizgi — ince separator
               Container(height: 1, color: _border),
               TabBar(
                 controller: _tabController,
                 labelColor: _teal,
                 unselectedLabelColor: _textMuted,
-                // Tab'ların tüm genişlikte değil label genişliğinde indicator
                 indicatorSize: TabBarIndicatorSize.label,
                 indicator: UnderlineTabIndicator(
                   borderSide: const BorderSide(color: _teal, width: 2.5),
                   borderRadius: BorderRadius.circular(2),
                 ),
-                dividerColor:
-                    Colors.transparent, // Flutter 3.x'te çift çizgiyi önler
+                dividerColor: Colors.transparent,
                 labelStyle: const TextStyle(
                   fontWeight: FontWeight.w700,
                   fontSize: 13,
@@ -62,7 +111,6 @@ class _SocialPageState extends State<SocialPage>
                   fontWeight: FontWeight.w400,
                   fontSize: 13,
                 ),
-                // Tab padding — icon ile text arasındaki boşluğu dengeler
                 tabAlignment: TabAlignment.fill,
                 tabs: const [
                   Tab(
@@ -80,9 +128,11 @@ class _SocialPageState extends State<SocialPage>
             ],
           ),
         ),
+
+        // ── Tab İçerikleri ────────────────────────────────────────────────
         Expanded(
           child: ColoredBox(
-            color: _bg, // tab içeriği arka planı beyaz yerine hafif krem
+            color: _bg,
             child: TabBarView(
               controller: _tabController,
               children: const [

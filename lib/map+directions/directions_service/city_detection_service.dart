@@ -1,13 +1,16 @@
 // 📁 lib/map+directions/directions_service/city_detection_service.dart
 //
-// Üç katmanlı hız hiyerarşisi:
+// Dört katmanlı hız hiyerarşisi:
 //   1. Hive cache   → anında (<1ms),  TTL: 6 saat
 //   2. lastKnown    → hızlı (~0ms),   GPS fix beklenmez
-//   3. currentPos   → yavaş (5-15s),  low → medium fallback
-
+//   3. currentPos   → yavaş (4-8s),   low → medium fallback
+//   4. IP fallback  → orta (~2s),     GPS yoksa IP'den şehir tahmini
+import 'dart:async'; // TimeoutException için
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
@@ -20,7 +23,6 @@ class CityDetectionService {
   static const _keyTs = 'city_ts';
   static const _cacheTTL = Duration(hours: 6);
 
-  // Kutuyu bir kez aç, sonra tekrar kullan
   static Box? _box;
   static Future<Box> _openBox() async {
     if (_box != null && _box!.isOpen) return _box!;
@@ -28,7 +30,6 @@ class CityDetectionService {
     return _box!;
   }
 
-  /// Hive'daki son başarılı cityId'yi döner. TTL dolmuşsa null.
   static Future<int?> _cachedCityId() async {
     try {
       final box = await _openBox();
@@ -47,6 +48,8 @@ class CityDetectionService {
     }
   }
 
+  static Future<int?> getCachedOnly() => _cachedCityId();
+
   static Future<void> _writeCityId(int id) async {
     try {
       final box = await _openBox();
@@ -57,40 +60,44 @@ class CityDetectionService {
     }
   }
 
-  /// Tek giriş noktası. globalCityId'yi set eder ve döner.
-  /// Hiçbir adımda fırlatmaz — her hata yakalanır.
   static Future<int?> detect() async {
-    // ── İzin kontrolü ───────────────────────────────────────────────────────
-    final hasPermission = await _hasLocationPermission();
-    if (!hasPermission) {
-      debugPrint('⚠️ CityDetectionService: konum izni yok');
-      // İzin yoksa bile Hive cache'i dene
+    // ── Tanı logu ────────────────────────────────────────────────────────────
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    final permission = await Geolocator.checkPermission();
+    debugPrint('🔍 GPS servisi: $serviceEnabled | İzin: $permission');
+
+    final hasPermission = permission == LocationPermission.always ||
+        permission == LocationPermission.whileInUse;
+
+    // ── İzin yoksa veya GPS kapalıysa: cache → IP fallback ──────────────────
+    if (!hasPermission || !serviceEnabled) {
+      debugPrint(
+          '⚠️ CityDetectionService: GPS kullanılamıyor → cache veya IP deneniyor');
       final cached = await _cachedCityId();
       if (cached != null) {
         globalCityId = cached;
         return cached;
       }
-      return null;
+      return await _runIpFallback();
     }
 
-    // ── Katman 1: Hive cache ─────────────────────────────────────────────────
+    // ── Katman 1: Hive cache ──────────────────────────────────────────────────
     final cached = await _cachedCityId();
     if (cached != null) {
       globalCityId = cached;
-      // Arka planda tazele (await yok — UI'ı bloklamaz)
       _refreshInBackground();
       return cached;
     }
 
-    // ── Katman 2: Son bilinen konum (GPS fix beklenmez) ──────────────────────
+    // ── Katman 2: Son bilinen konum ───────────────────────────────────────────
     try {
       final last = await Geolocator.getLastKnownPosition();
       if (last != null) {
         final age = DateTime.now().difference(last.timestamp);
+        debugPrint(
+            '📍 CityDetectionService: lastKnown (${age.inMinutes}dk önce) → '
+            '(${last.latitude}, ${last.longitude})');
         if (age < const Duration(hours: 2)) {
-          debugPrint(
-              '📍 CityDetectionService: lastKnown (${age.inMinutes}dk önce) → '
-              '(${last.latitude}, ${last.longitude})');
           final id = await TomTomCityResolver.resolveFromCoords(
               last.latitude, last.longitude);
           if (id != null) {
@@ -99,27 +106,74 @@ class CityDetectionService {
             return id;
           }
         }
+      } else {
+        debugPrint(
+            '⚠️ CityDetectionService: lastKnown null — hiç GPS fix olmamış');
       }
     } catch (e) {
       debugPrint('⚠️ CityDetectionService: lastKnown hatası → $e');
     }
 
-    // ── Katman 3: Taze GPS (low → medium fallback) ───────────────────────────
+    // ── Katman 3: Taze GPS ────────────────────────────────────────────────────
     final pos = await _getFreshPosition();
-    if (pos == null) return null;
-
-    final id =
-        await TomTomCityResolver.resolveFromCoords(pos.latitude, pos.longitude);
-    if (id != null) {
-      globalCityId = id;
-      await _writeCityId(id);
+    if (pos != null) {
+      final id = await TomTomCityResolver.resolveFromCoords(
+          pos.latitude, pos.longitude);
+      if (id != null) {
+        globalCityId = id;
+        await _writeCityId(id);
+        return id;
+      }
     }
-    return id;
+
+    // ── Katman 4: IP tabanlı fallback ─────────────────────────────────────────
+    debugPrint('📡 CityDetectionService: GPS yok, IP fallback deneniyor...');
+    return await _runIpFallback();
   }
 
-  /// Cache'i bloklamadan arka planda günceller.
+  // ── IP Fallback ─────────────────────────────────────────────────────────────
+  static Future<int?> _runIpFallback() async {
+    try {
+      final response = await http
+          .get(Uri.parse(
+              'http://ip-api.com/json/?fields=city,regionName&lang=tr'))
+          .timeout(const Duration(seconds: 6));
+
+      if (response.statusCode != 200) {
+        debugPrint('❌ IP fallback: HTTP ${response.statusCode}');
+        return null;
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final city = data['city'] as String? ?? '';
+      final region = data['regionName'] as String? ?? '';
+
+      debugPrint('📡 IP fallback → city: $city | region: $region');
+
+      for (final candidate in [city, region]) {
+        if (candidate.isEmpty) continue;
+        final id = TomTomCityResolver.matchCity(candidate);
+        if (id != null) {
+          debugPrint('✅ IP fallback eşleşti: "$candidate" → cityId=$id');
+          globalCityId = id;
+          await _writeCityId(id);
+          return id;
+        }
+        debugPrint('❌ IP fallback: "$candidate" eşleşmedi');
+      }
+
+      debugPrint('⚠️ IP fallback: hiçbir aday eşleşmedi');
+      return null;
+    } catch (e) {
+      debugPrint('❌ IP fallback hatası → $e');
+      return null;
+    }
+  }
+
   static void _refreshInBackground() {
     Future(() async {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) return;
       final hasPermission = await _hasLocationPermission();
       if (!hasPermission) return;
       final pos = await _getFreshPosition();
@@ -146,32 +200,44 @@ class CityDetectionService {
   }
 
   static Future<Position?> _getFreshPosition() async {
-    // Deneme 1: low accuracy — 5s
+    // Deneme 1: low accuracy — 4s
     try {
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.low,
-      ).timeout(const Duration(seconds: 5));
-      debugPrint('📍 CityDetectionService: low accuracy → OK');
-      return pos;
-    } catch (_) {
+        timeLimit: const Duration(seconds: 4),
+      );
       debugPrint(
-          '⚠️ CityDetectionService: low accuracy başarısız, medium deneniyor...');
+          '📍 CityDetectionService: low accuracy → OK (${pos.latitude}, ${pos.longitude})');
+      return pos;
+    } on TimeoutException {
+      debugPrint('⚠️ CityDetectionService: low accuracy timeout');
+    } on LocationServiceDisabledException {
+      debugPrint('❌ CityDetectionService: GPS servisi kapalı');
+      return null;
+    } catch (e) {
+      debugPrint('⚠️ CityDetectionService: low accuracy hatası → $e');
     }
 
-    // Deneme 2: medium accuracy — 15s
+    // Deneme 2: medium accuracy — 8s
     try {
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.medium,
-      ).timeout(const Duration(seconds: 15));
-      debugPrint('📍 CityDetectionService: medium accuracy → OK');
+        timeLimit: const Duration(seconds: 8),
+      );
+      debugPrint(
+          '📍 CityDetectionService: medium accuracy → OK (${pos.latitude}, ${pos.longitude})');
       return pos;
+    } on TimeoutException {
+      debugPrint('❌ CityDetectionService: medium accuracy timeout');
+    } on LocationServiceDisabledException {
+      debugPrint('❌ CityDetectionService: GPS servisi kapalı');
     } catch (e) {
       debugPrint('❌ CityDetectionService: konum alınamadı → $e');
-      return null;
     }
+
+    return null;
   }
 
-  /// Cache'i elle temizle (şehir değiştirildiğinde çağır).
   static Future<void> clearCache() async {
     try {
       final box = await _openBox();

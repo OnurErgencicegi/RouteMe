@@ -1,69 +1,86 @@
-import 'package:flutter/foundation.dart'; // debugPrint için
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class SecureLocalStorage extends LocalStorage {
-  // 🔐 Secure Storage'ı platformlara özel güvenlik ayarlarıyla oluşturuyoruz
-  // Android:
-  // - encryptedSharedPreferences → root/backup riskini azaltır
-  // iOS:
-  // - first_unlock → cihaz kilidi açılmadan token okunamaz
   final _storage = const FlutterSecureStorage(
-    // ❌ androidOptions: AndroidOptions(...)  // v9 ve öncesi
-    // ✅ v10 FIX:
-    aOptions: AndroidOptions(
-      encryptedSharedPreferences: true,
-    ),
-    iOptions: IOSOptions(
-      accessibility: KeychainAccessibility.first_unlock,
-    ),
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
   );
 
-  // 🔑 Supabase'in session'ı sakladığı varsayılan key
-  // Eğer Supabase versiyonunda hata alırsan:
-  // static const String _key = 'SUPABASE_SESSION';
-  static const String _key = supabasePersistSessionKey;
+  static const String _sessionKey = supabasePersistSessionKey;
+
+  // ── "Oturumu açık tut" tercihi için ayrı key ──────────────────────────────
+  // Session key'inden bağımsız tutuyoruz — logout'ta session silinse bile
+  // bu tercih bir sonraki girişe kadar korunur, login'de üzerine yazılır.
+  static const String _keepKey = 'keep_logged_in';
 
   SecureLocalStorage();
 
-  @override
-  Future<void> initialize() async {
-    // 📌 Şu an için ekstra bir init işlemine gerek yok
-    // (Supabase bunu otomatik kullanıyor)
+  // ── Keep logged in tercihi ─────────────────────────────────────────────────
+
+  Future<void> setKeepLoggedIn(bool value) async {
+    await _storage.write(key: _keepKey, value: value.toString());
+    debugPrint('🔒 keep_logged_in → $value');
   }
+
+  /// Güvenli default: key hiç yazılmamışsa (ilk kurulum) false döner.
+  Future<bool> getKeepLoggedIn() async {
+    try {
+      final val = await _storage.read(key: _keepKey);
+      return val == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ── LocalStorage override'ları ─────────────────────────────────────────────
+
+  @override
+  Future<void> initialize() async {}
 
   @override
   Future<bool> hasAccessToken() async {
-    // 🔍 Secure storage'da session var mı diye kontrol eder
-    // containsKey async döndüğü için await şart
-    return await _storage.containsKey(key: _key);
+    try {
+      return await _storage.containsKey(key: _sessionKey);
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
   Future<String?> accessToken() async {
-    // 🔓 Supabase session string'ini secure storage'dan okur
-    return await _storage.read(key: _key);
+    try {
+      return await _storage.read(key: _sessionKey);
+    } catch (_) {
+      return null;
+    }
   }
 
+  /// Supabase her token refresh'te bu metodu çağırır.
+  /// keepLoggedIn = false ise yazmıyoruz — uygulama kapanıp açılınca
+  /// storage boş olacağı için Supabase session'ı restore edemez → login ekranı.
   @override
   Future<void> persistSession(String persistSessionString) async {
-    // 💾 Supabase session'ı güvenli alana yazar
-    debugPrint("🔐 Supabase session secure storage'a kaydedildi");
-    await _storage.write(key: _key, value: persistSessionString);
+    final keep = await getKeepLoggedIn();
+    if (!keep) {
+      debugPrint('🔒 persistSession: keep_logged_in=false — yazılmadı');
+      return;
+    }
+    debugPrint('🔐 persistSession: session secure storage\'a yazıldı');
+    await _storage.write(key: _sessionKey, value: persistSessionString);
   }
 
   @override
   Future<void> removePersistedSession() async {
-    // 🧹 Logout sırasında Supabase session'ı siler
-    debugPrint("🧹 Supabase session secure storage'dan silindi");
-    await _storage.delete(key: _key);
+    debugPrint('🧹 removePersistedSession: session silindi');
+    await _storage.delete(key: _sessionKey);
+    // _keepKey'i burada SİLMİYORUZ —  bir sonraki login'de üzerine yazılır.
+    // Silseydik her logout sonrası kullanıcı checkbox'ı tekrar göremezdi.
   }
 
-  // 🧨 OPSİYONEL AMA ÇOK FAYDALI
-  // Debug, test veya "tam temizlik" gereken durumlarda kullanılır
-  // (Normal logout'ta çağırman şart değil)
   Future<void> clearAll() async {
-    debugPrint("🔥 Tüm secure storage temizlendi");
+    debugPrint('🔥 clearAll: tüm secure storage temizlendi');
     await _storage.deleteAll();
   }
 }

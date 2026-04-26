@@ -30,14 +30,16 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen> {
   final _apiProvider = ApiProvider();
 
-  // ⚠️ TEST AMAÇLI HARDCODE – PROD ÖNCESİ SİL
-  final _emailController =
-      TextEditingController(text: "onurergencicegii@gmail.com");
-  final _passwordController = TextEditingController(text: "Asus3248!");
-  final _nicknameController = TextEditingController(text: "onur_erg07");
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _nicknameController = TextEditingController();
 
   bool _isLoading = false;
   bool _obscurePassword = true;
+
+  String? _nicknameError;
+  String? _emailError;
+  String? _passwordError;
 
   @override
   void dispose() {
@@ -120,20 +122,46 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final password = _passwordController.text;
     final nickname = _nicknameController.text.trim();
 
-    if (email.isEmpty || password.isEmpty || nickname.isEmpty) {
-      _showSnackBar("Tüm alanları doldurun.");
-      return false;
+    bool valid = true;
+
+    String? nicknameErr;
+    String? emailErr;
+    String? passwordErr;
+
+    if (nickname.isEmpty) {
+      nicknameErr = "Kullanıcı adı gerekli.";
+      valid = false;
+    } else if (nickname.length < 3 || nickname.length > 30) {
+      nicknameErr = "Kullanıcı adı 3-30 karakter olmalıdır.";
+      valid = false;
+    } else if (!RegExp(r'^[a-zA-Z0-9_.]+$').hasMatch(nickname)) {
+      nicknameErr = "Kullanıcı adı geçersiz karakterler içeriyor.";
+      valid = false;
     }
-    if (nickname.length < 3 || nickname.length > 30) {
-      _showSnackBar("Kullanıcı adı 3-30 karakter olmalıdır.");
-      return false;
+
+    if (email.isEmpty) {
+      emailErr = "Email gerekli.";
+      valid = false;
+    } else if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      emailErr = "Geçerli bir e-posta adresi girin.";
+      valid = false;
     }
-    final validChars = RegExp(r'^[a-zA-Z0-9_.]+$');
-    if (!validChars.hasMatch(nickname)) {
-      _showSnackBar("Kullanıcı adı geçersiz karakterler içeriyor.");
-      return false;
+
+    if (password.isEmpty) {
+      passwordErr = "Şifre gerekli.";
+      valid = false;
+    } else if (password.length < 6) {
+      passwordErr = "Şifre en az 6 karakter olmalı.";
+      valid = false;
     }
-    return true;
+
+    setState(() {
+      _nicknameError = nicknameErr;
+      _emailError = emailErr;
+      _passwordError = passwordErr;
+    });
+
+    return valid;
   }
 
   Future<void> _register(DateTime birthDate) async {
@@ -164,9 +192,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
               email: email,
               nickname: nickname,
               birthDate: birthStr,
-              // RegisterScreen'in callback'ini doğrudan ilet.
-              // Gerçek navigasyon main.dart'taki auth stream'i halleder;
-              // bu callback sadece yedek/bildirim amaçlıdır.
               onVerificationSuccess: widget.onRegisterSuccess,
             ),
           ),
@@ -186,8 +211,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // _isLoading true iken Scaffold olmadan doğrudan widget döndürmek
-    // arka planı siyah gösterir. Container + _bgColor ile düzeltiyoruz.
     if (_isLoading) {
       return Container(
         color: _bgColor,
@@ -197,92 +220,114 @@ class _RegisterScreenState extends State<RegisterScreen> {
       );
     }
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Kullanıcı adı
-          const _FieldLabel(label: "Kullanıcı Adı"),
-          const SizedBox(height: 6),
-          _InputField(
-            controller: _nicknameController,
-            hint: "onur_erg07",
-            prefixIcon: Icons.badge_outlined,
-            inputFormatters: [
-              FilteringTextInputFormatter.deny(RegExp(r'\s')),
-              FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_.]')),
-              LengthLimitingTextInputFormatter(30),
-            ],
-          ),
-          const SizedBox(height: 16),
+    return AbsorbPointer(
+      absorbing: _isLoading,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Kullanıcı adı
+            const _FieldLabel(label: "Kullanıcı Adı"),
+            const SizedBox(height: 6),
+            _InputField(
+              controller: _nicknameController,
+              hint: "",
+              prefixIcon: Icons.badge_outlined,
+              errorText: _nicknameError,
+              inputFormatters: [
+                FilteringTextInputFormatter.deny(RegExp(r'\s')),
+                FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_.]')),
+                LengthLimitingTextInputFormatter(30),
+              ],
+              onChanged: (_) {
+                if (_nicknameError != null) {
+                  setState(() => _nicknameError = null);
+                }
+              },
+            ),
+            const SizedBox(height: 16),
 
-          // Email
-          const _FieldLabel(label: "Email"),
-          const SizedBox(height: 6),
-          _InputField(
-            controller: _emailController,
-            hint: "ornek@mail.com",
-            prefixIcon: Icons.email_outlined,
-            keyboardType: TextInputType.emailAddress,
-          ),
-          const SizedBox(height: 16),
+            // Email
+            const _FieldLabel(label: "Email"),
+            const SizedBox(height: 6),
+            _InputField(
+              controller: _emailController,
+              hint: "",
+              prefixIcon: Icons.email_outlined,
+              keyboardType: TextInputType.emailAddress,
+              errorText: _emailError,
+              onChanged: (_) {
+                if (_emailError != null) {
+                  setState(() => _emailError = null);
+                }
+              },
+            ),
+            const SizedBox(height: 16),
 
-          // Şifre
-          const _FieldLabel(label: "Şifre"),
-          const SizedBox(height: 6),
-          _InputField(
-            controller: _passwordController,
-            hint: "••••••••",
-            prefixIcon: Icons.lock_outline_rounded,
-            obscure: _obscurePassword,
-            suffixIcon: GestureDetector(
-              onTap: () => setState(() => _obscurePassword = !_obscurePassword),
-              child: Icon(
-                _obscurePassword
-                    ? Icons.visibility_off_outlined
-                    : Icons.visibility_outlined,
-                color: _textMuted,
-                size: 20,
+            // Şifre
+            const _FieldLabel(label: "Şifre"),
+            const SizedBox(height: 6),
+            _InputField(
+              controller: _passwordController,
+              hint: "",
+              prefixIcon: Icons.lock_outline_rounded,
+              obscure: _obscurePassword,
+              errorText: _passwordError,
+              onChanged: (_) {
+                if (_passwordError != null) {
+                  setState(() => _passwordError = null);
+                }
+              },
+              suffixIcon: GestureDetector(
+                onTap: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
+                child: Icon(
+                  _obscurePassword
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  color: _textMuted,
+                  size: 20,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
 
-          // Age note
-          Container(
-            margin: const EdgeInsets.only(top: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: _tealPale,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: _tealMid),
-            ),
-            child: Row(
-              children: const [
-                Icon(Icons.info_outline, size: 15, color: _teal),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    "Kayıt sırasında doğum tarihiniz istenecek. Uygulama 18+ içindir.",
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: _teal,
-                        fontWeight: FontWeight.w600,
-                        height: 1.4),
+            // Age note
+            Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: _tealPale,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _tealMid),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.info_outline, size: 15, color: _teal),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      "Kayıt sırasında doğum tarihiniz istenecek. Uygulama 18+ içindir.",
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: _teal,
+                          fontWeight: FontWeight.w600,
+                          height: 1.4),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 24),
+            const SizedBox(height: 24),
 
-          // Kayıt Ol button
-          _PrimaryButton(
-            label: "Kayıt Ol",
-            onTap: _selectDateAndRegister,
-          ),
-        ],
+            // Kayıt Ol button
+            _PrimaryButton(
+              label: "Kayıt Ol",
+              onTap: _selectDateAndRegister,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -302,6 +347,7 @@ class _FieldLabel extends StatelessWidget {
         fontSize: 12,
         fontWeight: FontWeight.w700,
         color: _textPrimary,
+        letterSpacing: 0.2,
       ),
     );
   }
@@ -315,6 +361,8 @@ class _InputField extends StatelessWidget {
   final Widget? suffixIcon;
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;
+  final String? errorText;
+  final ValueChanged<String>? onChanged;
 
   const _InputField({
     required this.controller,
@@ -324,34 +372,62 @@ class _InputField extends StatelessWidget {
     this.suffixIcon,
     this.keyboardType,
     this.inputFormatters,
+    this.errorText,
+    this.onChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: _bgColor,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: _border),
-      ),
-      child: TextField(
-        controller: controller,
-        obscureText: obscure,
-        keyboardType: keyboardType,
-        inputFormatters: inputFormatters,
-        style: const TextStyle(
-            fontSize: 14, fontWeight: FontWeight.w600, color: _textPrimary),
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle:
-              const TextStyle(color: _textMuted, fontWeight: FontWeight.w400),
-          prefixIcon: Icon(prefixIcon, color: _textMuted, size: 19),
-          suffixIcon: suffixIcon,
-          border: InputBorder.none,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    final hasError = errorText != null && errorText!.isNotEmpty;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          decoration: BoxDecoration(
+            color: _bgColor,
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: hasError ? const Color(0xFFE05C5C) : _border,
+              width: hasError ? 1.5 : 1.0,
+            ),
+          ),
+          child: TextField(
+            controller: controller,
+            obscureText: obscure,
+            keyboardType: keyboardType,
+            inputFormatters: inputFormatters,
+            onChanged: onChanged,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: _textPrimary,
+            ),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: const TextStyle(
+                  color: _textMuted, fontWeight: FontWeight.w400),
+              prefixIcon: Icon(prefixIcon, color: _textMuted, size: 19),
+              suffixIcon: suffixIcon,
+              border: InputBorder.none,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            ),
+          ),
         ),
-      ),
+        if (hasError) ...[
+          const SizedBox(height: 5),
+          Text(
+            errorText!,
+            style: const TextStyle(
+              fontSize: 11,
+              color: Color(0xFFE05C5C),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -373,7 +449,7 @@ class _PrimaryButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(14),
           boxShadow: [
             BoxShadow(
-              color: _teal.withOpacity(0.28),
+              color: _teal.withValues(alpha: 0.28),
               blurRadius: 16,
               offset: const Offset(0, 6),
             ),

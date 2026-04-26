@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -63,8 +64,10 @@ class ApiProvider {
   // Kullanıcı çıkış yaptığında Supabase oturumu + HTTP bağlantıları kapatılır.
   static Future<void> logout() async {
     await Supabase.instance.client.auth.signOut();
-    _client.close();
-    if (kDebugMode) debugPrint('⛔ Logout: client kapatıldı');
+    // _client.close() — KALDIRILDI
+    // http.Client TCP bağlantılarını OS zaten temizler,
+    // manuel kapatmaya gerek yok
+    if (kDebugMode) debugPrint('⛔ Logout: Supabase oturumu kapatıldı');
   }
 
   // ===========================================================================
@@ -540,53 +543,81 @@ class ApiProvider {
   // 🌍 EXPLORE & HOME FEED
   // ===========================================================================
 
-  Future<List<ActivityModel>> fetchExploreFeed(
-      {int limit = 20, int offset = 0}) async {
+// lib/flask_request/api_provider.dart
+// Feed + Activity metodları — diğer metodlar değişmedi.
+
+// ─── Sabitler (sınıf içinde static const) ─────────────────────────────────────
+  static const _kFeedTimeout = Duration(seconds: 10);
+  static const _kComputeThreshold = 50;
+
+// ─── Home Feed ─────────────────────────────────────────────────────────────────
+
+  /// Başarısız olursa boş liste döner — exception fırlatmaz.
+  Future<List<ActivityModel>> fetchHomeFeed({
+    int limit = 20,
+    int offset = 0,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/home_feed?limit=$limit&offset=$offset');
+      final response = await authorizedGet(uri).timeout(_kFeedTimeout);
+
+      if (response.statusCode != 200) {
+        if (kDebugMode) debugPrint('⚠️ [HOME] HTTP ${response.statusCode}');
+        return [];
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final json = (data['activities'] as List<dynamic>?) ?? [];
+      if (json.isEmpty) return [];
+
+      return json.length > _kComputeThreshold
+          ? await compute(_parseActivityList, json)
+          : _parseActivityList(json);
+    } on TimeoutException {
+      if (kDebugMode) debugPrint('⏱ [HOME] Timeout — offset: $offset');
+      return [];
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [HOME] $e');
+      return [];
+    }
+  }
+
+// ─── Explore Feed ──────────────────────────────────────────────────────────────
+
+  /// Başarısız olursa boş liste döner — exception fırlatmaz.
+  Future<List<ActivityModel>> fetchExploreFeed({
+    int limit = 20,
+    int offset = 0,
+  }) async {
     try {
       final uri =
           Uri.parse('$baseUrl/explore_feed?limit=$limit&offset=$offset');
-      final response = await authorizedGet(uri);
-      final data = jsonDecode(response.body);
-      final List<dynamic> json = data['activities'] ?? [];
-      // compute() → ayrı isolate'ta parse edilir, UI thread bloke olmaz
-      return await compute(_parseActivityList, json);
+      final response = await authorizedGet(uri).timeout(_kFeedTimeout);
+
+      if (response.statusCode != 200) {
+        if (kDebugMode) debugPrint('⚠️ [EXPLORE] HTTP ${response.statusCode}');
+        return [];
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final json = (data['activities'] as List<dynamic>?) ?? [];
+      if (json.isEmpty) return [];
+
+      return json.length > _kComputeThreshold
+          ? await compute(_parseActivityList, json)
+          : _parseActivityList(json);
+    } on TimeoutException {
+      if (kDebugMode) debugPrint('⏱ [EXPLORE] Timeout — offset: $offset');
+      return [];
     } catch (e) {
       if (kDebugMode) debugPrint('❌ [EXPLORE] $e');
-      rethrow;
+      return [];
     }
   }
 
-  Future<List<ActivityModel>> fetchHomeFeed(
-      {int limit = 20, int offset = 0}) async {
-    try {
-      final uri = Uri.parse('$baseUrl/home_feed?limit=$limit&offset=$offset');
-      final response = await authorizedGet(uri);
-      if (response.statusCode != 200) return [];
-      final data = jsonDecode(response.body);
-      final List<dynamic> json = data['activities'] ?? [];
-      return await compute(_parseActivityList, json);
-    } catch (e) {
-      if (kDebugMode) debugPrint('❌ [HOME] $e');
-      rethrow;
-    }
-  }
+// ─── Activities By Location ────────────────────────────────────────────────────
 
-  Future<ActivityModel?> fetchActivityById(int activityId) async {
-    try {
-      final uri = Uri.parse('$baseUrl/fetch_coords/activity/$activityId');
-      final response = await authorizedGet(uri);
-      if (response.statusCode == 404) return null;
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return ActivityModel.fromJson(data['activity'] as Map<String, dynamic>);
-      }
-      throw Exception('fetchActivityById ${response.statusCode}');
-    } catch (e) {
-      if (kDebugMode) debugPrint('❌ [ACTIVITY BY ID] $e');
-      rethrow;
-    }
-  }
-
+  /// Başarısız olursa boş liste döner — exception fırlatmaz.
   Future<List<ActivityModel>> fetchActivitiesByLocation({
     required int coordId,
     int limit = 20,
@@ -594,28 +625,87 @@ class ApiProvider {
   }) async {
     try {
       final uri = Uri.parse(
-          '$baseUrl/activities_by_location/$coordId?limit=$limit&offset=$offset');
-      final response = await authorizedGet(uri);
-      if (response.statusCode != 200) return [];
-      final data = jsonDecode(response.body);
-      final List<dynamic> json = data['activities'] ?? [];
-      return await compute(_parseActivityList, json);
+        '$baseUrl/activities_by_location/$coordId?limit=$limit&offset=$offset',
+      );
+      final response = await authorizedGet(uri).timeout(_kFeedTimeout);
+
+      if (response.statusCode != 200) {
+        if (kDebugMode) {
+          debugPrint(
+              '⚠️ [LOCATION] HTTP ${response.statusCode} — coordId: $coordId');
+        }
+        return [];
+      }
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final json = (data['activities'] as List<dynamic>?) ?? [];
+      if (json.isEmpty) return [];
+
+      return json.length > _kComputeThreshold
+          ? await compute(_parseActivityList, json)
+          : _parseActivityList(json);
+    } on TimeoutException {
+      if (kDebugMode) {
+        debugPrint('⏱ [LOCATION] Timeout — coordId: $coordId, offset: $offset');
+      }
+      return [];
     } catch (e) {
       if (kDebugMode) debugPrint('❌ [LOCATION] $e');
+      return [];
+    }
+  }
+
+// ─── Activity By ID ────────────────────────────────────────────────────────────
+
+  /// 404 → null, 200 → ActivityModel, diğer → exception fırlatır.
+  Future<ActivityModel?> fetchActivityById(int activityId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/fetch_coords/activity/$activityId');
+      final response = await authorizedGet(uri).timeout(_kFeedTimeout);
+
+      if (response.statusCode == 404) return null;
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        return ActivityModel.fromJson(data['activity'] as Map<String, dynamic>);
+      }
+
+      throw Exception(
+          'fetchActivityById: unexpected status ${response.statusCode}');
+    } on TimeoutException {
+      if (kDebugMode)
+        debugPrint('⏱ [ACTIVITY BY ID] Timeout — id: $activityId');
+      rethrow;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [ACTIVITY BY ID] $e');
       rethrow;
     }
   }
 
+// ─── Visit User Profile ────────────────────────────────────────────────────────
+
   Future<Map<String, dynamic>?> visitUserProfile(String targetNickName) async {
-    final uri = Uri.parse('$baseUrl/visit_user_profile/$targetNickName');
     try {
-      final response = await authorizedGet(uri);
-      if (response.statusCode == 200) return jsonDecode(response.body);
+      final uri = Uri.parse('$baseUrl/visit_user_profile/$targetNickName');
+      final response = await authorizedGet(uri).timeout(_kFeedTimeout);
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body) as Map<String, dynamic>;
+      }
+      return null;
+    } on TimeoutException {
+      if (kDebugMode) debugPrint('⏱ [VISIT PROFILE] Timeout — $targetNickName');
       return null;
     } catch (e) {
-      if (kDebugMode) debugPrint("🛑 [VISIT PROFILE] $e");
+      if (kDebugMode) debugPrint('🛑 [VISIT PROFILE] $e');
       return null;
     }
+  }
+
+// ─── Top-level parse (compute için sınıf dışında tanımlanmalı) ─────────────────
+
+  List<ActivityModel> _parseActivityList(List<dynamic> json) {
+    return json
+        .map((item) => ActivityModel.fromJson(item as Map<String, dynamic>))
+        .toList();
   }
 
   // ===========================================================================

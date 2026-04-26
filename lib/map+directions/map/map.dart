@@ -8,7 +8,6 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/globals.dart';
-import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
 import 'package:routeappyeni/map+directions/directions_service/city_detection_service.dart';
 
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
@@ -35,7 +34,7 @@ import '../slider.dart';
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFFEAF7F5);
 
-final _store = MapStateStore();
+// FIX: _store global'den kaldırıldı — artık _MapScreenState içinde instance field
 
 class MapScreen extends StatefulWidget {
   const MapScreen({Key? key, this.routeId, this.coordId, this.singleCoordData})
@@ -51,6 +50,10 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen>
     with SingleTickerProviderStateMixin {
+  // FIX: _store artık instance field — birden fazla MapScreen aynı anda
+  // açıksa biri diğerinin store'unu etkileyemez.
+  final _store = MapStateStore();
+
   final ApiProvider _apiProvider = ApiProvider();
   final MapController _mapController = MapController();
 
@@ -86,9 +89,6 @@ class _MapScreenState extends State<MapScreen>
 
   bool _isPinsLoaded = false;
 
-  // ── Instance cache ─────────────────────────────────────────────────────────
-  // FIX: static'ten instance'a alındı — birden fazla MapScreen aynı anda
-  // açıksa biri diğerinin cache'ini silemez.
   List<Marker> _cachedMarkers = [];
   List<Map<String, dynamic>> _cachedLocations = [];
   Set<int> _cachedVisitedIds = {};
@@ -132,7 +132,6 @@ class _MapScreenState extends State<MapScreen>
   Set<int> _wishlistCoordIds = {};
   bool _wishlistLoading = false;
 
-  // FIX: _initAsync + _handleCityDetection aynı anda çağırırsa çift fetch engeli
   bool _isFetchingCoords = false;
 
   String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
@@ -210,9 +209,7 @@ class _MapScreenState extends State<MapScreen>
     _mapController.dispose();
     _rangeListener?.stop();
     _barFadeController.dispose();
-    _isSliderVisible = false;
-    _selectedLocation = null;
-    _isPinsLoaded = false;
+    // FIX: dispose'da setState benzeri atamalar kaldırıldı — widget tree yok
     super.dispose();
   }
 
@@ -240,7 +237,6 @@ class _MapScreenState extends State<MapScreen>
 
   // ── Filtre ──────────────────────────────────────────────────────────────────
 
-  // null ve false aynı davranış: must_see true olmayanlar filtrelenir
   List<Map<String, dynamic>> _applyMustSeeFilter(
       List<Map<String, dynamic>> locs) {
     if (!_mustSeeOnly) return locs;
@@ -325,7 +321,6 @@ class _MapScreenState extends State<MapScreen>
     } catch (e) {
       debugPrint('⚠️ _loadWishlistIds: $e');
     } finally {
-      // FIX: finally garantisi — dispose sonrası tekrar mount'ta flag sıkışmaz
       _wishlistLoading = false;
     }
   }
@@ -431,6 +426,8 @@ class _MapScreenState extends State<MapScreen>
     if (_store.isReady &&
         _store.loadedCityId == _activeCityId &&
         _cachedLocations.isNotEmpty) {
+      // FIX: hızlı path'te de ikonlar yükleniyor — bellekten silinmiş olabilir
+      await CustomMarkers.loadIcons();
       _wishlistCoordIds = _store.wishlistIds;
       _cachedVisitedIds = _store.visitedIds;
       final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
@@ -505,7 +502,6 @@ class _MapScreenState extends State<MapScreen>
   // ── Coord fetch ─────────────────────────────────────────────────────────────
 
   Future<void> _doFetchCoords({required bool isPinsLoaded}) async {
-    // FIX: _initAsync + _handleCityDetection aynı anda çağırırsa ikinci engellenir
     if (_isFetchingCoords) return;
     _isFetchingCoords = true;
     try {
@@ -518,7 +514,6 @@ class _MapScreenState extends State<MapScreen>
         onMarkersFetched: (markers, locations, visitedIds) async {
           if (!mounted) return;
 
-          // Route modu aktifken embedded pin render'ını engelle
           if (_isRouteVisible) return;
 
           if (locations.isEmpty && markers.isEmpty) {
@@ -549,7 +544,8 @@ class _MapScreenState extends State<MapScreen>
           _markMarkersBuilt(_currentZoom);
           _rangeLocations = List.from(locations);
           _buildSpatialIndex(locations);
-          if (_rangeListener != null) _startRangeListener();
+          // FIX: range listener çift tetik kaldırıldı —
+          // _initAsync zaten permission sonrası başlatıyor
           _loadWishlistIds();
         },
         markPinsLoaded: () {
@@ -588,16 +584,13 @@ class _MapScreenState extends State<MapScreen>
   }
 
   // ── Şehir tespiti ───────────────────────────────────────────────────────────
-  // FIX: static bool → static Future?
-  // İki instance aynı anda çağırırsa ikincisi birincisini await eder;
-  // flag yarışı ve finally sıfırlanmaması sorunu ortadan kalktı.
+
   static Future<void>? _cityDetectionFuture;
 
   Future<void> _handleCityDetection() async {
     if (globalCityId != null) return;
     if (_cityDetectionFuture != null) {
       await _cityDetectionFuture;
-      // Diğer instance tamamladıysa haritayı güncelle
       if (globalCityId != null) await _afterCityDetected(globalCityId!);
       return;
     }
@@ -610,8 +603,6 @@ class _MapScreenState extends State<MapScreen>
   }
 
   Future<void> _doCityDetection() async {
-    // CityDetectionService: Hive cache → lastKnown → GPS/network
-    // 500ms yapay gecikme kaldırıldı, tek servis üzerinden gidiyor
     try {
       final detected = await CityDetectionService.detect();
       if (detected != null) {
@@ -763,8 +754,6 @@ class _MapScreenState extends State<MapScreen>
     cachedCityIds.remove(cityId);
     _store.clearForCity(cityId);
     _clearCache();
-    // FIX: manuel şehir seçiminde Hive cache sıfırlanır,
-    // yoksa eski şehir bir sonraki açılışta geri gelir
     CityDetectionService.clearCache();
     _filterBarKey.currentState?.resetToPlaces();
 
@@ -869,7 +858,6 @@ class _MapScreenState extends State<MapScreen>
     await _doFetchCoords(isPinsLoaded: false);
   }
 
-  // FIX: instance method — artık static field temizlenmiyor
   void _clearCache() {
     _cachedMarkers.clear();
     _cachedLocations.clear();
@@ -935,7 +923,7 @@ class _MapScreenState extends State<MapScreen>
   }
 
   // ── Bounds fit ──────────────────────────────────────────────────────────────
-  // FIX: RouteLister ekranın alt yarısını kaplar → bottom padding screenH * 0.50
+
   void _fitBounds(List<LatLng> pts) {
     if (pts.isEmpty) return;
     final screenH = MediaQuery.of(context).size.height;
@@ -956,7 +944,7 @@ class _MapScreenState extends State<MapScreen>
   }
 
   // ── Aktivite paylaş ─────────────────────────────────────────────────────────
-  // FIX: duplicate GPS çağrısı kaldırıldı — tek kaynak _rangeListener.activeMarkers
+
   Future<void> _onShareActivityPressed() async {
     if (!mounted) return;
 
@@ -986,14 +974,15 @@ class _MapScreenState extends State<MapScreen>
         _selectedLocation != null ? _locId(_selectedLocation!) : null;
     final coordName = _selectedLocation?['name'] as String? ?? '';
 
+    // FIX: seçili lokasyon varken coordId ve coordName doğru geçiriliyor
     if (selectedId != null && selectedId > 0) {
       await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => ShareActivityScreen(
-              coordId: null,
-              coordName: null,
-              coordImageUrl: null,
+              coordId: selectedId,
+              coordName: coordName,
+              coordImageUrl: _selectedLocation?['imageUrl'] as String?,
               isInRange: false,
               outOfRangeCoordName: coordName,
             ),
@@ -1085,7 +1074,6 @@ class _MapScreenState extends State<MapScreen>
               ),
               if (_polylines.isNotEmpty)
                 RepaintBoundary(child: PolylineLayer(polylines: _polylines)),
-              // Embedded pin'ler — sadece route modu kapalıyken gösterilir
               if (!_isRouteVisible && _markers.isNotEmpty)
                 RepaintBoundary(
                     child: MarkerLayer(markers: _markers, rotate: false)),
@@ -1093,7 +1081,6 @@ class _MapScreenState extends State<MapScreen>
                 RepaintBoundary(
                     child:
                         MarkerLayer(markers: _wishlistMarkers, rotate: false)),
-              // Rota marker'ları — sadece route modu açıkken gösterilir
               if (_isRouteVisible && _routeMarkers.isNotEmpty)
                 RepaintBoundary(
                     child: MarkerLayer(markers: _routeMarkers, rotate: false)),
@@ -1380,7 +1367,6 @@ class _RouteLoadingOverlayState extends State<_RouteLoadingOverlay>
   late final AnimationController _ctrl;
   late final Animation<double> _barAnim, _fadeAnim;
   late final List<String> _shuffled;
-  // FIX: Future.delayed zinciri → Timer.periodic (dispose'da kesin temizlik)
   late final Timer _factTimer;
   int _factIndex = 0;
 
@@ -1403,9 +1389,8 @@ class _RouteLoadingOverlayState extends State<_RouteLoadingOverlay>
 
   void _nextFact() {
     if (!mounted) return;
-    setState(
-        () => _factIndex = (_factIndex + 1).clamp(0, _shuffled.length - 1));
-    if (_factIndex >= _shuffled.length - 1) _factTimer.cancel();
+    // FIX: clamp yerine % — son fact'tan sonra başa dönüyor, donmuyor
+    setState(() => _factIndex = (_factIndex + 1) % _shuffled.length);
   }
 
   @override

@@ -1,8 +1,10 @@
+// 📁 lib/main.dart
+
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/mainpage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:routeappyeni/social_page.dart';
+import 'package:routeappyeni/social/social_page.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'create_route/create_route.dart';
 import 'map+directions/map/map.dart';
@@ -25,43 +27,21 @@ Future<void> main() async {
   await Hive.initFlutter();
   await _initSupabase();
 
-  // ── Şehir tespiti ──────────────────────────────────────────────────────────
-  // CityDetectionService üç katman dener:
-  //   1. Hive cache → anında, UI'ı bloklamaz
-  //   2. lastKnownPosition → GPS fix beklenmez
-  //   3. getCurrentPosition → low/medium fallback
-  //
-  // Katman 1 veya 2 hızlıysa runApp'tan önce globalCityId set olur →
-  // MainPage ilk açılışta doğru şehri gösterir.
-  // Katman 3 ise arka planda devam eder.
-  await _detectCity();
-  // ──────────────────────────────────────────────────────────────────────────
+  final cached = await CityDetectionService.getCachedOnly();
+  if (cached != null) {
+    globalCityId = cached;
+    debugPrint('⚡ main: Hive cache → cityId=$cached');
+  }
+
+  CityDetectionService.detect().then((id) {
+    if (id != null) {
+      debugPrint('✅ main (bg): GPS tespit → cityId=$id');
+    } else {
+      debugPrint('📍 main (bg): cityId tespit edilemedi');
+    }
+  });
 
   runApp(const ProviderScope(child: MyApp()));
-}
-
-Future<void> _detectCity() async {
-  // Hive cache veya lastKnownPosition varsa bu anında döner (<50ms).
-  // Dolayısıyla runApp'ı pratik olarak bloklamaz.
-  // Sadece taze GPS gerekmesi durumunda bu çağrı uzar — o durumda
-  // timeout'u 3s ile sınırlıyoruz; arka plan taze veriyi günceller.
-  try {
-    await CityDetectionService.detect().timeout(const Duration(seconds: 3),
-        onTimeout: () {
-      debugPrint('⏱ _detectCity: 3s timeout — arka planda devam ediyor');
-      // Zaman aşımında bile servis içeride çalışmaya devam eder;
-      // globalCityId daha sonra set edilecek.
-      return globalCityId; // mevcut değeri koru
-    });
-
-    if (globalCityId != null) {
-      debugPrint('✅ _detectCity: cityId = $globalCityId');
-    } else {
-      debugPrint('📍 _detectCity: şehir tespit edilemedi → globalCityId null');
-    }
-  } catch (e) {
-    debugPrint('⚠️ _detectCity: $e');
-  }
 }
 
 Future<void> _loadEnv() async {
@@ -69,21 +49,27 @@ Future<void> _loadEnv() async {
 }
 
 Future<void> _initSupabase() async {
+  final secureStorage = SecureLocalStorage();
+
+  final keepLoggedIn = await secureStorage.getKeepLoggedIn();
+  if (!keepLoggedIn) {
+    await secureStorage.removePersistedSession();
+    debugPrint(
+        '🔒 _initSupabase: keep_logged_in=false — eski session temizlendi');
+  }
+
   try {
     await Supabase.initialize(
       url: dotenv.env['SUPABASE_URL'] ?? '',
       anonKey: dotenv.env['SUPABASE_ANON_KEY'] ?? '',
       authOptions: FlutterAuthClientOptions(
-        localStorage: SecureLocalStorage(),
+        localStorage: secureStorage,
       ),
     );
   } catch (e) {
-    debugPrint("Supabase başlatma sırasında hata yakalandı: $e");
-
+    debugPrint('Supabase başlatma hatası: $e');
     if (e.toString().contains('Refresh token is not valid')) {
-      debugPrint(
-          "GEÇERSİZ REFRESH TOKEN YAKALANDI. Zorunlu Temizlik Yapılıyor.");
-      await globalSessionCleanup();
+      debugPrint('GEÇERSİZ REFRESH TOKEN — Zorunlu temizlik yapılıyor.');
     }
   }
 }
@@ -130,7 +116,6 @@ class _MyAppState extends State<MyApp> {
         if (UserSession().nickName == null) {
           await _initializeUserSession();
         }
-
         if (!mounted) return;
         setState(() {
           _isLoggedIn = true;
@@ -157,7 +142,6 @@ class _MyAppState extends State<MyApp> {
           nick: profileData['user_name']?.toString(),
           pfp: profileData['profile_image_url']?.toString(),
         );
-
         debugPrint("✅ UserSession yüklendi: ${UserSession().nickName}");
       }
     } catch (e) {
@@ -226,12 +210,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _handleSearch(String query) {
-    debugPrint('Arama: $query');
-  }
-
-  void _handleNotifications() {}
-
   @override
   Widget build(BuildContext context) {
     final bool shouldShowHeader = _pagesWithHeader.contains(_selectedIndex);
@@ -242,8 +220,6 @@ class _HomeScreenState extends State<HomeScreen> {
           if (shouldShowHeader)
             CustomHeader(
               title: _getHeaderTitle(),
-              onSearch: _handleSearch,
-              onNotificationTap: _handleNotifications,
             ),
           Expanded(
             child: _screens[_selectedIndex],

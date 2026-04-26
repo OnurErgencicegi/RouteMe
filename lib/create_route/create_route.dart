@@ -52,7 +52,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   // ── Must Include ──────────────────────────────────────────────────────────
   List<Map<String, dynamic>> _mustIncludePlaces = [];
-  int _mustIncludeTab = 0; // 0 = Ara, 1 = Wishlist
+  int _mustIncludeTab = 0;
 
   // ── Must See ──────────────────────────────────────────────────────────────
   bool _mustSeeOnly = false;
@@ -60,6 +60,12 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   // ── GPS şehir uyum kontrolü ───────────────────────────────────────────────
   bool _locationMatchesCity = true;
   bool _cityResolvedFromGps = false;
+
+  // ─── DEĞİŞİKLİK ──────────────────────────────────────────────────────────
+  // _currentCityId : Kullanıcının bu ekranda gezmeyi seçtiği şehir.
+  //                  Dropdown'dan farklı bir şehir seçilince sadece bu değişir.
+  // globalCityId   : Kullanıcının GPS şehri — bu ekranda ASLA değiştirilmez.
+  // ─────────────────────────────────────────────────────────────────────────
   int? _currentCityId;
 
   final TextEditingController _locationCountController =
@@ -75,7 +81,9 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   bool _isButtonDisabled = false;
 
   String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
-  LatLng get _initialCenter => getCoordsFromGlobalCityId(globalCityId);
+
+  // Haritanın ilk merkezi: seçili rota şehrine göre
+  LatLng get _initialCenter => getCoordsFromGlobalCityId(_currentCityId);
 
   List<Marker> get _markers {
     final list = <Marker>[];
@@ -100,6 +108,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   @override
   void initState() {
     super.initState();
+    // globalCityId bu ekranda değişmeyecek; _currentCityId rota şehrini tutar
     _currentCityId = globalCityId;
     _resolveInitialCity();
     _latitudeController
@@ -122,35 +131,24 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     super.dispose();
   }
 
+  // ── globalCityId varsa GPS bekleme, anında aç ─────────────────────────────
   Future<void> _resolveInitialCity() async {
-    final pos = await determinePosition(context);
-    if (!mounted) return;
-
-    if (pos == null) {
-      setState(() {
-        _locationMatchesCity = false;
-        _selectedInputMethod = 1;
-        lastClicked = 1;
-        _cityResolvedFromGps = true;
-      });
+    if (globalCityId != null && globalCityId! > 0) {
+      if (mounted) {
+        setState(() {
+          _currentCityId = globalCityId;
+          _locationMatchesCity = true;
+          _selectedInputMethod = 2;
+          _cityResolvedFromGps = true;
+        });
+      }
+      // Marker'ı arka planda doldur — UI'ı bloklama
+      _tryFillGpsCoords();
       return;
     }
 
-    final resolved = await TomTomCityResolver.resolveAndSetCityId();
-    if (!mounted) return;
-
-    if (resolved) {
-      setState(() {
-        _currentCityId = globalCityId;
-        _locationMatchesCity = true;
-        _selectedInputMethod = 2;
-        _latitudeController.text = pos.latitude.toString();
-        _longitudeController.text = pos.longitude.toString();
-        _startMarkerPos = LatLng(pos.latitude, pos.longitude);
-        _cityResolvedFromGps = true;
-      });
-      _mapController.move(LatLng(pos.latitude, pos.longitude), 14);
-    } else {
+    // globalCityId yoksa (ilk açılış, cache yok) harita moduna geç
+    if (mounted) {
       setState(() {
         _locationMatchesCity = false;
         _selectedInputMethod = 1;
@@ -160,6 +158,30 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     }
   }
 
+  /// GPS koordinatını arka planda alıp marker'a yazar — donma olmaz
+  Future<void> _tryFillGpsCoords() async {
+    try {
+      final pos = await determinePosition(context);
+      if (pos == null || !mounted) return;
+
+      // ← YENİ: Bu satır yoksa başka şehre geçince GPS pini geri gelir
+      if (_currentCityId != globalCityId) return;
+
+      setState(() {
+        _latitudeController.text = pos.latitude.toString();
+        _longitudeController.text = pos.longitude.toString();
+        _startMarkerPos = LatLng(pos.latitude, pos.longitude);
+      });
+      _mapController.move(LatLng(pos.latitude, pos.longitude), 14);
+    } catch (_) {}
+  }
+
+  // ─── DEĞİŞİKLİK ──────────────────────────────────────────────────────────
+  // GPS konumu, globalCityId (kullanıcının gerçek şehri) ile değil,
+  // _currentCityId (rota oluşturulacak şehir) ile kıyaslanır.
+  // Böylece "İstanbul'dayım ama Antalya'da rota kuruyorum" durumunda
+  // GPS uyuşmuyor uyarısı doğru çalışır.
+  // ─────────────────────────────────────────────────────────────────────────
   Future<void> _checkGpsMatchesCity() async {
     final pos = await determinePosition(context);
     if (pos == null || !mounted) return;
@@ -167,7 +189,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     final gpsCityId = await TomTomCityResolver.getCityIdFromGps();
     if (!mounted) return;
 
-    final matches = gpsCityId != null && gpsCityId == globalCityId;
+    final matches = gpsCityId != null && gpsCityId == _currentCityId;
     setState(() {
       _locationMatchesCity = matches;
       if (!matches && _selectedInputMethod == 2) {
@@ -232,7 +254,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   void _resetForm() {
     setState(() {
-      // Konum alanları
       _latitudeController.clear();
       _longitudeController.clear();
       destinationLatController.clear();
@@ -240,13 +261,11 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       _startMarkerPos = null;
       _destinationMarkerPos = null;
 
-      // Input yöntemleri
       _selectedInputMethod = 2;
       _selectedDestinationInputMethod = 0;
       _isDestinationSelectionEnabled = false;
       lastClicked = 0;
 
-      // Diğer seçimler
       _mustIncludePlaces = [];
       _mustIncludeTab = 0;
       _mustSeeOnly = false;
@@ -254,7 +273,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       startCoordId = null;
       destinationCoordId = null;
 
-      // Text alanları
       _locationCountController.text = '8';
       _routeNameController.clear();
     });
@@ -298,9 +316,14 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         ? double.tryParse(destinationLngController.text)
         : null;
 
+    // ─── DEĞİŞİKLİK ──────────────────────────────────────────────────────
+    // cityId olarak globalCityId değil _currentCityId kullanılır.
+    // globalCityId = kullanıcının GPS şehri (İstanbul)
+    // _currentCityId = rota kurulacak şehir (örn. Antalya)
+    // ─────────────────────────────────────────────────────────────────────
     final coords = await sendRouteRequestToApi(
       context: context,
-      cityId: globalCityId ?? 1,
+      cityId: _currentCityId ?? 1,
       latitude: double.tryParse(_latitudeController.text) ?? 0.0,
       longitude: double.tryParse(_longitudeController.text) ?? 0.0,
       locationCount: int.tryParse(_locationCountController.text) ?? 0,
@@ -319,22 +342,13 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
     if (coords != null && mounted) {
       _snack('Rota başarıyla oluşturuldu!');
-      // Snack bar'ın görünmesi için kısa bir bekleme
       await Future.delayed(const Duration(milliseconds: 800));
       if (mounted) {
         _resetForm();
-        // ── Eğer named route kullanıyorsan: ──────────────────────────────
         Navigator.of(context).pushNamedAndRemoveUntil(
           '/profile',
           (route) => false,
         );
-        // ── Eğer direkt widget kullanıyorsan yukarısını sil, bunu aç: ───
-        // Navigator.of(context).pushAndRemoveUntil(
-        //   MaterialPageRoute(builder: (_) => const ProfileScreen()),
-        //   (route) => false,
-        // );
-        // ── BottomNavigationBar / tab-based navigation kullanıyorsan: ───
-        // tabController.index = profileTabIndex; // kendi yapına göre ayarla
       }
     }
 
@@ -361,10 +375,46 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       backgroundColor: _bgColor,
       appBar: CustomAppBar(
         selectedCityId: _currentCityId,
-        onCityChanged: () {
-          setState(() => _currentCityId = globalCityId);
-          final target = getCoordsFromGlobalCityId(globalCityId);
+        // ─── DEĞİŞİKLİK ────────────────────────────────────────────────────
+        // Callback artık int cityId alıyor.
+        // globalCityId'ye dokunmuyoruz — sadece _currentCityId güncellenir.
+        // ───────────────────────────────────────────────────────────────────
+        onCityChanged: (cityId) {
+          setState(() {
+            _currentCityId = cityId;
+
+            if (cityId != globalCityId) {
+              // Başka şehir → GPS pinini temizle, harita moduna geç
+              _selectedInputMethod = 1;
+              lastClicked = 1;
+              _latitudeController.clear();
+              _longitudeController.clear();
+              _startMarkerPos = null; // eski GPS pini kalkar
+            } else {
+              // Kendi şehrine döndü → GPS moduna geri al
+              _selectedInputMethod = 2;
+              lastClicked = 0;
+              _latitudeController.clear();
+              _longitudeController.clear();
+              _startMarkerPos = null;
+            }
+          });
+
+          final target = getCoordsFromGlobalCityId(cityId);
           _mapController.move(target, 12);
+
+          if (cityId == globalCityId) {
+            // Kendi şehri: GPS'ten koordinat doldur
+            _tryFillGpsCoords();
+          } else {
+            // Başka şehir: şehir merkezine pin bırak
+            setState(() {
+              _startMarkerPos = target;
+              _latitudeController.text = target.latitude.toString();
+              _longitudeController.text = target.longitude.toString();
+            });
+          }
+
           _checkGpsMatchesCity();
         },
       ),
@@ -559,7 +609,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Ara / Wishlist tab
                   _MustIncludeTabBar(
                     selected: _mustIncludeTab,
                     onChanged: (t) => setState(() => _mustIncludeTab = t),
@@ -686,7 +735,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
                   const SizedBox(height: 32),
 
-                  // ── ROTA İSMİ (OPSİYONEL) ────────────────────────────
+                  // ── ROTA İSMİ ─────────────────────────────────────────
                   _SectionHeader(
                     label: 'OPSİYONEL',
                     title: 'Rotana bir isim verebilirsin',
@@ -841,7 +890,6 @@ class _MustIncludeTabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        // ── Ara ──────────────────────────────────────────────────────────
         Expanded(
           child: GestureDetector(
             onTap: () => onChanged(0),
@@ -859,11 +907,8 @@ class _MustIncludeTabBar extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.search_rounded,
-                    size: 16,
-                    color: selected == 0 ? _teal : _textMuted,
-                  ),
+                  Icon(Icons.search_rounded,
+                      size: 16, color: selected == 0 ? _teal : _textMuted),
                   const SizedBox(width: 6),
                   Text(
                     'Ara',
@@ -880,10 +925,7 @@ class _MustIncludeTabBar extends StatelessWidget {
             ),
           ),
         ),
-
         const SizedBox(width: 10),
-
-        // ── Wishlist'ten Seç ──────────────────────────────────────────────
         Expanded(
           child: GestureDetector(
             onTap: () => onChanged(1),
@@ -901,11 +943,9 @@ class _MustIncludeTabBar extends StatelessWidget {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.bookmark_rounded,
-                    size: 16,
-                    color: selected == 1 ? _wishlistActive : _textMuted,
-                  ),
+                  Icon(Icons.bookmark_rounded,
+                      size: 16,
+                      color: selected == 1 ? _wishlistActive : _textMuted),
                   const SizedBox(width: 6),
                   Text(
                     "Wishlist'ten Seç",

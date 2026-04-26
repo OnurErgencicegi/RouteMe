@@ -3,6 +3,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:routeappyeni/social/custom_header.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
@@ -25,8 +26,6 @@ bool _isValidCityId(int? id) => id != null && id > 0;
 // Responsive Helper
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Ekran boyutuna göre responsive değerler üretir.
-/// Tablet (≥600px), küçük telefon (<360px) ve normal telefon ayrımı yapılır.
 class _R {
   final double screenW;
   final double screenH;
@@ -41,14 +40,12 @@ class _R {
   bool get isTablet => screenW >= 600;
   bool get isSmallPhone => screenW < 360;
 
-  /// Ekran genişliğinin [fraction] oranı kadar — min/max arasında klamp.
   double w(double fraction, {double min = 0, double max = double.infinity}) =>
       (screenW * fraction).clamp(min, max);
 
   double h(double fraction, {double min = 0, double max = double.infinity}) =>
       (screenH * fraction).clamp(min, max);
 
-  // ── Typography ──────────────────────────────────────────────────────────────
   double get fontAppTitle => isTablet ? 30 : (isSmallPhone ? 22 : 26);
   double get fontSubtitle => isTablet ? 15 : (isSmallPhone ? 11 : 13);
   double get fontSection => isTablet ? 18 : (isSmallPhone ? 14 : 16);
@@ -59,12 +56,10 @@ class _R {
   double get fontLeaderNick => isTablet ? 17 : 15;
   double get fontLeaderCount => isTablet ? 15 : 13;
 
-  // ── Spacing ──────────────────────────────────────────────────────────────────
   double get hPad => isTablet ? 28 : (isSmallPhone ? 14 : 20);
   double get sectionGap => isTablet ? 40 : 32;
   double get cardGap => isTablet ? 18 : (isSmallPhone ? 10 : 14);
 
-  // ── AppBar ───────────────────────────────────────────────────────────────────
   double get appBarExpandedHeight =>
       isTablet ? 160 : (isSmallPhone ? 120 : 130);
   EdgeInsets get appBarPadding => isTablet
@@ -73,36 +68,47 @@ class _R {
           ? const EdgeInsets.fromLTRB(16, 6, 16, 12)
           : const EdgeInsets.fromLTRB(22, 8, 22, 16));
 
-  // ── Route Cards ──────────────────────────────────────────────────────────────
-  /// Yatay listedeki rota kartı genişliği; ekrana göre max 2 kart görünmeli.
   double get routeCardWidth =>
       isTablet ? w(0.26, min: 180, max: 260) : w(0.44, min: 145, max: 200);
   double get routeCardHeight =>
       isTablet ? h(0.20, min: 150, max: 200) : h(0.18, min: 130, max: 160);
 
-  // ── Coord Cards ──────────────────────────────────────────────────────────────
   double get coordCardWidth =>
       isTablet ? w(0.27, min: 200, max: 280) : w(0.46, min: 160, max: 210);
   double get coordCardHeight =>
       isTablet ? h(0.26, min: 200, max: 280) : h(0.26, min: 200, max: 240);
 
-  // ── Avatar ───────────────────────────────────────────────────────────────────
   double get avatarRadius => isTablet ? 28 : 23;
   double get medalIconSize => isTablet ? 30 : 26;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MainPage
+// MainPage — Reaktif wrapper
 // ─────────────────────────────────────────────────────────────────────────────
 
-class MainPage extends StatefulWidget {
+class MainPage extends StatelessWidget {
   const MainPage({super.key});
 
   @override
-  State<MainPage> createState() => _MainPageState();
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int?>(
+      valueListenable: cityIdNotifier,
+      builder: (context, cityId, _) {
+        return _MainPageContent(cityId: cityId ?? 0);
+      },
+    );
+  }
 }
 
-class _MainPageState extends State<MainPage> {
+class _MainPageContent extends StatefulWidget {
+  final int cityId;
+  const _MainPageContent({required this.cityId});
+
+  @override
+  State<_MainPageContent> createState() => _MainPageContentState();
+}
+
+class _MainPageContentState extends State<_MainPageContent> {
   final ApiProvider _api = ApiProvider();
 
   _Scope _scope = _Scope.turkey;
@@ -116,11 +122,58 @@ class _MainPageState extends State<MainPage> {
   List<Map<String, dynamic>> _topCoordsRecent = [];
   List<Map<String, dynamic>> _leaderboard = [];
 
+  // ── Notification ──────────────────────────────────────────────────────────
+  int _unreadCount = 0;
+
   @override
   void initState() {
     super.initState();
+    _fetchUnreadCount();
     _initPermissionAndLoad();
   }
+
+  @override
+  void didUpdateWidget(_MainPageContent old) {
+    super.didUpdateWidget(old);
+    if (old.cityId != widget.cityId) {
+      debugPrint(
+          '🔔 MainPage: cityId değişti ${old.cityId} → ${widget.cityId}');
+      if (_scope == _Scope.myCity) {
+        _load();
+      }
+      if (!_locationPermissionGranted) return;
+      if (_scope == _Scope.turkey) {
+        setState(() => _scope = _Scope.myCity);
+        _load();
+      }
+    }
+  }
+
+  // ── Notification fetch & show ─────────────────────────────────────────────
+
+  Future<void> _fetchUnreadCount() async {
+    try {
+      final count = await _api.getUnreadNotificationCount();
+      if (mounted) setState(() => _unreadCount = count);
+    } catch (e) {
+      debugPrint('❌ [MainPage] Unread count error: $e');
+    }
+  }
+
+  void _showNotifications() async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      isDismissible: true,
+      enableDrag: true,
+      builder: (_) => const NotificationPanel(),
+    );
+    // Panel kapandıktan sonra badge'i güncelle
+    _fetchUnreadCount();
+  }
+
+  // ── Location & Load ───────────────────────────────────────────────────────
 
   Future<void> _initPermissionAndLoad() async {
     final granted = await _checkLocationPermission();
@@ -214,7 +267,7 @@ class _MainPageState extends State<MainPage> {
   int? get _activeCityId {
     switch (_scope) {
       case _Scope.myCity:
-        return globalCityId;
+        return widget.cityId;
       case _Scope.turkey:
         return null;
       case _Scope.otherCity:
@@ -349,6 +402,8 @@ class _MainPageState extends State<MainPage> {
     );
   }
 
+  // ── Build ─────────────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
     final r = _R.of(context);
@@ -369,6 +424,8 @@ class _MainPageState extends State<MainPage> {
             else
               SliverList(
                 delegate: SliverChildListDelegate([
+                  if (!_isValidCityId(widget.cityId))
+                    _CityDetectingBanner(r: r),
                   SizedBox(height: r.isTablet ? 28 : 24),
                   _SectionHeader(
                     title: '$_scopeLabel\'deki Son Rotalar',
@@ -432,6 +489,8 @@ class _MainPageState extends State<MainPage> {
     );
   }
 
+  // ── AppBar ────────────────────────────────────────────────────────────────
+
   SliverAppBar _buildAppBar(_R r) {
     return SliverAppBar(
       expandedHeight: r.appBarExpandedHeight,
@@ -450,69 +509,141 @@ class _MainPageState extends State<MainPage> {
             ),
           ),
           child: SafeArea(
-            child: Padding(
-              padding: r.appBarPadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Text(
-                    'RouteApp',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: r.fontAppTitle,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.8,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Keşfet · Gez · Paylaş',
-                    style: TextStyle(
-                      color: Colors.white.withOpacity(0.82),
-                      fontSize: r.fontSubtitle,
-                      fontWeight: FontWeight.w400,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  SizedBox(height: r.isTablet ? 16 : 12),
-                  // Tablet'te pill'ler daha büyük
-                  Row(
+            child: Stack(
+              children: [
+                // ── RouteApp başlık + scope pill'ler ──────────────────
+                Padding(
+                  padding: r.appBarPadding,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      _ScopePill(
-                        label: 'Şehrim',
-                        icon: _myCityEnabled
-                            ? Icons.home_rounded
-                            : Icons.location_off_rounded,
-                        active: _scope == _Scope.myCity,
-                        onTap: () => _onScopeTap(_Scope.myCity),
-                        disabled: !_myCityEnabled,
-                        r: r,
+                      Text(
+                        'RouteApp',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: r.fontAppTitle,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.8,
+                        ),
                       ),
-                      SizedBox(width: r.isTablet ? 10 : 8),
-                      _ScopePill(
-                        label: 'Türkiye',
-                        icon: Icons.public_rounded,
-                        active: _scope == _Scope.turkey,
-                        onTap: () => _onScopeTap(_Scope.turkey),
-                        r: r,
+                      const SizedBox(height: 2),
+                      Text(
+                        'Keşfet · Gez · Paylaş',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.82),
+                          fontSize: r.fontSubtitle,
+                          fontWeight: FontWeight.w400,
+                          letterSpacing: 0.2,
+                        ),
                       ),
-                      SizedBox(width: r.isTablet ? 10 : 8),
-                      _ScopePill(
-                        label: _scope == _Scope.otherCity &&
-                                _selectedCityName.isNotEmpty
-                            ? _selectedCityName
-                            : 'Şehir Seç',
-                        icon: Icons.location_city_rounded,
-                        active: _scope == _Scope.otherCity,
-                        onTap: () => _onScopeTap(_Scope.otherCity),
-                        showChevron: true,
-                        r: r,
+                      SizedBox(height: r.isTablet ? 16 : 12),
+                      Row(
+                        children: [
+                          _ScopePill(
+                            label: 'Şehrim',
+                            icon: _myCityEnabled
+                                ? Icons.home_rounded
+                                : Icons.location_off_rounded,
+                            active: _scope == _Scope.myCity,
+                            onTap: () => _onScopeTap(_Scope.myCity),
+                            disabled: !_myCityEnabled,
+                            r: r,
+                          ),
+                          SizedBox(width: r.isTablet ? 10 : 8),
+                          _ScopePill(
+                            label: 'Türkiye',
+                            icon: Icons.public_rounded,
+                            active: _scope == _Scope.turkey,
+                            onTap: () => _onScopeTap(_Scope.turkey),
+                            r: r,
+                          ),
+                          SizedBox(width: r.isTablet ? 10 : 8),
+                          _ScopePill(
+                            label: _scope == _Scope.otherCity &&
+                                    _selectedCityName.isNotEmpty
+                                ? _selectedCityName
+                                : 'Şehir Seç',
+                            icon: Icons.location_city_rounded,
+                            active: _scope == _Scope.otherCity,
+                            onTap: () => _onScopeTap(_Scope.otherCity),
+                            showChevron: true,
+                            r: r,
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+
+                // ── Notification Bell — sağ üst ───────────────────────
+                Positioned(
+                  top: r.isTablet ? 10 : 8,
+                  right: r.hPad,
+                  child: GestureDetector(
+                    onTap: _showNotifications,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // Bell button
+                        Container(
+                          width: r.isTablet ? 44 : 38,
+                          height: r.isTablet ? 44 : 38,
+                          decoration: BoxDecoration(
+                            color: _unreadCount > 0
+                                ? Colors.white.withOpacity(0.25)
+                                : Colors.white.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: Colors.white.withOpacity(0.35),
+                              width: 1,
+                            ),
+                          ),
+                          child: Icon(
+                            _unreadCount > 0
+                                ? Icons.notifications_rounded
+                                : Icons.notifications_outlined,
+                            color: Colors.white,
+                            size: r.isTablet ? 22 : 19,
+                          ),
+                        ),
+                        // Kırmızı badge
+                        if (_unreadCount > 0)
+                          Positioned(
+                            right: -4,
+                            top: -4,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE53935),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: _tealDark,
+                                  width: 1.5,
+                                ),
+                              ),
+                              constraints: const BoxConstraints(
+                                minWidth: 18,
+                                minHeight: 18,
+                              ),
+                              child: Text(
+                                _unreadCount > 99
+                                    ? '99+'
+                                    : _unreadCount.toString(),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -640,7 +771,6 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final r = _R.of(context);
-    // Tablet'te sheet daha dar ve ortada görünsün
     final sheetWidth = r.isTablet ? r.w(0.55, max: 480) : double.infinity;
 
     return Center(
@@ -1394,6 +1524,49 @@ class _LeaderboardTile extends StatelessWidget {
             ]),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// City Detecting Banner
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _CityDetectingBanner extends StatelessWidget {
+  final _R r;
+  const _CityDetectingBanner({required this.r});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: EdgeInsets.fromLTRB(r.hPad, 14, r.hPad, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: _tealLight,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _teal.withOpacity(0.2)),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: _teal,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            'Şehrin tespit ediliyor… Türkiye geneli gösteriliyor.',
+            style: TextStyle(
+              fontSize: r.fontSmall,
+              color: _teal,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
       ),
     );
   }

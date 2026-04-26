@@ -1,3 +1,5 @@
+// 📁 lib/globals.dart
+
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
@@ -7,7 +9,21 @@ import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 // null  → henüz tespit edilmedi veya izin yok
 // > 0   → geçerli şehir (plaka kodu)
 // Herhangi bir hardcode fallback (ör: 1) ASLA yazılmaz.
-int? globalCityId;
+//
+// ValueNotifier kullanılıyor: globalCityId set edildiği anda
+// cityIdNotifier.addListener() ile dinleyen widgetlar otomatik tetiklenir.
+// Getter/setter API'si aynı kaldı — mevcut kod değişmeden çalışır.
+
+final cityIdNotifier = ValueNotifier<int?>(null);
+
+int? get globalCityId => cityIdNotifier.value;
+
+set globalCityId(int? v) {
+  if (cityIdNotifier.value == v) return; // aynı değerde gereksiz notify engeli
+  cityIdNotifier.value = v;
+  debugPrint('🌍 globalCityId → $v');
+}
+
 Set<int> cachedCityIds = {};
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -147,7 +163,6 @@ Future<Position?> _getPosition() async {
   try {
     final pos = await Geolocator.getCurrentPosition(
       locationSettings: AndroidSettings(
-        
         accuracy: LocationAccuracy.medium,
         forceLocationManager: true,
         timeLimit: const Duration(seconds: 20),

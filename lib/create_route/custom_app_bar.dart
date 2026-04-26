@@ -1,7 +1,6 @@
 // lib/map+directions/custom_app_bar.dart
 
 import 'package:flutter/material.dart';
-import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
@@ -18,7 +17,10 @@ const _border = Color(0xFFEDEBE6);
 // ─────────────────────────────────────────────────────────────────────────────
 
 class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
-  final VoidCallback onCityChanged;
+  /// Seçilen şehrin city ID'sini döner.
+  /// Normal ekranlar bunu globalCityId'ye yazar;
+  /// create_route ekranı sadece local state'ine yazar — global kirlenmez.
+  final void Function(int cityId) onCityChanged;
 
   /// GPS'ten otomatik çözümlenen ya da dropdown'dan seçilen şehir ID'si.
   /// Bu değer değiştiğinde dropdown kendi kendini günceller.
@@ -88,7 +90,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 // ─── City Dropdown ────────────────────────────────────────────────────────────
 
 class _CityDropdown extends StatefulWidget {
-  final VoidCallback onCityChanged;
+  final void Function(int cityId) onCityChanged;
 
   /// Dışarıdan gelir; değişince dropdown güncellenir (GPS auto-detect için).
   final int? selectedCityId;
@@ -181,8 +183,14 @@ class _CityDropdownState extends State<_CityDropdown> {
         selected: _selected,
         onSelect: (city) {
           setState(() => _selected = city);
-          globalCityId = cityNameToId[city]!;
-          widget.onCityChanged();
+          // ─── DEĞİŞİKLİK ───────────────────────────────────────────────────
+          // globalCityId'ye BURADA dokunmuyoruz.
+          // City ID'yi callback ile caller'a iletiyoruz;
+          // ne yapacağına caller karar verir:
+          //   • normal ekranlar → globalCityId = cityId yazar
+          //   • create_route   → sadece _currentCityId'yi günceller
+          // ─────────────────────────────────────────────────────────────────
+          widget.onCityChanged(cityNameToId[city]!);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content:

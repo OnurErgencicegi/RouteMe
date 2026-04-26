@@ -14,7 +14,6 @@ import 'package:routeappyeni/social/follow_list_sheet.dart';
 
 const _teal = Color(0xFF2BAE9A);
 const _tealDark = Color(0xFF1E8C7E);
-const _tealPale = Color(0xFFEAF7F5);
 const _bgColor = Color(0xFFF7F5F2);
 const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
@@ -47,8 +46,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
   String? _wallpaperImageUrl;
   String? _targetUserId;
   String _followStatus = 'not_following';
-  String _checkinVisibility = 'everyone';
-  String _wishlistVisibility = 'everyone';
 
   int _followerCount = 0;
   int _followingCount = 0;
@@ -61,7 +58,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  /// Kullanıcının içeriklerini görebilir miyiz?
   bool get _canView =>
       !_isPrivate ||
       _followStatus == 'following' ||
@@ -129,10 +125,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
         _isBlockedByMe = blockedByMe;
         _followerCount = data['follower_count'] as int? ?? 0;
         _followingCount = data['following_count'] as int? ?? 0;
-        _checkinVisibility =
-            data['checkin_visibility'] as String? ?? 'everyone';
-        _wishlistVisibility =
-            data['wishlist_visibility'] as String? ?? 'everyone';
         _routes = routes;
         _activities = activities;
         _visitedCountryIds = countryIds;
@@ -187,7 +179,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     }
   }
 
-  /// Takip ediliyor / bekliyor durumlarında aksiyonları gösteren sheet.
   void _showFollowingSheet() {
     showModalBottomSheet(
       context: context,
@@ -374,8 +365,8 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                       labelStyle: const TextStyle(
                           fontWeight: FontWeight.w700, fontSize: 13),
                       tabs: const [
-                        Tab(text: 'Rotalar'),
-                        Tab(text: 'Activities'),
+                        Tab(text: 'Rotaları'),
+                        Tab(text: 'Aktiviteleri'),
                         Tab(icon: Icon(Icons.grid_on)),
                       ],
                     ),
@@ -391,8 +382,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                         ActivitiesTab(
                           activities: _activities,
                           isPrivate: _isPrivate,
-                          checkinVisibility: _checkinVisibility,
-                          wishlistVisibility: _wishlistVisibility,
+                          isOwnProfile: false,
                         ),
                         MomentsTab(moments: _activities),
                       ],
@@ -634,10 +624,10 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
 
               const SizedBox(height: 14),
 
-              // Takip butonu (kendi profili değilse)
+              // Takip butonu
               if (_followStatus != 'self')
                 _isProcessing
-                    ? Center(
+                    ? const Center(
                         child: SizedBox(
                           height: 44,
                           child: Center(
@@ -857,7 +847,6 @@ class _FollowingActionSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Handle çubuğu
           Container(
             width: 36,
             height: 4,
@@ -865,8 +854,6 @@ class _FollowingActionSheet extends StatelessWidget {
             decoration: BoxDecoration(
                 color: _border, borderRadius: BorderRadius.circular(2)),
           ),
-
-          // Kullanıcı adı
           Text(
             '@$userName',
             style: const TextStyle(
@@ -885,12 +872,9 @@ class _FollowingActionSheet extends StatelessWidget {
                     : 'Bu kişiyi takip ediyorsunuz',
             style: const TextStyle(fontSize: 13, color: _textMuted),
           ),
-
           const SizedBox(height: 20),
           Container(height: 1, color: _border),
           const SizedBox(height: 8),
-
-          // Takipten çık / İsteği iptal et
           _SheetOption(
             icon: isPending
                 ? Icons.cancel_outlined
@@ -899,10 +883,7 @@ class _FollowingActionSheet extends StatelessWidget {
             color: _dangerRed,
             onTap: isPending ? onCancelRequest : onUnfollow,
           ),
-
           const SizedBox(height: 4),
-
-          // Vazgeç
           _SheetOption(
             icon: Icons.close_rounded,
             label: 'Vazgeç',

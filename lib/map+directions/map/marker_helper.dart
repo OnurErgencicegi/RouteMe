@@ -1,4 +1,7 @@
 // 📁 lib/map+directions/map/marker_helper.dart
+//
+// OPTİMİZASYON:
+//   - debugPrint çağrıları assert() ile guard'landı (release build'de çalışmaz)
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' show Marker, LatLngBounds;
@@ -55,7 +58,10 @@ class MarkerHelper {
         locations.isNotEmpty ? locations : cachedLocations;
 
     if (usedLocations.isEmpty) {
-      debugPrint('⚠️ createMarkers: liste boş');
+      assert(() {
+        debugPrint('⚠️ createMarkers: liste boş');
+        return true;
+      }());
       return const [];
     }
 
@@ -116,10 +122,13 @@ class MarkerHelper {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () {
-            debugPrint(
-              '🟡 ${loc['name']} | $status | tier=${decision.tier.name} | '
-              'score=${score.toStringAsFixed(1)} | people=$isPeopleMode',
-            );
+            assert(() {
+              debugPrint(
+                '🟡 ${loc['name']} | $status | tier=${decision.tier.name} | '
+                'score=${score.toStringAsFixed(1)} | people=$isPeopleMode',
+              );
+              return true;
+            }());
             setStateCallback(() => onMarkerTap(loc));
           },
           child: markerWidget,
@@ -133,10 +142,14 @@ class MarkerHelper {
 
     final markers = results.map((r) => r.marker).toList();
 
-    debugPrint(
-      '✅ createMarkers: ${markers.length}/${usedLocations.length} '
-      '(zoom=$zoom | people=$isPeopleMode | culled=${bounds != null} | forceVisible=$forceVisible)',
-    );
+    assert(() {
+      debugPrint(
+        '✅ createMarkers: ${markers.length}/${usedLocations.length} '
+        '(zoom=$zoom | people=$isPeopleMode | culled=${bounds != null} | forceVisible=$forceVisible)',
+      );
+      return true;
+    }());
+
     return markers;
   }
 
@@ -145,13 +158,12 @@ class MarkerHelper {
     List<ActivityModel> activities,
     SetStateCallback setStateCallback, {
     required void Function(ActivityModel activity) onMarkerTap,
-    Set<int> wishlistIds = const {}, // ← eklendi
+    Set<int> wishlistIds = const {},
   }) {
     final List<Map<String, dynamic>> mapped = activities
         .where((a) => a.latitude != null && a.longitude != null)
         .map((a) => {
-              'id':
-                  a.coordId, // ← coordId kullanılıyor (wishlist eşleşmesi için)
+              'id': a.coordId,
               'name': a.placeName,
               'latitude': a.latitude,
               'longitude': a.longitude,
@@ -169,7 +181,7 @@ class MarkerHelper {
       (loc) => onMarkerTap(loc['raw_model'] as ActivityModel),
       setStateCallback,
       const {},
-      wishlistIds: wishlistIds, // ← eklendi
+      wishlistIds: wishlistIds,
       zoom: 15.5,
       isPeopleMode: true,
     );

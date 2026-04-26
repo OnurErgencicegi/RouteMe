@@ -46,14 +46,20 @@ class ActivitiesTab extends StatefulWidget {
   final String checkinVisibility;
   final String wishlistVisibility;
 
+  /// Kendi profilimizde true, başkasının profilinde false.
+  /// false olduğunda görünürlük chip'i gizlenir ve
+  /// tab/başlık metinleri "Visited Places" / "Want to Visit" olur.
+  final bool isOwnProfile;
+
   const ActivitiesTab({
     super.key,
     required this.activities,
     this.pendingOpenActivity,
     this.outerScrollController,
     required this.isPrivate,
-    required this.checkinVisibility,
-    required this.wishlistVisibility,
+    this.checkinVisibility = 'only_me',
+    this.wishlistVisibility = 'only_me',
+    this.isOwnProfile = true,
   });
 
   @override
@@ -86,7 +92,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   OverlayEntry? _sliderOverlayEntry;
 
-  // Visibility state — dışarıdan prop olarak gelir, içeride güncellenebilir
+  // Visibility state — sadece kendi profilinde kullanılır
   late String _checkinVisibility;
   late String _wishlistVisibility;
   bool _isUpdatingVisibility = false;
@@ -195,7 +201,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
-  // ── Visibility helpers ────────────────────────────────────────────────────
+  // ── Visibility helpers (sadece kendi profili) ─────────────────────────────
 
   static String _visibilityLabel(String v) => switch (v) {
         'only_me' => 'Sadece Ben',
@@ -561,8 +567,10 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   void _fitToPoints(List<LatLng> points) {
     if (!mounted || points.isEmpty) return;
+
     if (points.length == 1) {
-      _mapController.move(points.first, 13);
+      _mapController.move(
+          LatLng(points.first.latitude - 0.05, points.first.longitude), 12);
       return;
     }
 
@@ -575,62 +583,30 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       if (p.longitude > maxLng) maxLng = p.longitude;
     }
 
-    const minSpan = 0.02;
-    if ((maxLat - minLat) < minSpan) {
-      final c = (minLat + maxLat) / 2;
-      minLat = c - minSpan / 2;
-      maxLat = c + minSpan / 2;
-    }
-    if ((maxLng - minLng) < minSpan) {
-      final c = (minLng + maxLng) / 2;
-      minLng = c - minSpan / 2;
-      maxLng = c + minSpan / 2;
-    }
-
-    final mq = MediaQuery.of(context);
-    final mapHeightPx =
-        mq.size.height - mq.padding.top - kToolbarHeight - kTextTabBarHeight;
-    final offsetPx = _collapsedHeight / 2.0;
-    final centerLat = (minLat + maxLat) / 2;
+    final centerLat = (minLat + maxLat) / 2 - 5.5;
     final centerLng = (minLng + maxLng) / 2;
-    const basePad = 60.0;
-    final availH = mapHeightPx - 2 * basePad;
-    final availW = mq.size.width - 2 * basePad;
+
     final latSpan = maxLat - minLat;
     final lngSpan = maxLng - minLng;
+    final maxSpan = latSpan > lngSpan ? latSpan : lngSpan;
 
-    double estimatedZoom = 13.0;
-    if (latSpan > 0 && lngSpan > 0 && availH > 0 && availW > 0) {
-      final zoomLat = math.log(availH * 360 / (256 * latSpan)) / math.ln2;
-      final zoomLng = math.log(availW * 360 / (256 * lngSpan)) / math.ln2;
-      estimatedZoom = math.min(zoomLat, zoomLng).clamp(1.0, 14.0);
+    // span'a göre zoom seviyesi belirle
+    double zoom;
+    if (maxSpan > 20) {
+      zoom = 3;
+    } else if (maxSpan > 10) {
+      zoom = 4;
+    } else if (maxSpan > 5) {
+      zoom = 5;
+    } else if (maxSpan > 2) {
+      zoom = 6;
+    } else if (maxSpan > 1) {
+      zoom = 7;
+    } else {
+      zoom = 8;
     }
 
-    final latRad = centerLat * math.pi / 180.0;
-    final deltaLat = offsetPx *
-        360.0 *
-        math.cos(latRad) /
-        (256.0 * math.pow(2.0, estimatedZoom));
-
-    final shiftedCenterLat = centerLat - deltaLat;
-    final shiftedMinLat = minLat - deltaLat;
-    final shiftedMaxLat = maxLat - deltaLat;
-
-    try {
-      _mapController.fitCamera(
-        CameraFit.bounds(
-          bounds: LatLngBounds(
-            LatLng(shiftedMinLat, minLng),
-            LatLng(shiftedMaxLat, maxLng),
-          ),
-          padding: const EdgeInsets.all(basePad),
-          maxZoom: 14,
-        ),
-      );
-    } catch (e) {
-      debugPrint('⚠️ fitCamera hatası: $e');
-      _mapController.move(LatLng(shiftedCenterLat, centerLng), estimatedZoom);
-    }
+    _mapController.move(LatLng(centerLat, centerLng), zoom);
   }
 
   // ── Slider ────────────────────────────────────────────────────────────────
@@ -767,6 +743,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   }
 
   Widget _panelContent() {
+    // Başlık metinleri: kendi profilinde "MY PLACES / Visited",
+    // başkasının profilinde "THEIR PLACES / Places"
+    final headerLabel = widget.isOwnProfile ? 'MY PLACES' : ' PLACES';
+    final headerTitle = widget.isOwnProfile ? 'Visited' : 'Places';
+
     return Column(
       children: [
         // ── Başlık ───────────────────────────────────────────────────────────
@@ -796,7 +777,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'MY PLACES',
+                        headerLabel,
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -805,9 +786,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                         ),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Visited',
-                        style: TextStyle(
+                      Text(
+                        headerTitle,
+                        style: const TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w900,
                           color: _textPrimary,
@@ -862,35 +843,40 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         // ── Tab bar ───────────────────────────────────────────────────────────
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: _FullTabBar(controller: _tabController),
-        ),
-
-        // ── Visibility satırı ─────────────────────────────────────────────────
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-          child: AnimatedBuilder(
-            animation: _tabController,
-            builder: (_, __) {
-              final isWishlistTab = _tabController.index == 1;
-              return Row(
-                children: [
-                  Icon(Icons.visibility_outlined, size: 13, color: _textMuted),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'Görünürlük',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _textMuted,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const Spacer(),
-                  _buildVisibilityChip(isWishlist: isWishlistTab),
-                ],
-              );
-            },
+          child: _FullTabBar(
+            controller: _tabController,
+            isOwnProfile: widget.isOwnProfile,
           ),
         ),
+
+        // ── Visibility satırı — sadece kendi profilinde göster ────────────────
+        if (widget.isOwnProfile)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: AnimatedBuilder(
+              animation: _tabController,
+              builder: (_, __) {
+                final isWishlistTab = _tabController.index == 1;
+                return Row(
+                  children: [
+                    Icon(Icons.visibility_outlined,
+                        size: 13, color: _textMuted),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'Görünürlük',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _textMuted,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const Spacer(),
+                    _buildVisibilityChip(isWishlist: isWishlistTab),
+                  ],
+                );
+              },
+            ),
+          ),
 
         // ── Gradient divider ──────────────────────────────────────────────────
         Padding(
@@ -921,10 +907,14 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   Widget _buildVisitedList() {
     if (widget.activities.isEmpty) {
-      return const _EmptyState(
+      return _EmptyState(
         icon: Icons.explore_off_rounded,
-        title: 'No places visited yet',
-        subtitle: 'Start exploring to see your\nvisited places here.',
+        title: widget.isOwnProfile
+            ? 'No places visited yet'
+            : 'No visited places yet',
+        subtitle: widget.isOwnProfile
+            ? 'Start exploring to see your\nvisited places here.'
+            : 'This user hasn\'t visited\nany places yet.',
         color: _teal,
       );
     }
@@ -972,10 +962,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       );
     }
     if (_wishlistLoaded && _wishlistItems.isEmpty) {
-      return const _EmptyState(
+      return _EmptyState(
         icon: Icons.favorite_border_rounded,
-        title: 'No places saved yet',
-        subtitle: 'Tap the heart button on any\nlocation to save it here.',
+        title:
+            widget.isOwnProfile ? 'No places saved yet' : 'No saved places yet',
+        subtitle: widget.isOwnProfile
+            ? 'Tap the heart button on any\nlocation to save it here.'
+            : 'This user hasn\'t saved\nany places yet.',
         color: _wishlistRed,
       );
     }
@@ -1100,7 +1093,8 @@ class _MiniTab extends StatelessWidget {
 
 class _FullTabBar extends StatelessWidget {
   final TabController controller;
-  const _FullTabBar({required this.controller});
+  final bool isOwnProfile;
+  const _FullTabBar({required this.controller, required this.isOwnProfile});
 
   @override
   Widget build(BuildContext context) {
@@ -1132,12 +1126,12 @@ class _FullTabBar extends StatelessWidget {
             labelPadding: EdgeInsets.zero,
             tabs: [
               _TabItem(
-                label: 'Places I Visited',
+                label: isOwnProfile ? 'Places I Visited' : 'Visited Places',
                 icon: Icons.place_rounded,
                 isSelected: controller.index == 0,
               ),
               _TabItem(
-                label: 'I Want to Visit',
+                label: isOwnProfile ? 'I Want to Visit' : 'Want to Visit',
                 icon: Icons.favorite_rounded,
                 isSelected: controller.index == 1,
               ),

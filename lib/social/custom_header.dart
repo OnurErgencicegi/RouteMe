@@ -22,48 +22,25 @@ const _red = Color(0xFFE53935);
 
 class CustomHeader extends StatefulWidget {
   final String title;
-  final VoidCallback? onNotificationTap;
-  final Function(String)? onSearch;
 
   const CustomHeader({
     Key? key,
     this.title = 'RouteApp',
-    this.onNotificationTap,
-    this.onSearch,
   }) : super(key: key);
 
   @override
   State<CustomHeader> createState() => _CustomHeaderState();
 }
 
-class _CustomHeaderState extends State<CustomHeader>
-    with SingleTickerProviderStateMixin {
-  bool _isSearchExpanded = false;
-  final TextEditingController _searchController = TextEditingController();
-  late AnimationController _animationController;
-  late Animation<double> _animation;
-
+class _CustomHeaderState extends State<CustomHeader> {
   int _unreadCount = 0;
   final ApiProvider _apiProvider = ApiProvider();
 
   @override
   void initState() {
     super.initState();
-    _animationController = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-    _animation =
-        CurvedAnimation(parent: _animationController, curve: Curves.easeInOut);
     timeago.setLocaleMessages('tr', timeago.TrMessages());
     _fetchUnreadCount();
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    _animationController.dispose();
-    super.dispose();
   }
 
   Future<void> _fetchUnreadCount() async {
@@ -73,18 +50,6 @@ class _CustomHeaderState extends State<CustomHeader>
     } catch (e) {
       debugPrint('❌ [HEADER] Unread count error: $e');
     }
-  }
-
-  void _toggleSearch() {
-    setState(() {
-      _isSearchExpanded = !_isSearchExpanded;
-      if (_isSearchExpanded) {
-        _animationController.forward();
-      } else {
-        _animationController.reverse();
-        _searchController.clear();
-      }
-    });
   }
 
   @override
@@ -104,47 +69,22 @@ class _CustomHeaderState extends State<CustomHeader>
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  if (!_isSearchExpanded) ...[
-                    _buildLogo(),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        widget.title,
-                        style: const TextStyle(
-                          color: _textPrimary,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (_isSearchExpanded)
-                    Expanded(
-                      child: FadeTransition(
-                          opacity: _animation, child: _buildSearchBar()),
-                    ),
-                  Row(
-                    children: [
-                      _buildIconButton(
-                        icon: _isSearchExpanded ? Icons.close : Icons.search,
-                        onTap: _toggleSearch,
-                      ),
-                      const SizedBox(width: 8),
-                      _buildNotificationButton(),
-                    ],
+              _buildLogo(),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  widget.title,
+                  style: const TextStyle(
+                    color: _textPrimary,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.5,
                   ),
-                ],
+                ),
               ),
-              if (!_isSearchExpanded) ...[
-                const SizedBox(height: 10),
-                _buildCompactSearchBar(),
-              ],
+              _buildNotificationButton(),
             ],
           ),
         ),
@@ -165,75 +105,6 @@ class _CustomHeaderState extends State<CustomHeader>
         borderRadius: BorderRadius.circular(11),
       ),
       child: const Icon(Icons.route_rounded, color: Colors.white, size: 20),
-    );
-  }
-
-  Widget _buildSearchBar() {
-    return Container(
-      height: 42,
-      decoration: BoxDecoration(
-        color: _bgColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _tealMid),
-      ),
-      child: TextField(
-        controller: _searchController,
-        autofocus: true,
-        onChanged: widget.onSearch,
-        style: const TextStyle(
-            fontSize: 14, color: _textPrimary, fontWeight: FontWeight.w500),
-        decoration: const InputDecoration(
-          hintText: 'Rotalar, kullanıcılar ara...',
-          hintStyle: TextStyle(color: _textMuted, fontSize: 14),
-          prefixIcon: Icon(Icons.search_rounded, color: _teal, size: 18),
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCompactSearchBar() {
-    return GestureDetector(
-      onTap: _toggleSearch,
-      child: Container(
-        height: 42,
-        decoration: BoxDecoration(
-          color: _bgColor,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _border),
-        ),
-        child: const Row(
-          children: [
-            SizedBox(width: 14),
-            Icon(Icons.search_rounded, color: _textMuted, size: 17),
-            SizedBox(width: 10),
-            Text('Rotalar, kullanıcılar ara...',
-                style: TextStyle(color: _textMuted, fontSize: 14)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildIconButton(
-      {required IconData icon, required VoidCallback onTap}) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(11),
-        child: Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: _tealPale,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: _tealMid, width: 1),
-          ),
-          child: Icon(icon, color: _teal, size: 18),
-        ),
-      ),
     );
   }
 
@@ -304,7 +175,7 @@ class _CustomHeaderState extends State<CustomHeader>
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Notification Panel
+// Notification Panel — değişmedi
 // ─────────────────────────────────────────────────────────────────────────────
 
 class NotificationPanel extends StatefulWidget {
@@ -329,8 +200,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
     timeago.setLocaleMessages('tr', timeago.TrMessages());
     _fetchNotifications();
   }
-
-  // ─── Fetch ──────────────────────────────────────────────────────────────
 
   Future<void> _fetchNotifications() async {
     if (!mounted) return;
@@ -359,9 +228,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
     if (mounted) setState(() => _groupedNotifications = temp);
   }
 
-  // ─── Optimistic helpers ──────────────────────────────────────────────────
-
-  /// Bildirimi local listeden hemen kaldır, sonra sunucuya gönder.
   void _removeLocally(String notifId) {
     if (!mounted) return;
     setState(() {
@@ -371,7 +237,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
     _groupNotifications();
   }
 
-  /// Bildirimi okundu olarak local'de işaretle.
   void _markReadLocally(String notifId) {
     if (!mounted) return;
     final idx = _notifications.indexWhere((n) => n.id == notifId);
@@ -394,8 +259,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
     });
     _groupNotifications();
   }
-
-  // ─── Actions ────────────────────────────────────────────────────────────
 
   Future<void> _markAllAsRead() async {
     if (_unreadCount == 0) return;
@@ -428,7 +291,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
   void _handleContentTap(NotificationModel n) {
     _markReadLocally(n.id);
     _apiProvider.markNotificationsAsRead([n.id]);
-
     switch (n.type) {
       case 'like':
       case 'comment':
@@ -436,22 +298,20 @@ class _NotificationPanelState extends State<NotificationPanel> {
         if (n.activityId != null) {
           Navigator.pop(context);
           Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => ActivityDetailPage(activityId: n.activityId!),
-            ),
-          );
+              context,
+              MaterialPageRoute(
+                  builder: (_) =>
+                      ActivityDetailPage(activityId: n.activityId!)));
         }
         break;
       case 'follow_accepted':
       case 'follow_request':
         Navigator.pop(context);
         Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => VisitProfileScreen(nickName: n.sender.nickName),
-          ),
-        );
+            context,
+            MaterialPageRoute(
+                builder: (_) =>
+                    VisitProfileScreen(nickName: n.sender.nickName)));
         break;
     }
   }
@@ -461,26 +321,19 @@ class _NotificationPanelState extends State<NotificationPanel> {
     _apiProvider.markNotificationsAsRead([n.id]);
     Navigator.pop(context);
     Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => VisitProfileScreen(nickName: n.sender.nickName),
-      ),
-    );
+        context,
+        MaterialPageRoute(
+            builder: (_) => VisitProfileScreen(nickName: n.sender.nickName)));
   }
 
   Future<void> _acceptFollow(NotificationModel n) async {
     if (_processingIds.contains(n.id)) return;
     setState(() => _processingIds.add(n.id));
-
-    // 1. Hemen local'den kaldır
     _removeLocally(n.id);
-
-    // 2. Arka planda sunucuya gönder
     try {
       await _apiProvider.acceptFollowRequest(n.sender.userId);
       await _apiProvider.deleteNotification(n.id);
     } catch (_) {}
-
     if (mounted) {
       setState(() => _processingIds.remove(n.id));
       _snack('${n.sender.nickName} artık seni takip ediyor 🎉', color: _teal);
@@ -490,15 +343,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
   Future<void> _rejectFollow(NotificationModel n) async {
     if (_processingIds.contains(n.id)) return;
     setState(() => _processingIds.add(n.id));
-
-    // 1. Hemen local'den kaldır
     _removeLocally(n.id);
-
-    // 2. Arka planda sunucuya gönder
     try {
       await _apiProvider.deleteNotification(n.id);
     } catch (_) {}
-
     if (mounted) {
       setState(() => _processingIds.remove(n.id));
       _snack('Takip isteği reddedildi');
@@ -514,8 +362,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ));
   }
-
-  // ─── Helpers ────────────────────────────────────────────────────────────
 
   String _catName(String type) {
     switch (type) {
@@ -568,8 +414,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
     }
   }
 
-  // ─── Build ──────────────────────────────────────────────────────────────
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -580,7 +424,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
       ),
       child: Column(
         children: [
-          // Handle
           Container(
             margin: const EdgeInsets.only(top: 12),
             width: 36,
@@ -588,7 +431,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
             decoration: BoxDecoration(
                 color: _border, borderRadius: BorderRadius.circular(2)),
           ),
-          // Header
           Container(
             color: _cardColor,
             padding: const EdgeInsets.fromLTRB(24, 20, 20, 16),
@@ -613,13 +455,11 @@ class _NotificationPanelState extends State<NotificationPanel> {
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: _tealMid),
                     ),
-                    child: Text(
-                      '$_unreadCount',
-                      style: const TextStyle(
-                          color: _teal,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12),
-                    ),
+                    child: Text('$_unreadCount',
+                        style: const TextStyle(
+                            color: _teal,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12)),
                   ),
                 ],
                 const Spacer(),
@@ -630,23 +470,19 @@ class _NotificationPanelState extends State<NotificationPanel> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 7),
                       decoration: BoxDecoration(
-                        color: _teal,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Text(
-                        'Tümünü Oku',
-                        style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700),
-                      ),
+                          color: _teal,
+                          borderRadius: BorderRadius.circular(10)),
+                      child: const Text('Tümünü Oku',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
                     ),
                   ),
               ],
             ),
           ),
           Container(height: 1, color: _border),
-          // List
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator(color: _teal))
@@ -701,7 +537,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
   Widget _buildCategoryGroup(String cat, List<NotificationModel> items) {
     final icon = _catIcon(cat);
     final color = _catColor(cat);
-
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -729,14 +564,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
             ),
             child: Icon(icon, color: color, size: 17),
           ),
-          title: Text(
-            cat,
-            style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: 15,
-                color: _textPrimary,
-                letterSpacing: -0.3),
-          ),
+          title: Text(cat,
+              style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                  color: _textPrimary,
+                  letterSpacing: -0.3)),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -747,11 +580,11 @@ class _NotificationPanelState extends State<NotificationPanel> {
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: color.withOpacity(0.22), width: 1),
                 ),
-                child: Text(
-                  '${items.length}',
-                  style: TextStyle(
-                      color: color, fontWeight: FontWeight.w700, fontSize: 12),
-                ),
+                child: Text('${items.length}',
+                    style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12)),
               ),
               const SizedBox(width: 6),
               const Icon(Icons.keyboard_arrow_down_rounded,
@@ -764,13 +597,10 @@ class _NotificationPanelState extends State<NotificationPanel> {
     );
   }
 
-  // ─── Swipeable item ───────────────────────────────────────────────────────
-
   Widget _buildSwipeableItem(NotificationModel n) {
     return Dismissible(
       key: ValueKey(n.id),
       direction: DismissDirection.endToStart,
-      // Kırmızı sil arka planı
       background: Container(
         color: _red.withOpacity(0.12),
         alignment: Alignment.centerRight,
@@ -787,7 +617,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
         ),
       ),
       confirmDismiss: (_) async {
-        // İstek bildirimleri için onay iste
         if (n.type == 'follow_request') {
           return await showDialog<bool>(
             context: context,
@@ -816,14 +645,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
             ),
           );
         }
-        return true; // Diğerleri direkt silinsin
+        return true;
       },
       onDismissed: (_) => _deleteNotification(n),
       child: _buildNotificationItem(n),
     );
   }
-
-  // ─── Notification item ────────────────────────────────────────────────────
 
   Widget _buildNotificationItem(NotificationModel n) {
     final isProcessing = _processingIds.contains(n.id);
@@ -841,14 +668,11 @@ class _NotificationPanelState extends State<NotificationPanel> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Avatar
             GestureDetector(
               onTap: () => _handleAvatarTap(n),
               child: _buildAvatars(n),
             ),
             const SizedBox(width: 12),
-
-            // Content
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -882,8 +706,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
                               const TextStyle(fontSize: 11, color: _textMuted)),
                     ],
                   ),
-
-                  // Takip isteği butonları
                   if (isFollowRequest) ...[
                     const SizedBox(height: 12),
                     Row(
@@ -905,8 +727,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
                                     width: 16,
                                     height: 16,
                                     child: CircularProgressIndicator(
-                                        strokeWidth: 2, color: Colors.white),
-                                  )
+                                        strokeWidth: 2, color: Colors.white))
                                 : const Text('Kabul Et',
                                     style: TextStyle(
                                         fontSize: 13,
@@ -936,8 +757,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
                 ],
               ),
             ),
-
-            // Okunmamış nokta
             if (!n.isRead && !isFollowRequest)
               Container(
                 width: 8,
@@ -1006,9 +825,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
     final color = _catColor(_catName(n.type));
     if (n.sender.pfpImageUrl != null && n.sender.pfpImageUrl!.isNotEmpty) {
       return CircleAvatar(
-        radius: 24,
-        backgroundImage: NetworkImage(n.sender.pfpImageUrl!),
-      );
+          radius: 24, backgroundImage: NetworkImage(n.sender.pfpImageUrl!));
     }
     return CircleAvatar(
       radius: 24,
