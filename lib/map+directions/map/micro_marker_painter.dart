@@ -5,6 +5,7 @@
 //   - TextPainter.layout() artık paint() dışında, bir kez çağrılıyor
 //   - HSLColor, renk hesaplamaları paint() içinde tekrar yapılmıyor
 //   - Sarı halka (dalga) efekti kaldırıldı
+//   - Dış glow efekti kaldırıldı
 
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -95,33 +96,18 @@ class _MarkerPainter extends CustomPainter {
   late final Color _fill = _fillFor(status);
   late final bool _isHero = tier == MarkerTier.hero;
 
-  late final Color _glow = status == CoordStatus.wishlist
-      ? _wishlistColor
-      : _isHero
-          ? _goldColor
-          : _fill;
-
   late final HSLColor _hsl = HSLColor.fromColor(_fill);
   late final Color _lighter =
       _hsl.withLightness((_hsl.lightness + 0.14).clamp(0.0, 1.0)).toColor();
   late final Color _darker =
       _hsl.withLightness((_hsl.lightness - 0.10).clamp(0.0, 1.0)).toColor();
 
-  late final int _ringCount = tier == MarkerTier.hero
-      ? 3
-      : tier == MarkerTier.featured
-          ? 2
-          : 1;
   late final double _ringWidth = tier == MarkerTier.hero
       ? 3.0
       : tier == MarkerTier.featured
           ? 2.5
           : 2.0;
-  late final double _glowRadius = tier == MarkerTier.hero
-      ? 22
-      : tier == MarkerTier.featured
-          ? 14
-          : 8;
+
   late final double _iconSize = tier == MarkerTier.hero
       ? 64
       : tier == MarkerTier.featured
@@ -130,8 +116,6 @@ class _MarkerPainter extends CustomPainter {
 
   late final bool _showBadge = tier != MarkerTier.standard;
 
-  late final double _glowOpacity =
-      status == CoordStatus.wishlist ? 0.50 : (_isHero ? 0.35 : 0.20);
   late final double _borderExtra = status == CoordStatus.wishlist ? 3.5 : 2.0;
 
   /// TextPainter bir kez hazırlanır, paint() içinde layout() çağrılmaz.
@@ -215,17 +199,7 @@ class _MarkerPainter extends CustomPainter {
     final center = Offset(canvasSize / 2, canvasSize / 2);
     final outerR = _iconSize / 2;
 
-    // 1. Dış glow
-    canvas.drawCircle(
-        center,
-        outerR + _ringCount * _ringWidth * 3,
-        Paint()
-          ..color = _glow.withOpacity(_glowOpacity)
-          ..maskFilter = MaskFilter.blur(BlurStyle.normal, _glowRadius));
-
-    // 2. Halkalar ← kaldırıldı (sarı dalga efekti)
-
-    // 3. Beyaz border
+    // 1. Beyaz border
     canvas.drawCircle(
         center,
         outerR + _borderExtra,
@@ -233,7 +207,7 @@ class _MarkerPainter extends CustomPainter {
           ..color = Colors.white
               .withOpacity(status == CoordStatus.wishlist ? 0.95 : 0.70));
 
-    // 4. Ana daire (radial gradient)
+    // 2. Ana daire (radial gradient)
     canvas.drawCircle(
         center,
         outerR,
@@ -244,7 +218,7 @@ class _MarkerPainter extends CustomPainter {
               [_lighter, _fill, _darker],
               [0.0, 0.5, 1.0]));
 
-    // 5. İkon
+    // 3. İkon
     if (iconImage != null) {
       canvas.save();
       canvas.clipPath(
@@ -283,7 +257,7 @@ class _MarkerPainter extends CustomPainter {
       canvas.restore();
     }
 
-    // 6. Visited badge
+    // 4. Visited badge
     if (status == CoordStatus.visited) {
       final bR = _iconSize * 0.16;
       final bp = Offset(center.dx + outerR * 0.60, center.dy - outerR * 0.60);
@@ -301,7 +275,7 @@ class _MarkerPainter extends CustomPainter {
             ..strokeCap = StrokeCap.round);
     }
 
-    // 7. Wishlist badge — kırmızı kalp
+    // 5. Wishlist badge — kırmızı kalp
     if (status == CoordStatus.wishlist) {
       final bR = _iconSize * 0.16;
       final bp = Offset(center.dx + outerR * 0.60, center.dy - outerR * 0.60);
@@ -321,7 +295,7 @@ class _MarkerPainter extends CustomPainter {
       );
     }
 
-    // 8. Skor badge
+    // 6. Skor badge
     if (_showBadge && score > 0) {
       final bR = _iconSize * 0.175;
       final bp = Offset(center.dx + outerR * 0.62, center.dy + outerR * 0.62);
@@ -335,7 +309,6 @@ class _MarkerPainter extends CustomPainter {
       canvas.drawCircle(bp, bR + 1, Paint()..color = Colors.white);
       canvas.drawCircle(bp, bR, Paint()..color = _isHero ? _goldColor : _fill);
 
-      // ✅ TextPainter field'dan geliyor — layout() her frame çağrılmıyor
       if (_scorePainter != null) {
         _scorePainter!.paint(
           canvas,

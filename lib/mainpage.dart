@@ -177,17 +177,31 @@ class _MainPageContentState extends State<_MainPageContent> {
 
   Future<void> _initPermissionAndLoad() async {
     final granted = await _checkLocationPermission();
-    if (mounted) {
+
+    if (!mounted) return;
+    setState(() {
+      _locationPermissionGranted = granted;
+      _scope = (granted && _isValidCityId(globalCityId))
+          ? _Scope.myCity
+          : _Scope.turkey;
+    });
+
+    _load();
+
+    if (!granted) {
+      await _requestLocationPermission();
+      final grantedNow = await _checkLocationPermission();
+      if (!mounted) return;
       setState(() {
-        _locationPermissionGranted = granted;
-        if (granted && _isValidCityId(globalCityId)) {
+        _locationPermissionGranted = grantedNow;
+        if (grantedNow && _isValidCityId(globalCityId)) {
           _scope = _Scope.myCity;
-        } else {
-          _scope = _Scope.turkey;
         }
       });
+      if (grantedNow && _isValidCityId(globalCityId)) {
+        _load();
+      }
     }
-    _load();
   }
 
   Future<bool> _checkLocationPermission() async {

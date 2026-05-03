@@ -298,33 +298,77 @@ class SliderMenuSheet extends StatelessWidget {
       );
 
   void _showReportDialog(BuildContext context) {
+    String? _selectedReason;
+
+    const reasons = {
+      'wrong_info': 'Yanlış bilgi',
+      'inappropriate': 'Uygunsuz içerik',
+      'duplicate': 'Mükerrer / tekrar konum',
+      'spam': 'Spam',
+      'other': 'Diğer',
+    };
+
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Raporla',
-            style: TextStyle(fontWeight: FontWeight.w800)),
-        content: const Text(
-          'Bu konumu yanlış bilgi veya uygunsuz içerik nedeniyle raporlamak istiyor musunuz?',
-          style: TextStyle(fontSize: 14),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Konumu Raporla',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Bildiri sebebini seçin:',
+                style: TextStyle(fontSize: 13, color: _textMuted),
+              ),
+              const SizedBox(height: 12),
+              ...reasons.entries.map((e) => RadioListTile<String>(
+                    dense: true,
+                    value: e.key,
+                    groupValue: _selectedReason,
+                    title: Text(e.value, style: const TextStyle(fontSize: 13)),
+                    onChanged: (v) => setState(() => _selectedReason = v),
+                    activeColor: _teal,
+                  )),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Vazgeç', style: TextStyle(color: _textMuted)),
+            ),
+            TextButton(
+              onPressed: _selectedReason == null
+                  ? null
+                  : () async {
+                      Navigator.pop(ctx);
+                      final result = await ApiProvider().reportCoord(
+                        coordId: coordId,
+                        reason: _selectedReason!,
+                      );
+                      if (context.mounted) {
+                        final msg = switch (result) {
+                          'ok' => 'Raporunuz iletildi, teşekkürler.',
+                          'duplicate' => 'Bu konumu zaten raporladınız.',
+                          _ => 'Bir hata oluştu, tekrar dene.',
+                        };
+                        final color = switch (result) {
+                          'ok' => _teal,
+                          'duplicate' => _amber,
+                          _ => _red,
+                        };
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(msg), backgroundColor: color),
+                        );
+                      }
+                    },
+              child: const Text('Raporla',
+                  style: TextStyle(color: _red, fontWeight: FontWeight.w700)),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Vazgeç', style: TextStyle(color: _textMuted)),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('Raporunuz iletildi, teşekkürler.')),
-              );
-            },
-            child: const Text('Raporla',
-                style: TextStyle(color: _red, fontWeight: FontWeight.w700)),
-          ),
-        ],
       ),
     );
   }

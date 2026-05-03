@@ -1,5 +1,3 @@
-// lib/social/function/activity_card_optimized.dart
-
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
@@ -19,6 +17,7 @@ const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
 const _likeColor = Color(0xFFF07070);
+const _dangerRed = Color(0xFFE05C5C);
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -50,6 +49,12 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   bool _commentsExpanded = false;
   bool _commentsLoading = false;
   bool _commentsLoaded = false;
+
+  // Kendi gönderimiz mi?
+  bool get _isOwnPost {
+    final myNick = UserSession().nickName ?? '';
+    return myNick.isNotEmpty && widget.activity.nickName == myNick;
+  }
 
   @override
   void initState() {
@@ -91,10 +96,10 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         });
       }
     } catch (e) {
-      debugPrint("❌ Comment loading error: $e");
+      debugPrint('❌ Comment loading error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Yorumlar yüklenemedi")),
+          const SnackBar(content: Text('Yorumlar yüklenemedi')),
         );
       }
     } finally {
@@ -127,14 +132,14 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
       });
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text("Hata: $e")));
+            .showSnackBar(SnackBar(content: Text('Hata: $e')));
       }
     } finally {
       if (mounted) setState(() => _likeLock = false);
     }
   }
 
-  // ─── Add comment ─────────────────────────────────────────────────────────
+  // ─── Add comment ──────────────────────────────────────────────────────────
 
   Future<void> _addComment(String text, String? parentId) async {
     try {
@@ -145,26 +150,78 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
       );
       if (!mounted) return;
       final session = UserSession();
-      final realId = result?["comment_id"]?.toString() ??
-          "temp_${DateTime.now().millisecondsSinceEpoch}";
+      final realId = result?['comment_id']?.toString() ??
+          'temp_${DateTime.now().millisecondsSinceEpoch}';
       setState(() {
         _comments.add(Comment(
           id: realId,
           text: text,
-          nickName: session.nickName ?? "Ben",
-          pfpImageUrl: session.pfpUrl ?? "",
+          nickName: session.nickName ?? 'Ben',
+          pfpImageUrl: session.pfpUrl ?? '',
           parentId: parentId,
-          createdAt: "Şimdi",
+          createdAt: 'Şimdi',
         ));
         _commentCount += 1;
       });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Yorum eklenemedi")),
+          const SnackBar(content: Text('Yorum eklenemedi')),
         );
       }
     }
+  }
+
+  // ─── Activity bildir ──────────────────────────────────────────────────────
+
+  Future<void> _handleReportActivity() async {
+    const reasons = {
+      'spam': 'Spam / İstenmeyen içerik',
+      'inappropriate': 'Uygunsuz içerik',
+      'misleading': 'Yanıltıcı bilgi',
+      'harassment': 'Taciz veya zorbalık',
+      'other': 'Diğer',
+    };
+
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          '@${widget.activity.nickName} gönderisini bildir',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+        children: reasons.entries
+            .map((e) => SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, e.key),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(e.value, style: const TextStyle(fontSize: 14)),
+                  ),
+                ))
+            .toList(),
+      ),
+    );
+
+    if (selected == null || !mounted) return;
+
+    final result = await ApiProvider().reportActivity(
+      activityId: widget.activity.id,
+      reason: selected,
+    );
+
+    if (!mounted) return;
+    final msg = switch (result) {
+      'ok' => 'Gönderi bildirildi ✅',
+      'duplicate' => 'Bu gönderiyi zaten raporladınız.',
+      _ => 'Bir hata oluştu',
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: _textPrimary,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
   }
 
   // ─── Build ────────────────────────────────────────────────────────────────
@@ -292,14 +349,56 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         ),
         const SizedBox(width: 8),
 
-        // Trailing: date + optional place chip
+        // Trailing: date + place chip + 3 nokta menü
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              widget.activity.createdAt,
-              style: const TextStyle(fontSize: 11, color: _textMuted),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  widget.activity.createdAt,
+                  style: const TextStyle(fontSize: 11, color: _textMuted),
+                ),
+                // 3 nokta — sadece başkasının gönderisinde
+                if (!_isOwnPost) ...[
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      iconSize: 18,
+                      icon: Icon(Icons.more_vert,
+                          size: 18, color: Colors.grey[400]),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'report',
+                          child: Row(children: [
+                            Icon(Icons.flag_rounded,
+                                size: 16, color: _dangerRed),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Bildир',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: _dangerRed,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ],
+                      onSelected: (val) {
+                        if (val == 'report') _handleReportActivity();
+                      },
+                    ),
+                  ),
+                ],
+              ],
             ),
             if (showPlaceChip) ...[
               const SizedBox(height: 6),
@@ -434,13 +533,22 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     if (!_commentsLoaded) {
       return const Padding(
         padding: EdgeInsets.all(16.0),
-        child: Center(child: Text("Yorumlar yükleniyor...")),
+        child: Center(child: Text('Yorumlar yükleniyor...')),
       );
     }
     return CommentSection(
       comments: _comments,
       onCommentSubmitted: _addComment,
+      onCommentDeleted: (commentId) async {
+        await ApiProvider().deleteComment(commentId: commentId);
+        setState(() {
+          _comments.removeWhere((c) => c.id == commentId);
+          _commentCount = (_commentCount - 1).clamp(0, _commentCount);
+        });
+      },
       onUserTap: widget.onCommentUserTap,
+      commentSource: 'comments',
+      isActivityOwner: _isOwnPost, // ← EKLE
     );
   }
 }

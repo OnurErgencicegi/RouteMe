@@ -31,15 +31,23 @@ Future<void> main() async {
   if (cached != null) {
     globalCityId = cached;
     debugPrint('⚡ main: Hive cache → cityId=$cached');
+    // Cache varsa arka planda güncelle
+    CityDetectionService.detect().then((id) {
+      if (id != null) debugPrint('✅ main (bg): GPS güncellendi → cityId=$id');
+    });
+  } else {
+    // Cache yoksa uygulama açılmadan bekle
+    final id = await CityDetectionService.detect();
+    if (id != null) {
+      debugPrint('✅ main: GPS tespit → cityId=$id');
+    } else {
+      debugPrint('📍 main: cityId tespit edilemedi, varsayılan kullanılacak');
+    }
   }
 
-  CityDetectionService.detect().then((id) {
-    if (id != null) {
-      debugPrint('✅ main (bg): GPS tespit → cityId=$id');
-    } else {
-      debugPrint('📍 main (bg): cityId tespit edilemedi');
-    }
-  });
+  // ✅ TCP + TLS bağlantısını arka planda ısıt — await YOK, uygulamayı bloke etmez
+  // Kullanıcı login ekranını görürken bağlantı kurulur, butona bastığında hazır olur
+  ApiProvider().ping().catchError((_) {});
 
   runApp(const ProviderScope(child: MyApp()));
 }

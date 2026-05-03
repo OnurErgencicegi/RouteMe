@@ -18,6 +18,7 @@ import '../moments/moments_tab.dart';
 import 'package:image_cropper/image_cropper.dart';
 import '../activities/activities_tab.dart';
 import 'profile_parser.dart';
+import 'sheets/blocked_and_support_sheets.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -1378,7 +1379,12 @@ class SecuritySupportSheet extends StatelessWidget {
           iconColor: const Color(0xFF5B8DEF),
           title: 'Bize Ulaşın',
           subtitle: 'Genel destek ve hata bildirimi',
-          onTap: _launchMail,
+          onTap: () => showModalBottomSheet(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => const SupportMessageSheet(),
+          ),
         ),
         const _TileDivider(),
         _SheetTile(
@@ -1422,161 +1428,6 @@ class SecuritySupportSheet extends StatelessWidget {
   }
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// ENGELLENMİŞ KULLANICILAR SHEET
-// ═════════════════════════════════════════════════════════════════════════════
-
-class BlockedUsersSheet extends StatefulWidget {
-  const BlockedUsersSheet({super.key});
-
-  @override
-  State<BlockedUsersSheet> createState() => _BlockedUsersSheetState();
-}
-
-class _BlockedUsersSheetState extends State<BlockedUsersSheet> {
-  bool _isLoading = true;
-  List<Map<String, dynamic>> _blockedUsers = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    // TODO: final list = await ApiProvider().getBlockedUsers();
-    //       setState(() { _blockedUsers = list; _isLoading = false; });
-    await Future.delayed(const Duration(milliseconds: 700));
-    if (mounted) {
-      setState(() {
-        _blockedUsers = [
-          {'id': 'u1', 'username': 'ornek_kullanici', 'avatar': null},
-        ];
-        _isLoading = false;
-      });
-    }
-  }
-
-  Future<void> _unblock(String userId) async {
-    // TODO: await ApiProvider().unblockUser(userId);
-    setState(() => _blockedUsers.removeWhere((u) => u['id'] == userId));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.60,
-      minChildSize: 0.40,
-      maxChildSize: 0.90,
-      builder: (_, sc) => Container(
-        decoration: const BoxDecoration(
-          color: _bgColor,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: Column(children: [
-          Container(
-            width: 40,
-            height: 4,
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(
-                color: _border, borderRadius: BorderRadius.circular(2)),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-            child: Row(children: [
-              const Text('Engellenen Kullanıcılar',
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: _textPrimary)),
-              const Spacer(),
-              GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration:
-                      BoxDecoration(color: _border, shape: BoxShape.circle),
-                  child: const Icon(Icons.close, size: 16, color: _textMuted),
-                ),
-              ),
-            ]),
-          ),
-          Expanded(
-            child: _isLoading
-                ? const Center(child: CircularProgressIndicator(color: _teal))
-                : _blockedUsers.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.check_circle_outline_rounded,
-                                size: 48, color: _teal.withOpacity(0.45)),
-                            const SizedBox(height: 10),
-                            const Text('Engellediğin kimse yok',
-                                style:
-                                    TextStyle(color: _textMuted, fontSize: 15)),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        controller: sc,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: _blockedUsers.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (_, i) {
-                          final u = _blockedUsers[i];
-                          return Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: _cardColor,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: _border),
-                            ),
-                            child: Row(children: [
-                              CircleAvatar(
-                                radius: 22,
-                                backgroundColor: _border,
-                                backgroundImage: u['avatar'] != null
-                                    ? NetworkImage(u['avatar'] as String)
-                                    : null,
-                                child: u['avatar'] == null
-                                    ? const Icon(Icons.person,
-                                        color: _textMuted)
-                                    : null,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text('@${u['username']}',
-                                    style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                        color: _textPrimary)),
-                              ),
-                              OutlinedButton(
-                                onPressed: () => _unblock(u['id'] as String),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: _teal,
-                                  side:
-                                      BorderSide(color: _teal.withOpacity(0.4)),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 12, vertical: 6),
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(8)),
-                                  textStyle: const TextStyle(fontSize: 12),
-                                ),
-                                child: const Text('Engeli Kaldır'),
-                              ),
-                            ]),
-                          );
-                        },
-                      ),
-          ),
-        ]),
-      ),
-    );
-  }
-}
 
 // ═════════════════════════════════════════════════════════════════════════════
 // YARDIMCI WİDGET'LAR

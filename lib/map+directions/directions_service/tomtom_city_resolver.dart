@@ -123,10 +123,11 @@ class TomTomCityResolver {
           '| countrySecondarySubdivision: ${address['countrySecondarySubdivision']}');
 
       final candidates = [
+        address['countrySecondarySubdivision'], // → "Gaziantep" ✅ il — ÖNCE
+        address['countrySubdivision'], // → "Gaziantep" ✅ alternatif
         address['municipality'],
         address['localName'],
         address['municipalitySubdivision'],
-        address['countrySecondarySubdivision'],
       ]
           .whereType<String>()
           .map((s) => s.trim())

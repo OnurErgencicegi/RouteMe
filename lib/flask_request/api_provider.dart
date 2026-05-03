@@ -73,6 +73,12 @@ class ApiProvider {
   // ===========================================================================
   // 🔐 AUTH
   // ===========================================================================
+  Future<void> ping() async {
+    try {
+      final uri = Uri.parse('$baseUrl/health');
+      await _client.get(uri).timeout(const Duration(seconds: 5));
+    } catch (_) {}
+  }
 
   Future<Map<String, dynamic>> loginSmart({
     required String identifier,
@@ -309,7 +315,7 @@ class ApiProvider {
     required int coordId,
     required String text,
     String commentType = 'coord_info',
-    int? parentId,
+    String? parentId, // int? → String?
   }) async {
     final uri = Uri.parse('$baseUrl/coord_comments/add');
     try {
@@ -354,6 +360,33 @@ class ApiProvider {
       return [];
     }
   }
+// ===========================================================================
+  // DELETE COMMENT
+  // ===========================================================================
+
+  Future<bool> deleteComment({required String commentId}) async {
+    final uri = Uri.parse('$baseUrl/delete_comment/$commentId');
+    try {
+      final response = await authorizedDelete(uri);
+      if (response.statusCode == 200) return true;
+      throw Exception('Yorum silinemedi: ${response.statusCode}');
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [DELETE_COMMENT] $e');
+      rethrow;
+    }
+  }
+  
+  Future<bool> deleteCoordComment({required String commentId}) async {
+  final uri = Uri.parse('$baseUrl/coord_comments/$commentId');
+  try {
+    final response = await authorizedDelete(uri);
+    if (response.statusCode == 200) return true;
+    throw Exception('Yorum silinemedi: ${response.statusCode}');
+  } catch (e) {
+    if (kDebugMode) debugPrint('❌ [COORD_COMMENTS] delete: $e');
+    rethrow;
+  }
+}
 
   // ===========================================================================
   // 📍 COORD INFO
@@ -966,6 +999,82 @@ class ApiProvider {
     }
   }
 
+// ===============================================================
+// 🚩 ACTIVITY REPORT
+// ===========================================================================
+
+  Future<String> reportActivity({
+    required int activityId,
+    required String reason,
+  }) async {
+    final uri = Uri.parse('$baseUrl/activity_report/submit');
+
+    try {
+      final response = await authorizedPost(uri, body: {
+        'activity_id': activityId,
+        'reason': reason,
+      });
+      if (response.statusCode == 200 || response.statusCode == 201) return 'ok';
+      if (response.statusCode == 409) return 'duplicate';
+      return 'error';
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [ACTIVITY_REPORT] $e');
+      return 'error';
+    }
+  }
+
+  // ===============================================================
+// 🚩 COMMENT REPORT
+// ===========================================================================
+
+  Future<String> reportComment({
+    required String commentId,
+    required String reason,
+    int? activityId,
+    String source = 'comments',
+  }) async {
+    final uri = Uri.parse('$baseUrl/comment_report/submit');
+    try {
+      final Map<String, dynamic> body = {
+        'comment_id': commentId,
+        'reason': reason,
+        'source': source,
+      };
+      if (activityId != null) body['activity_id'] = activityId;
+      final response = await authorizedPost(uri, body: body);
+      if (response.statusCode == 200 || response.statusCode == 201) return 'ok';
+      if (response.statusCode == 409) return 'duplicate';
+      return 'error';
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COMMENT_REPORT] $e');
+      return 'error';
+    }
+  }
+  // ===========================================================================
+// 🚩 COORD REPORT
+// ===========================================================================
+
+// api_provider.dart — mevcut reportCoord metodunu bununla değiştir
+
+  Future<String> reportCoord({
+    required int coordId,
+    required String reason,
+  }) async {
+    final uri = Uri.parse('$baseUrl/coord_report/submit');
+    try {
+      final response = await authorizedPost(uri, body: {
+        'coord_id': coordId,
+        'reason': reason,
+      });
+      if (response.statusCode == 200 || response.statusCode == 201) return 'ok';
+      if (response.statusCode == 409) return 'duplicate';
+      return 'error';
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_REPORT] $e');
+      return 'error';
+    }
+  }
+
   // ===========================================================================
   // 🚫 BLOCK & REPORT
   // ===========================================================================
@@ -975,11 +1084,40 @@ class ApiProvider {
     try {
       final response =
           await authorizedPost(uri, body: {"target_user_id": targetUserId});
+      debugPrint('🚫 [BLOCK] status: ${response.statusCode}');
+      debugPrint('🚫 [BLOCK] body: ${response.body}');
       if (response.statusCode == 200) return jsonDecode(response.body);
       return null;
     } catch (e) {
       if (kDebugMode) debugPrint('❌ [BLOCK] $e');
       return null;
+    }
+  }
+
+  Future<bool> unblockUser(String targetUserId) async {
+    final uri = Uri.parse('$baseUrl/unblock_user');
+    try {
+      final response =
+          await authorizedPost(uri, body: {"target_user_id": targetUserId});
+      return response.statusCode == 200;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [UNBLOCK] $e');
+      return false;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getBlockedUsers() async {
+    final uri = Uri.parse('$baseUrl/blocked_users');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['users'] ?? []);
+      }
+      return [];
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [BLOCKED_USERS] $e');
+      return [];
     }
   }
 
@@ -999,6 +1137,24 @@ class ApiProvider {
     }
   }
 
+  // ===========================================================================
+  // 📩 SUPPORT
+  // ===========================================================================
+
+  Future<bool> submitSupportMessage({
+    required String message,
+    String category = 'general', // 'general' | 'bug' | 'account' | 'other'
+  }) async {
+    final uri = Uri.parse('$baseUrl/support/submit');
+    try {
+      final response = await authorizedPost(uri,
+          body: {'message': message, 'category': category});
+      return response.statusCode == 200 || response.statusCode == 201;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [SUPPORT] $e');
+      return false;
+    }
+  }
   // ===========================================================================
   // 👥 FOLLOW LIST
   // ===========================================================================

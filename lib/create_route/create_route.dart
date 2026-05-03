@@ -133,27 +133,39 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   // ── globalCityId varsa GPS bekleme, anında aç ─────────────────────────────
   Future<void> _resolveInitialCity() async {
-    if (globalCityId != null && globalCityId! > 0) {
-      if (mounted) {
-        setState(() {
-          _currentCityId = globalCityId;
-          _locationMatchesCity = true;
-          _selectedInputMethod = 2;
-          _cityResolvedFromGps = true;
-        });
-      }
-      // Marker'ı arka planda doldur — UI'ı bloklama
-      _tryFillGpsCoords();
-      return;
-    }
+    final gpsCityId = await TomTomCityResolver.getCityIdFromGps();
 
-    // globalCityId yoksa (ilk açılış, cache yok) harita moduna geç
-    if (mounted) {
+    if (!mounted) return;
+
+    if (gpsCityId != null && gpsCityId > 0) {
+      // GPS başarılı → cache'i GPS ile ezerek senkronize et
+      globalCityId = gpsCityId; // ← kirli cache temizlendi
+
       setState(() {
+        _currentCityId = gpsCityId;
+        _locationMatchesCity = true;
+        _selectedInputMethod = 2;
+        lastClicked = 0;
+        _cityResolvedFromGps = true;
+      });
+      _tryFillGpsCoords();
+    } else {
+      // GPS çözülemedi → cache'e güven, harita modu
+      final cityCenter = getCoordsFromGlobalCityId(globalCityId);
+
+      setState(() {
+        _currentCityId = globalCityId;
         _locationMatchesCity = false;
         _selectedInputMethod = 1;
         lastClicked = 1;
         _cityResolvedFromGps = true;
+        _startMarkerPos = cityCenter;
+        _latitudeController.text = cityCenter.latitude.toString();
+        _longitudeController.text = cityCenter.longitude.toString();
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _mapController.move(cityCenter, 13);
       });
     }
   }
@@ -282,7 +294,10 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   Future<void> _sendRequestToApi() async {
     setState(() => _isButtonDisabled = true);
-
+    if (_latitudeController.text.isEmpty || _longitudeController.text.isEmpty) {
+      _snack('Başlangıç konumu seçmelisiniz!');
+      return _enableButton();
+    }
     if (_selectedInputMethod == 2 && _locationMatchesCity) {
       final pos = await determinePosition(context);
       if (pos != null && mounted) {
@@ -380,18 +395,20 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         // globalCityId'ye dokunmuyoruz — sadece _currentCityId güncellenir.
         // ───────────────────────────────────────────────────────────────────
         onCityChanged: (cityId) {
+          final isSameCity = cityId == globalCityId;
+
           setState(() {
             _currentCityId = cityId;
+            // ── ANLIK kilit: async beklenmeden GPS seçeneği hemen kapanır ──
+            _locationMatchesCity = isSameCity;
 
-            if (cityId != globalCityId) {
-              // Başka şehir → GPS pinini temizle, harita moduna geç
+            if (!isSameCity) {
               _selectedInputMethod = 1;
               lastClicked = 1;
               _latitudeController.clear();
               _longitudeController.clear();
-              _startMarkerPos = null; // eski GPS pini kalkar
+              _startMarkerPos = null;
             } else {
-              // Kendi şehrine döndü → GPS moduna geri al
               _selectedInputMethod = 2;
               lastClicked = 0;
               _latitudeController.clear();
@@ -403,19 +420,16 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
           final target = getCoordsFromGlobalCityId(cityId);
           _mapController.move(target, 12);
 
-          if (cityId == globalCityId) {
-            // Kendi şehri: GPS'ten koordinat doldur
+          if (isSameCity) {
             _tryFillGpsCoords();
           } else {
-            // Başka şehir: şehir merkezine pin bırak
             setState(() {
               _startMarkerPos = target;
               _latitudeController.text = target.latitude.toString();
               _longitudeController.text = target.longitude.toString();
             });
           }
-
-          _checkGpsMatchesCity();
+          // _checkGpsMatchesCity() kaldırıldı — aşağıya bakın
         },
       ),
       body: Column(
@@ -757,7 +771,11 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                     width: double.infinity,
                     height: 54,
                     child: ElevatedButton.icon(
-                      onPressed: _isButtonDisabled ? null : _sendRequestToApi,
+                      onPressed: _isButtonDisabled ||
+                              _latitudeController.text.isEmpty ||
+                              _longitudeController.text.isEmpty
+                          ? null
+                          : _sendRequestToApi,
                       icon: _isButtonDisabled
                           ? const SizedBox(
                               width: 18,

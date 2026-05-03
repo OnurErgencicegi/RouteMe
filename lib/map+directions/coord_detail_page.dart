@@ -2,6 +2,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/social/funciton/comment_model.dart';
+import 'package:routeappyeni/social/funciton/comment_section.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const _teal = Color(0xFF2BAE9A);
@@ -15,8 +17,6 @@ const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
 const _indigo = Color(0xFF5C6BC0);
 const _indigoPale = Color(0xFFE8EAF6);
-const _gold = Color(0xFFFFB300);
-const _goldPale = Color(0xFFFFF8E1);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CoordDetailPage
@@ -45,14 +45,11 @@ class _CoordDetailPageState extends State<CoordDetailPage>
   int _currentTab = 0;
 
   Map<String, dynamic>? _coordInfo;
-  List<Map<String, dynamic>> _infoComments = [];
-  List<Map<String, dynamic>> _bizComments = [];
+  List<Comment> _infoComments = [];
+  List<Comment> _bizComments = [];
 
   bool _loadingInfo = true;
   bool _loadingComments = true;
-
-  final _commentCtrl = TextEditingController();
-  bool _submitting = false;
 
   final _pageCtrl = PageController();
   int _photoIndex = 0;
@@ -83,7 +80,6 @@ class _CoordDetailPageState extends State<CoordDetailPage>
   @override
   void dispose() {
     _tabController?.dispose();
-    _commentCtrl.dispose();
     _pageCtrl.dispose();
     super.dispose();
   }
@@ -127,7 +123,10 @@ class _CoordDetailPageState extends State<CoordDetailPage>
               .getCoordComments(
                   coordId: widget.coordId, commentType: 'coord_info')
               .then((v) {
-            if (mounted) setState(() => _infoComments = v);
+            if (mounted) {
+              setState(
+                  () => _infoComments = v.map(Comment.fromCoordJson).toList());
+            }
           }),
         );
       }
@@ -137,7 +136,10 @@ class _CoordDetailPageState extends State<CoordDetailPage>
               .getCoordComments(
                   coordId: widget.coordId, commentType: 'business')
               .then((v) {
-            if (mounted) setState(() => _bizComments = v);
+            if (mounted) {
+              setState(
+                  () => _bizComments = v.map(Comment.fromCoordJson).toList());
+            }
           }),
         );
       }
@@ -148,19 +150,18 @@ class _CoordDetailPageState extends State<CoordDetailPage>
     }
   }
 
-  Future<void> _submitComment() async {
-    final text = _commentCtrl.text.trim();
-    if (text.isEmpty) return;
-    setState(() => _submitting = true);
+  // ─── Comment Submit ─────────────────────────────────────────────────────────
+
+  Future<void> _handleCommentSubmit(
+      String text, String? parentId, String commentType) async {
     try {
       final res = await ApiProvider().addCoordComment(
         coordId: widget.coordId,
         text: text,
-        commentType: _activeCommentType,
+        commentType: commentType,
+        parentId: parentId,
       );
       if (res != null && mounted) {
-        _commentCtrl.clear();
-        FocusScope.of(context).unfocus();
         await _fetchComments(reset: true);
       }
     } catch (_) {
@@ -169,9 +170,14 @@ class _CoordDetailPageState extends State<CoordDetailPage>
           const SnackBar(content: Text('Yorum gönderilemedi')),
         );
       }
-    } finally {
-      if (mounted) setState(() => _submitting = false);
     }
+  }
+
+  // ─── Comment Delete ─────────────────────────────────────────────────────────
+
+  Future<void> _handleCommentDelete(String commentId) async {
+    await ApiProvider().deleteCoordComment(commentId: commentId);
+    if (mounted) await _fetchComments(reset: true);
   }
 
   // ─── Build ──────────────────────────────────────────────────────────────────
@@ -181,12 +187,7 @@ class _CoordDetailPageState extends State<CoordDetailPage>
     return Scaffold(
       backgroundColor: _bgColor,
       appBar: _buildAppBar(),
-      body: Column(
-        children: [
-          Expanded(child: _buildBody()),
-          _buildCommentBar(),
-        ],
-      ),
+      body: _buildBody(),
     );
   }
 
@@ -263,12 +264,18 @@ class _CoordDetailPageState extends State<CoordDetailPage>
             pageCtrl: _pageCtrl,
             onPhotoChanged: (i) => setState(() => _photoIndex = i),
             onRefresh: _fetchAll,
+            onCommentSubmit: (text, parentId) =>
+                _handleCommentSubmit(text, parentId, 'coord_info'),
+            onCommentDelete: _handleCommentDelete,
           ),
           _BusinessTab(
             coordName: widget.coordName,
             comments: _bizComments,
             loadingComments: _loadingComments,
             onRefresh: () => _fetchComments(reset: true),
+            onCommentSubmit: (text, parentId) =>
+                _handleCommentSubmit(text, parentId, 'business'),
+            onCommentDelete: _handleCommentDelete,
           ),
         ],
       );
@@ -284,6 +291,9 @@ class _CoordDetailPageState extends State<CoordDetailPage>
         pageCtrl: _pageCtrl,
         onPhotoChanged: (i) => setState(() => _photoIndex = i),
         onRefresh: _fetchAll,
+        onCommentSubmit: (text, parentId) =>
+            _handleCommentSubmit(text, parentId, 'coord_info'),
+        onCommentDelete: _handleCommentDelete,
       );
     }
     return _BusinessTab(
@@ -291,85 +301,9 @@ class _CoordDetailPageState extends State<CoordDetailPage>
       comments: _bizComments,
       loadingComments: _loadingComments,
       onRefresh: () => _fetchComments(reset: true),
-    );
-  }
-
-  // ── Yorum çubuğu ───────────────────────────────────────────────────────────
-
-  Widget _buildCommentBar() {
-    final insets = MediaQuery.of(context).viewInsets;
-    final isBiz = _activeCommentType == 'business';
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: const Border(top: BorderSide(color: _border)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.04),
-            blurRadius: 8,
-            offset: const Offset(0, -2),
-          ),
-        ],
-      ),
-      padding: EdgeInsets.fromLTRB(14, 10, 14, 10 + insets.bottom),
-      child: Row(
-        children: [
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: _bgColor,
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: _border),
-              ),
-              child: TextField(
-                controller: _commentCtrl,
-                maxLines: null,
-                style: const TextStyle(fontSize: 14, color: _textPrimary),
-                decoration: InputDecoration(
-                  hintText: isBiz
-                      ? 'Deneyimini paylaş — başkaları okuyacak 👀'
-                      : 'Aklındaki soruyu sor ya da bildiğini yaz ✍️',
-                  hintStyle: const TextStyle(color: _textMuted, fontSize: 13),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  border: InputBorder.none,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          GestureDetector(
-            onTap: _submitting ? null : _submitComment,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: isBiz ? _indigo : _teal,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: (isBiz ? _indigo : _teal).withOpacity(0.35),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: _submitting
-                  ? const Center(
-                      child: SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2),
-                      ),
-                    )
-                  : const Icon(Icons.send_rounded,
-                      color: Colors.white, size: 18),
-            ),
-          ),
-        ],
-      ),
+      onCommentSubmit: (text, parentId) =>
+          _handleCommentSubmit(text, parentId, 'business'),
+      onCommentDelete: _handleCommentDelete,
     );
   }
 }
@@ -380,13 +314,15 @@ class _CoordDetailPageState extends State<CoordDetailPage>
 class _CommunityTab extends StatelessWidget {
   final int coordId;
   final Map<String, dynamic>? coordInfo;
-  final List<Map<String, dynamic>> comments;
+  final List<Comment> comments;
   final bool loadingInfo;
   final bool loadingComments;
   final int photoIndex;
   final PageController pageCtrl;
   final ValueChanged<int> onPhotoChanged;
   final Future<void> Function() onRefresh;
+  final Future<void> Function(String text, String? parentId) onCommentSubmit;
+  final Future<void> Function(String commentId) onCommentDelete;
 
   const _CommunityTab({
     required this.coordId,
@@ -398,6 +334,8 @@ class _CommunityTab extends StatelessWidget {
     required this.pageCtrl,
     required this.onPhotoChanged,
     required this.onRefresh,
+    required this.onCommentSubmit,
+    required this.onCommentDelete,
   });
 
   List<Map<String, dynamic>> get _photos =>
@@ -410,7 +348,6 @@ class _CommunityTab extends StatelessWidget {
       onRefresh: onRefresh,
       child: CustomScrollView(
         slivers: [
-          // Fotoğraf carousel
           if (!loadingInfo && _photos.isNotEmpty)
             SliverToBoxAdapter(
               child: _PhotoCarousel(
@@ -420,46 +357,21 @@ class _CommunityTab extends StatelessWidget {
                 onChanged: onPhotoChanged,
               ),
             ),
-
-          // Info block
           SliverToBoxAdapter(
             child: loadingInfo
                 ? const _InfoShimmer()
                 : _InfoBlock(coordInfo: coordInfo),
           ),
-
-          // Yorum başlığı
           SliverToBoxAdapter(
-            child: _SectionHeader(
-              icon: Icons.forum_outlined,
-              label: 'Topluluk Yorumları',
-              count: comments.length,
-              color: _teal,
-            ),
+            child: loadingComments
+                ? const _CommentsShimmer()
+                : CommentSection(
+                    comments: comments,
+                    onCommentSubmitted: onCommentSubmit,
+                    onCommentDeleted: onCommentDelete,
+                    commentSource: 'coord_comments',
+                  ),
           ),
-
-          // Yorum prompt bandı
-          const SliverToBoxAdapter(child: _CommentPromptBand(isBiz: false)),
-
-          // Yorumlar
-          if (loadingComments)
-            const SliverToBoxAdapter(child: _CommentsShimmer())
-          else if (comments.isEmpty)
-            const SliverToBoxAdapter(
-              child: _EmptyComments(
-                title: 'Henüz hiç yorum yok',
-                subtitle:
-                    'Bu mekânı bilen ilk kişi sensin gibi görünüyor.\nDeneyimini paylaş, sonraki ziyaretçiye yardım et.',
-              ),
-            )
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => _CommentTile(comment: comments[i]),
-                childCount: comments.length,
-              ),
-            ),
-
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
@@ -472,15 +384,19 @@ class _CommunityTab extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 class _BusinessTab extends StatelessWidget {
   final String coordName;
-  final List<Map<String, dynamic>> comments;
+  final List<Comment> comments;
   final bool loadingComments;
   final Future<void> Function() onRefresh;
+  final Future<void> Function(String text, String? parentId) onCommentSubmit;
+  final Future<void> Function(String commentId) onCommentDelete;
 
   const _BusinessTab({
     required this.coordName,
     required this.comments,
     required this.loadingComments,
     required this.onRefresh,
+    required this.onCommentSubmit,
+    required this.onCommentDelete,
   });
 
   @override
@@ -491,37 +407,15 @@ class _BusinessTab extends StatelessWidget {
       child: CustomScrollView(
         slivers: [
           SliverToBoxAdapter(child: _BusinessBadge(name: coordName)),
-
           SliverToBoxAdapter(
-            child: _SectionHeader(
-              icon: Icons.chat_bubble_outline_rounded,
-              label: 'Müşteri Yorumları',
-              count: comments.length,
-              color: _indigo,
-            ),
+            child: loadingComments
+                ? const _CommentsShimmer()
+                : CommentSection(
+                    comments: comments,
+                    onCommentSubmitted: onCommentSubmit,
+                    onCommentDeleted: onCommentDelete,
+                  ),
           ),
-
-          // Yorum prompt bandı
-          const SliverToBoxAdapter(child: _CommentPromptBand(isBiz: true)),
-
-          if (loadingComments)
-            const SliverToBoxAdapter(child: _CommentsShimmer())
-          else if (comments.isEmpty)
-            const SliverToBoxAdapter(
-              child: _EmptyComments(
-                title: 'İlk yorumu sen yaz',
-                subtitle:
-                    'Buraya giden herkes senin yazdıklarını okuyacak.\nBir deneyimin varsa paylaş — bir kişiye bile yardım etse değer.',
-              ),
-            )
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => _CommentTile(comment: comments[i]),
-                childCount: comments.length,
-              ),
-            ),
-
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
@@ -573,7 +467,6 @@ class _PhotoCarousel extends StatelessWidget {
                           color: _textMuted, size: 32),
                     ),
                   ),
-                  // Gradient scrim altta
                   Positioned(
                     bottom: 0,
                     left: 0,
@@ -592,42 +485,35 @@ class _PhotoCarousel extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // "Fotoğraf: @nick" etiketi
                   if (nick.isNotEmpty)
                     Positioned(
                       bottom: 10,
                       left: 12,
-                      child: GestureDetector(
-                        onTap: () {
-                          // TODO: navigate to profile
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.45),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.photo_camera_rounded,
-                                  size: 11, color: Colors.white70),
-                              const SizedBox(width: 5),
-                              Text(
-                                'Fotoğraf: @$nick',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.45),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.photo_camera_rounded,
+                                size: 11, color: Colors.white70),
+                            const SizedBox(width: 5),
+                            Text(
+                              'Fotoğraf: @$nick',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                  // Fotoğraf sayacı
                   if (photos.length > 1)
                     Positioned(
                       bottom: 10,
@@ -711,7 +597,6 @@ class _InfoBlockState extends State<_InfoBlock> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Başlık satırı
           Row(
             children: [
               const Text(
@@ -747,7 +632,6 @@ class _InfoBlockState extends State<_InfoBlock> {
               ),
             ],
           ),
-
           if (description.isNotEmpty) ...[
             const SizedBox(height: 12),
             AnimatedCrossFade(
@@ -774,7 +658,6 @@ class _InfoBlockState extends State<_InfoBlock> {
                 ),
               ),
             ),
-            // "Daha fazla / Daha az" linki
             if (description.length > 200) ...[
               const SizedBox(height: 6),
               GestureDetector(
@@ -791,8 +674,6 @@ class _InfoBlockState extends State<_InfoBlock> {
             ],
             const SizedBox(height: 18),
           ],
-
-          // Contributor satırı
           GestureDetector(
             onTap: () {
               // TODO: navigate to profile
@@ -909,280 +790,6 @@ class _BusinessBadge extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _SectionHeader
-// ─────────────────────────────────────────────────────────────────────────────
-class _SectionHeader extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final int count;
-  final Color color;
-
-  const _SectionHeader({
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: color),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: color,
-            ),
-          ),
-          const Spacer(),
-          if (count > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                '$count yorum',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: color,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _CommentPromptBand  —  yorum yazmayı tetikleyen ince bant
-// ─────────────────────────────────────────────────────────────────────────────
-class _CommentPromptBand extends StatelessWidget {
-  final bool isBiz;
-  const _CommentPromptBand({required this.isBiz});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isBiz ? _indigoPale : _tealPale,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isBiz ? _indigo.withOpacity(0.2) : _tealMid,
-        ),
-      ),
-      child: Row(
-        children: [
-          Text(
-            isBiz ? '💬' : '✍️',
-            style: const TextStyle(fontSize: 15),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              isBiz
-                  ? 'Buraya gittin mi? Deneyimini paylaş — sonraki ziyaretçi sana soracak.'
-                  : 'Bildiğin bir şey var mı? Yazdıkların bu mekânı daha iyi bir yere koyar.',
-              style: TextStyle(
-                fontSize: 12,
-                color: isBiz ? _indigo : _teal,
-                fontWeight: FontWeight.w600,
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _CommentTile
-// ─────────────────────────────────────────────────────────────────────────────
-class _CommentTile extends StatelessWidget {
-  final Map<String, dynamic> comment;
-  const _CommentTile({required this.comment});
-
-  String _timeAgo(String? raw) {
-    if (raw == null) return '';
-    try {
-      final dt = DateTime.parse(raw).toLocal();
-      final diff = DateTime.now().difference(dt);
-      if (diff.inSeconds < 60) return 'Az önce';
-      if (diff.inMinutes < 60) return '${diff.inMinutes}dk';
-      if (diff.inHours < 24) return '${diff.inHours}sa';
-      if (diff.inDays < 7) return '${diff.inDays}g';
-      return '${dt.day}.${dt.month}.${dt.year}';
-    } catch (_) {
-      return '';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final user = comment['user'] as Map<String, dynamic>? ?? {};
-    final nick = user['nick_name'] as String? ?? 'Kullanıcı';
-    final pfp = user['pfp_image_url'] as String?;
-    final text = comment['text'] as String? ?? '';
-    final createdAt = comment['created_at'] as String?;
-    final replyCount = comment['reply_count'] as int? ?? 0;
-
-    return Container(
-      color: _cardBg,
-      margin: const EdgeInsets.only(bottom: 1),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Avatar — tıklanabilir
-          GestureDetector(
-            onTap: () {
-              // TODO: navigate to profile
-            },
-            child: CircleAvatar(
-              radius: 18,
-              backgroundColor: _tealPale,
-              backgroundImage: pfp != null ? NetworkImage(pfp) : null,
-              child: pfp == null
-                  ? Text(
-                      nick.isNotEmpty ? nick[0].toUpperCase() : '?',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: _teal,
-                      ),
-                    )
-                  : null,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () {
-                        // TODO: navigate to profile
-                      },
-                      child: Text(
-                        '@$nick',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: _textPrimary,
-                        ),
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      _timeAgo(createdAt),
-                      style: const TextStyle(fontSize: 11, color: _textMuted),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  text,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: _textPrimary,
-                    height: 1.5,
-                  ),
-                ),
-                if (replyCount > 0) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _tealPale,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '$replyCount yanıt →',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: _teal,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// _EmptyComments
-// ─────────────────────────────────────────────────────────────────────────────
-class _EmptyComments extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  const _EmptyComments({required this.title, required this.subtitle});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 28),
-      child: Column(
-        children: [
-          Container(
-            width: 68,
-            height: 68,
-            decoration: BoxDecoration(
-              color: _tealPale,
-              shape: BoxShape.circle,
-              border: Border.all(color: _tealMid, width: 1.5),
-            ),
-            child: const Icon(Icons.chat_bubble_outline_rounded,
-                color: _teal, size: 28),
-          ),
-          const SizedBox(height: 16),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
-              color: _textPrimary,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            subtitle,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 13,
-              color: _textMuted,
-              height: 1.55,
             ),
           ),
         ],

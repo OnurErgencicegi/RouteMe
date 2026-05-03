@@ -1,18 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/social/funciton/comment_model.dart';
+import 'package:routeappyeni/auth/user_session.dart';
+import 'package:routeappyeni/flask_request/api_provider.dart';
 
 class CommentSection extends StatefulWidget {
   final List<Comment> comments;
   final Function(String text, String? parentId) onCommentSubmitted;
-
-  // ✅ YENİ: Yorumdaki kullanıcıya tıklandığında çağrılacak callback
+  final Future<void> Function(String commentId)? onCommentDeleted;
   final void Function(String nickName)? onUserTap;
+  final String commentSource;
+  final bool isActivityOwner;
 
   const CommentSection({
     Key? key,
     required this.comments,
     required this.onCommentSubmitted,
+    this.onCommentDeleted,
     this.onUserTap,
+    this.commentSource = 'comments',
+    this.isActivityOwner = false,
   }) : super(key: key);
 
   @override
@@ -26,6 +32,8 @@ class _CommentSectionState extends State<CommentSection> {
 
   final Set<String> _expandedCommentIds = {};
   bool _isRootListExpanded = false;
+
+  String get _myNick => UserSession().nickName ?? '';
 
   void _handleReplyPressed(String commentId, String nickname) {
     setState(() {
@@ -58,10 +66,120 @@ class _CommentSectionState extends State<CommentSection> {
   }
 
   void _toggleRootList() {
-    setState(() {
-      _isRootListExpanded = !_isRootListExpanded;
-    });
+    setState(() => _isRootListExpanded = !_isRootListExpanded);
   }
+
+  // ── Yorum bildir dialog ───────────────────────────────────────────────────
+
+  Future<void> _showReportDialog(String commentId, String nickName) async {
+    debugPrint('🚩 Reporting comment id: $commentId by @$nickName');
+
+    const reasons = {
+      'spam': 'Spam / İstenmeyen içerik',
+      'inappropriate': 'Uygunsuz içerik',
+      'harassment': 'Taciz veya zorbalık',
+      'hate_speech': 'Nefret söylemi',
+      'other': 'Diğer',
+    };
+
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          '@$nickName yorumunu bildir',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+        ),
+        children: reasons.entries
+            .map((e) => SimpleDialogOption(
+                  onPressed: () => Navigator.pop(ctx, e.key),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Text(e.value, style: const TextStyle(fontSize: 14)),
+                  ),
+                ))
+            .toList(),
+      ),
+    );
+
+    if (selected == null || !mounted) return;
+
+    final result = await ApiProvider().reportComment(
+      commentId: commentId,
+      reason: selected,
+      source: widget.commentSource,
+    );
+    if (!mounted) return;
+    final msg = switch (result) {
+      'ok' => 'Yorum bildirildi ✅',
+      'duplicate' => 'Bu yorumu zaten raporladınız.',
+      _ => 'Bir hata oluştu',
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: const Color(0xFF1C1C1C),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
+  }
+
+  // ── Yorum sil dialog ──────────────────────────────────────────────────────
+
+  Future<void> _showDeleteDialog(String commentId) async {
+    if (widget.onCommentDeleted == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Yorumu sil',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        content: const Text(
+          'Bu yorumu silmek istediğine emin misin? Bu işlem geri alınamaz.',
+          style: TextStyle(fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Vazgeç'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: const Text(
+              'Sil',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await widget.onCommentDeleted!(commentId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('Yorum silindi'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF1C1C1C),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('Yorum silinemedi'),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.red.shade700,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ));
+    }
+  }
+
+  // ── Yorum listesi ─────────────────────────────────────────────────────────
 
   List<Widget> _buildCommentList() {
     if (widget.comments.isEmpty) return [];
@@ -70,47 +188,56 @@ class _CommentSectionState extends State<CommentSection> {
     final Map<String, List<Comment>> replies = {};
 
     for (var comment in widget.comments) {
-      bool isRoot = comment.parentId == null ||
+      final isRoot = comment.parentId == null ||
           comment.parentId!.trim().isEmpty ||
-          comment.parentId == "null";
-
+          comment.parentId == 'null';
       if (isRoot) {
         rootComments.add(comment);
       } else {
-        if (!replies.containsKey(comment.parentId)) {
-          replies[comment.parentId!] = [];
-        }
-        replies[comment.parentId!]!.add(comment);
+        replies.putIfAbsent(comment.parentId!, () => []).add(comment);
       }
     }
 
     final List<Widget> widgetList = [];
-    int rootCountToShow = _isRootListExpanded ? rootComments.length : 2;
-    if (rootCountToShow > rootComments.length) {
-      rootCountToShow = rootComments.length;
-    }
+    int rootCountToShow = _isRootListExpanded
+        ? rootComments.length
+        : rootComments.length.clamp(0, 2);
 
     for (int i = 0; i < rootCountToShow; i++) {
-      var root = rootComments[i];
+      final root = rootComments[i];
+      final isOwn = _myNick.isNotEmpty &&
+          root.nickName.trim().toLowerCase() == _myNick.trim().toLowerCase();
+      final canDelete = isOwn || widget.isActivityOwner;
 
       widgetList.add(_CommentItem(
         comment: root,
         isReply: false,
+        isOwnComment: isOwn,
         onReplyPressed: _handleReplyPressed,
-        onUserTap: widget.onUserTap, // ✅ YENİ: Callback iletiliyor
+        onUserTap: widget.onUserTap,
+        onReportPressed: isOwn ? null : _showReportDialog,
+        onDeletePressed: canDelete ? _showDeleteDialog : null,
       ));
 
       if (replies.containsKey(root.id)) {
         final rootReplies = replies[root.id]!;
-        final bool isExpanded = _expandedCommentIds.contains(root.id);
-        final int replyCountToShow = isExpanded ? rootReplies.length : 1;
+        final isExpanded = _expandedCommentIds.contains(root.id);
+        final replyCountToShow = isExpanded ? rootReplies.length : 1;
 
         for (int j = 0; j < replyCountToShow && j < rootReplies.length; j++) {
+          final reply = rootReplies[j];
+          final isOwnReply = _myNick.isNotEmpty &&
+              reply.nickName.trim().toLowerCase() ==
+                  _myNick.trim().toLowerCase();
+          final canDeleteReply = isOwnReply || widget.isActivityOwner;
           widgetList.add(_CommentItem(
-            comment: rootReplies[j],
+            comment: reply,
             isReply: true,
+            isOwnComment: isOwnReply,
             onReplyPressed: _handleReplyPressed,
-            onUserTap: widget.onUserTap, // ✅ YENİ: Callback iletiliyor
+            onUserTap: widget.onUserTap,
+            onReportPressed: isOwnReply ? null : _showReportDialog,
+            onDeletePressed: canDeleteReply ? _showDeleteDialog : null,
           ));
         }
 
@@ -126,8 +253,8 @@ class _CommentSectionState extends State<CommentSection> {
                   const SizedBox(width: 8),
                   Text(
                     isExpanded
-                        ? "Yanıtları gizle"
-                        : "Diğer ${rootReplies.length - 1} yanıtı gör...",
+                        ? 'Yanıtları gizle'
+                        : 'Diğer ${rootReplies.length - 1} yanıtı gör...',
                     style: TextStyle(
                       color: Colors.grey[600],
                       fontSize: 12,
@@ -143,37 +270,35 @@ class _CommentSectionState extends State<CommentSection> {
     }
 
     if (rootComments.length > 2) {
-      widgetList.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
-          child: InkWell(
-            onTap: _toggleRootList,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.start,
-              children: [
-                Text(
-                  _isRootListExpanded
-                      ? "Daha az yorum göster"
-                      : "Tüm ${rootComments.length} yorumu gör...",
-                  style: TextStyle(
-                    color: Colors.grey[600],
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  _isRootListExpanded
-                      ? Icons.keyboard_arrow_up
-                      : Icons.keyboard_arrow_down,
-                  size: 18,
+      widgetList.add(Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 16.0),
+        child: InkWell(
+          onTap: _toggleRootList,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.start,
+            children: [
+              Text(
+                _isRootListExpanded
+                    ? 'Daha az yorum göster'
+                    : 'Tüm ${rootComments.length} yorumu gör...',
+                style: TextStyle(
                   color: Colors.grey[600],
-                )
-              ],
-            ),
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                _isRootListExpanded
+                    ? Icons.keyboard_arrow_up
+                    : Icons.keyboard_arrow_down,
+                size: 18,
+                color: Colors.grey[600],
+              ),
+            ],
           ),
         ),
-      );
+      ));
     }
 
     return widgetList;
@@ -189,7 +314,7 @@ class _CommentSectionState extends State<CommentSection> {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
             child: Text(
-              "Yorumlar",
+              'Yorumlar',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
           ),
@@ -213,11 +338,12 @@ class _CommentSectionState extends State<CommentSection> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        "${_replyingToName} kişisine yanıt veriliyor",
+                        '$_replyingToName kişisine yanıt veriliyor',
                         style: TextStyle(
-                            color: Colors.blue.shade700,
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13),
+                          color: Colors.blue.shade700,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -225,7 +351,7 @@ class _CommentSectionState extends State<CommentSection> {
                       onTap: _cancelReplyMode,
                       child: Icon(Icons.close,
                           size: 18, color: Colors.blue.shade700),
-                    )
+                    ),
                   ],
                 ),
               ),
@@ -247,7 +373,7 @@ class _CommentSectionState extends State<CommentSection> {
                     Icon(Icons.chat_bubble_outline_rounded,
                         size: 40, color: Colors.grey[300]),
                     const SizedBox(height: 10),
-                    Text("Henüz yorum yok.",
+                    Text('Henüz yorum yok.',
                         style: TextStyle(color: Colors.grey[400])),
                   ],
                 ),
@@ -262,10 +388,15 @@ class _CommentSectionState extends State<CommentSection> {
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// _ExpandableCommentInput
+// ─────────────────────────────────────────────────────────────────────────────
+
 class _ExpandableCommentInput extends StatefulWidget {
   final Function(String) onSubmitted;
   const _ExpandableCommentInput({Key? key, required this.onSubmitted})
       : super(key: key);
+
   @override
   State<_ExpandableCommentInput> createState() =>
       _ExpandableCommentInputState();
@@ -278,18 +409,14 @@ class _ExpandableCommentInputState extends State<_ExpandableCommentInput>
   bool _isExpanded = false;
 
   void openInputAndFocus() {
-    setState(() {
-      _isExpanded = true;
-    });
+    setState(() => _isExpanded = true);
     Future.delayed(const Duration(milliseconds: 100), () {
       if (mounted) _focusNode.requestFocus();
     });
   }
 
   void _toggleInput() {
-    setState(() {
-      _isExpanded = !_isExpanded;
-    });
+    setState(() => _isExpanded = !_isExpanded);
     if (_isExpanded) {
       Future.delayed(const Duration(milliseconds: 100), () {
         _focusNode.requestFocus();
@@ -305,9 +432,7 @@ class _ExpandableCommentInputState extends State<_ExpandableCommentInput>
       widget.onSubmitted(text);
       _controller.clear();
       _focusNode.unfocus();
-      setState(() {
-        _isExpanded = false;
-      });
+      setState(() => _isExpanded = false);
     }
   }
 
@@ -338,7 +463,7 @@ class _ExpandableCommentInputState extends State<_ExpandableCommentInput>
             const Icon(Icons.edit, size: 16, color: Colors.blueAccent),
             const SizedBox(width: 12),
             Text(
-              "Yorum yazmak için dokun...",
+              'Yorum yazmak için dokun...',
               style: TextStyle(color: Colors.grey[600], fontSize: 14),
             ),
           ],
@@ -358,7 +483,7 @@ class _ExpandableCommentInputState extends State<_ExpandableCommentInput>
             minLines: 1,
             maxLines: 4,
             decoration: InputDecoration(
-              hintText: "Yorumunuzu yazın...",
+              hintText: 'Yorumunuzu yazın...',
               filled: true,
               fillColor: Colors.white,
               contentPadding:
@@ -385,17 +510,28 @@ class _ExpandableCommentInputState extends State<_ExpandableCommentInput>
   }
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// _CommentItem
+// ─────────────────────────────────────────────────────────────────────────────
+
 class _CommentItem extends StatelessWidget {
   final Comment comment;
   final bool isReply;
+  final bool isOwnComment;
   final Function(String id, String name) onReplyPressed;
-  final void Function(String nickName)? onUserTap; // ✅ YENİ
+  final void Function(String nickName)? onUserTap;
+  final Future<void> Function(String commentId, String nickName)?
+      onReportPressed;
+  final Future<void> Function(String commentId)? onDeletePressed;
 
   const _CommentItem({
     required this.comment,
     required this.isReply,
+    required this.isOwnComment,
     required this.onReplyPressed,
-    this.onUserTap, // ✅ YENİ
+    this.onUserTap,
+    this.onReportPressed,
+    this.onDeletePressed,
   });
 
   @override
@@ -403,16 +539,20 @@ class _CommentItem extends StatelessWidget {
     final double leftPadding = isReply ? 40.0 : 16.0;
     final double pfpSize = isReply ? 24.0 : 32.0;
 
+    // 3 nokta menüsünü göster: başkasının yorumu (bildir) VEYA kendi yorumu (sil)
+    final bool showMenu =
+        (onReportPressed != null) || (onDeletePressed != null);
+
     return Padding(
-      padding: EdgeInsets.only(
-          top: 8.0, bottom: 8.0, left: leftPadding, right: 16.0),
+      padding:
+          EdgeInsets.only(top: 8.0, bottom: 8.0, left: leftPadding, right: 8.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // ✅ Avatar - Tıklanabilir
+              // Avatar
               GestureDetector(
                 onTap: () {
                   if (onUserTap != null &&
@@ -426,7 +566,7 @@ class _CommentItem extends StatelessWidget {
                   height: pfpSize,
                   margin: const EdgeInsets.only(right: 10, top: 4),
                   child: ClipOval(
-                    child: (comment.pfpImageUrl.isNotEmpty)
+                    child: comment.pfpImageUrl.isNotEmpty
                         ? Image.network(
                             comment.pfpImageUrl,
                             fit: BoxFit.cover,
@@ -444,38 +584,62 @@ class _CommentItem extends StatelessWidget {
                   ),
                 ),
               ),
+
+              // İçerik
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        // ✅ Nickname - Tıklanabilir
-                        GestureDetector(
-                          onTap: () {
-                            if (onUserTap != null &&
-                                comment.nickName.isNotEmpty &&
-                                comment.nickName != 'Unknown') {
-                              onUserTap!(comment.nickName);
-                            }
-                          },
-                          child: Text(
-                            comment.nickName,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                              color: Colors.deepPurple, // Tıklanabilir görünüm
+                        // Nick — Flexible ile taşmayı önle
+                        Flexible(
+                          child: GestureDetector(
+                            onTap: () {
+                              if (onUserTap != null &&
+                                  comment.nickName.isNotEmpty &&
+                                  comment.nickName != 'Unknown') {
+                                onUserTap!(comment.nickName);
+                              }
+                            },
+                            child: Text(
+                              comment.nickName,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: isOwnComment
+                                    ? const Color(0xFF2BAE9A)
+                                    : Colors.deepPurple,
+                              ),
                             ),
                           ),
                         ),
+                        if (isOwnComment) ...[
+                          const SizedBox(width: 4),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF2BAE9A).withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'Sen',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF2BAE9A),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: 6),
                         if (comment.createdAt.isNotEmpty)
                           Text(
                             _formatDate(comment.createdAt),
                             style: TextStyle(
-                              color: Colors.grey[500],
-                              fontSize: 11,
-                            ),
+                                color: Colors.grey[500], fontSize: 11),
                           ),
                       ],
                     ),
@@ -488,16 +652,74 @@ class _CommentItem extends StatelessWidget {
                   ],
                 ),
               ),
+
+              // 3 nokta menüsü
+              if (showMenu)
+                SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: PopupMenuButton<String>(
+                    padding: EdgeInsets.zero,
+                    iconSize: 16,
+                    icon: Icon(Icons.more_horiz,
+                        size: 16, color: Colors.grey[400]),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                    itemBuilder: (_) => [
+                      if (onDeletePressed != null)
+                        PopupMenuItem(
+                          value: 'delete',
+                          child: Row(children: [
+                            Icon(Icons.delete_outline_rounded,
+                                size: 16, color: Colors.red[400]),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Yorumu sil',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.red[400],
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ]),
+                        ),
+                      if (!isOwnComment && onReportPressed != null)
+                        PopupMenuItem(
+                          value: 'report',
+                          child: Row(children: [
+                            Icon(Icons.flag_rounded,
+                                size: 16, color: Colors.red[400]),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Bildir',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.red[400],
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ]),
+                        ),
+                    ],
+                    onSelected: (val) {
+                      if (val == 'delete') {
+                        onDeletePressed!(comment.id);
+                      } else if (val == 'report') {
+                        onReportPressed!(comment.id, comment.nickName);
+                      }
+                    },
+                  ),
+                ),
             ],
           ),
+
+          // Yanıtla
           Padding(
             padding: EdgeInsets.only(left: pfpSize + 10, top: 4),
             child: InkWell(
-              onTap: () {
-                onReplyPressed(comment.id, comment.nickName);
-              },
+              onTap: () => onReplyPressed(comment.id, comment.nickName),
               child: Text(
-                "Yanıtla",
+                'Yanıtla',
                 style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -511,9 +733,17 @@ class _CommentItem extends StatelessWidget {
   }
 
   String _formatDate(String dateStr) {
-    if (dateStr.length > 10 && dateStr.contains(' ')) {
+    if (dateStr.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(dateStr).toLocal();
+      final day = dt.day.toString().padLeft(2, '0');
+      final month = dt.month.toString().padLeft(2, '0');
+      final year = dt.year;
+      final hour = dt.hour.toString().padLeft(2, '0');
+      final minute = dt.minute.toString().padLeft(2, '0');
+      return '$day/$month/$year $hour:$minute';
+    } catch (_) {
       return dateStr;
     }
-    return dateStr;
   }
 }
