@@ -4,31 +4,19 @@ import 'package:routeappyeni/auth/user_session.dart';
 
 Future<void> globalLogout(BuildContext context) async {
   try {
-    // 1️⃣ Supabase oturumunu kapat
-    // Bu işlem:
-    // - Secure Storage'ı temizler
-    // - authStateChange(signedOut) tetikler
-    await Supabase.instance.client.auth.signOut();
-
-    // 2️⃣ Bizim global kutuyu temizle
-    // (Profil, nick, pfp vs.)
+    // 1️⃣ Önce local state'i temizle
+    // signOut'tan ÖNCE — auth listener tetiklenmeden
     UserSession().clearSession();
 
-    // ❌ 3️⃣ MANUEL NAVIGATION KALDIRILDI
-    // ------------------------------------------------
-    // main.dart içindeki auth listener:
-    // signedOut → LoginScreen
-    //
-    // Navigator.pushAndRemoveUntil(...) ARTIK YOK
-    // ------------------------------------------------
+    // 2️⃣ Sonra Supabase oturumunu kapat
+    // Bu satırdan sonra auth listener devralır, navigation onun işi
+    await Supabase.instance.client.auth.signOut();
   } catch (e) {
     debugPrint("Çıkış hatası: $e");
 
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text("Çıkış yapılırken hata oluştu: $e"),
-        ),
+        SnackBar(content: Text("Çıkış yapılırken hata oluştu: $e")),
       );
     }
   }

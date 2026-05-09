@@ -12,6 +12,7 @@ ProfileParseResult _parseProfileData(Map<String, dynamic> profileData) {
   try {
     final routesJson = profileData['routes'] as List? ?? [];
     final activitiesJson = profileData['recent_activities'] as List? ?? [];
+    final momentsJson = profileData['moments'] as List? ?? [];
 
     final String fallbackPfp = profileData['profile_image_url'] ?? '';
     final String fallbackUserName = profileData['user_name'] ?? 'Kullanıcı';
@@ -28,6 +29,20 @@ ProfileParseResult _parseProfileData(Map<String, dynamic> profileData) {
       );
     }).toList();
 
+    final userMoments = momentsJson.map((json) {
+      return ActivityModel.fromJson(
+        json as Map<String, dynamic>,
+        fallbackName: fallbackUserName,
+        fallbackPfp: fallbackPfp,
+      );
+    }).toList();
+
+// moments'ı activities'e merge et
+    final existingIds = allActivities.map((a) => a.id).toSet();
+    for (final m in userMoments) {
+      if (!existingIds.contains(m.id)) allActivities.add(m);
+    }
+
     final visitedCountryIds =
         (profileData['visited_country_ids'] as List? ?? [])
             .map((e) => e.toString())
@@ -43,6 +58,7 @@ ProfileParseResult _parseProfileData(Map<String, dynamic> profileData) {
       followingCount: profileData['following_count'] as int? ?? 0,
       routes: routes,
       userActivities: allActivities,
+      userMoments: userMoments,
       visitedCountryIds: visitedCountryIds,
       checkinVisibility:
           profileData['checkin_visibility'] as String? ?? 'only_me',
@@ -65,6 +81,7 @@ class ProfileParseResult {
   final int followingCount;
   final List<RouteModel> routes;
   final List<ActivityModel> userActivities;
+  final List<ActivityModel> userMoments;
   final List<String> visitedCountryIds;
   final String checkinVisibility;
   final String wishlistVisibility;
@@ -79,6 +96,7 @@ class ProfileParseResult {
     required this.followingCount,
     required this.routes,
     required this.userActivities,
+    required this.userMoments,
     required this.visitedCountryIds,
     required this.checkinVisibility,
     required this.wishlistVisibility,

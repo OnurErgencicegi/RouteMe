@@ -62,6 +62,8 @@ class ProfileScreenState extends State<ProfileScreen>
 
   List<RouteModel> _routes = [];
   List<ActivityModel> _userActivities = [];
+  List<ActivityModel> _userMoments = [];
+
   List<String> _visitedCountryIds = [];
 
   late TabController _tabController;
@@ -111,6 +113,10 @@ class ProfileScreenState extends State<ProfileScreen>
     if (!silent) setState(() => _isLoading = true);
     try {
       final profileData = await _apiProvider.getUserProfile();
+      debugPrint(
+          'moments length: ${(profileData?["moments"] as List?)?.length}');
+      debugPrint(
+          'first moment: ${(profileData?["moments"] as List?)?.firstOrNull}');
       if (profileData == null) {
         if (mounted && !silent) setState(() => _isLoading = false);
         return;
@@ -128,6 +134,8 @@ class ProfileScreenState extends State<ProfileScreen>
           _routes = parsed.routes;
           _visitedCountryIds = parsed.visitedCountryIds;
           _userActivities = parsed.userActivities;
+          _userMoments = parsed.userMoments;
+
           _checkinVisibility = parsed.checkinVisibility;
           _wishlistVisibility = parsed.wishlistVisibility;
           _lastFetchTime = DateTime.now();
@@ -535,7 +543,7 @@ class ProfileScreenState extends State<ProfileScreen>
                       wishlistVisibility: _wishlistVisibility,
                     ),
                     MomentsTab(
-                      moments: _userActivities,
+                      moments: _userMoments,
                       onPlaceTap: _handleMomentPlaceTap,
                     ),
                   ],
@@ -1427,7 +1435,6 @@ class SecuritySupportSheet extends StatelessWidget {
     );
   }
 }
-
 
 // ═════════════════════════════════════════════════════════════════════════════
 // YARDIMCI WİDGET'LAR

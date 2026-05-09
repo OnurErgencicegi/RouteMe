@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:path/path.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:mime/mime.dart';
+import 'package:routeappyeni/globals.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -63,10 +64,8 @@ class ApiProvider {
   // ── Logout ────────────────────────────────────────────────────────────────
   // Kullanıcı çıkış yaptığında Supabase oturumu + HTTP bağlantıları kapatılır.
   static Future<void> logout() async {
-    await Supabase.instance.client.auth.signOut();
-    // _client.close() — KALDIRILDI
-    // http.Client TCP bağlantılarını OS zaten temizler,
-    // manuel kapatmaya gerek yok
+    // globalLogout tarafından yönetiliyor
+    // Doğrudan çağırma
     if (kDebugMode) debugPrint('⛔ Logout: Supabase oturumu kapatıldı');
   }
 
@@ -85,7 +84,6 @@ class ApiProvider {
     required String password,
   }) async {
     final uri = Uri.parse('$baseUrl/auth/login_smart');
-    if (kDebugMode) debugPrint("➡️ [LOGIN SMART] $uri");
     try {
       final response = await _client
           .post(
@@ -94,9 +92,26 @@ class ApiProvider {
             body: jsonEncode({'identifier': identifier, 'password': password}),
           )
           .timeout(_defaultTimeout);
+
       if (response.statusCode == 200) return jsonDecode(response.body);
+
       final errorData = jsonDecode(response.body);
-      throw Exception(errorData['error'] ?? 'Giriş başarısız');
+      // FastAPI detail objesi veya string olabilir
+      final detail = errorData['detail'];
+
+      if (response.statusCode == 403 && detail is Map) {
+        final code = detail['error_code'] as String?;
+        if (code == 'ACCOUNT_BANNED') {
+          throw BannedAccountException(
+            bannedUntil: detail['banned_until'] as String?,
+          );
+        }
+      }
+
+      final message = detail is String
+          ? detail
+          : (detail is Map ? detail['message'] : null) ?? 'Giriş başarısız';
+      throw Exception(message);
     } catch (e) {
       if (kDebugMode) debugPrint("🛑 [LOGIN SMART] $e");
       rethrow;
@@ -360,6 +375,65 @@ class ApiProvider {
       return [];
     }
   }
+
+  // ===========================================================================
+  // 💬 ERROR HANDLING
+  // ===========================================================================
+
+  Future<http.Response> _retryWithFreshToken(
+    Future<http.Response> Function(Map<String, String> headers) doRequest,
+  ) async {
+    final headers1 = await _getAuthHeaders();
+    final resp1 = await doRequest(headers1);
+
+    // ── YENİ: 403 kontrolü ────────────────────────────────────────
+    if (resp1.statusCode == 403) {
+      _handle403(resp1.body);
+      return resp1; // caller'a da dön ki UI bloke olmasın
+    }
+    // ─────────────────────────────────────────────────────────────
+
+    if (resp1.statusCode != 401) return resp1;
+
+    if (kDebugMode) debugPrint("🔄 401 → token yenileniyor...");
+    try {
+      final supabase = Supabase.instance.client;
+      final refreshed = await supabase.auth.refreshSession();
+      final newToken = refreshed.session?.accessToken;
+      if (newToken == null) throw Exception("Zorla refresh başarısız.");
+      final resp2 = await doRequest({
+        'Authorization': 'Bearer $newToken',
+        'Content-Type': 'application/json',
+      });
+
+      // ── YENİ: refresh sonrası da 403 olabilir ─────────────────
+      if (resp2.statusCode == 403) {
+        _handle403(resp2.body);
+      }
+      // ─────────────────────────────────────────────────────────
+
+      return resp2;
+    } catch (e) {
+      if (kDebugMode) debugPrint("❌ Zorla refresh başarısız: $e");
+      return resp1;
+    }
+  }
+
+// ── Yardımcı ──────────────────────────────────────────────────────────────
+  void _handle403(String responseBody) {
+    try {
+      final data = jsonDecode(responseBody) as Map<String, dynamic>;
+      final code = data['error_code'] as String?;
+
+      if (code == 'ACCOUNT_BANNED') {
+        accountStatusNotifier.setBanned(
+          until: data['banned_until'] as String?,
+        );
+      } else if (code == 'ACCOUNT_DELETED') {
+        accountStatusNotifier.setDeleted();
+      }
+    } catch (_) {}
+  }
 // ===========================================================================
   // DELETE COMMENT
   // ===========================================================================
@@ -375,18 +449,18 @@ class ApiProvider {
       rethrow;
     }
   }
-  
+
   Future<bool> deleteCoordComment({required String commentId}) async {
-  final uri = Uri.parse('$baseUrl/coord_comments/$commentId');
-  try {
-    final response = await authorizedDelete(uri);
-    if (response.statusCode == 200) return true;
-    throw Exception('Yorum silinemedi: ${response.statusCode}');
-  } catch (e) {
-    if (kDebugMode) debugPrint('❌ [COORD_COMMENTS] delete: $e');
-    rethrow;
+    final uri = Uri.parse('$baseUrl/coord_comments/$commentId');
+    try {
+      final response = await authorizedDelete(uri);
+      if (response.statusCode == 200) return true;
+      throw Exception('Yorum silinemedi: ${response.statusCode}');
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_COMMENTS] delete: $e');
+      rethrow;
+    }
   }
-}
 
   // ===========================================================================
   // 📍 COORD INFO
@@ -699,15 +773,14 @@ class ApiProvider {
       if (response.statusCode == 404) return null;
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
+
+        // ← BU SATIRI EKLE
+        debugPrint('🔍 [ACTIVITY BY ID] raw: ${data['activity']}');
+
         return ActivityModel.fromJson(data['activity'] as Map<String, dynamic>);
       }
-
       throw Exception(
           'fetchActivityById: unexpected status ${response.statusCode}');
-    } on TimeoutException {
-      if (kDebugMode)
-        debugPrint('⏱ [ACTIVITY BY ID] Timeout — id: $activityId');
-      rethrow;
     } catch (e) {
       if (kDebugMode) debugPrint('❌ [ACTIVITY BY ID] $e');
       rethrow;
@@ -761,6 +834,22 @@ class ApiProvider {
   // ===========================================================================
   // ❤️ WISHLIST
   // ===========================================================================
+  Future<List<Map<String, dynamic>>> fetchUserWishlist(String targetUserId,
+      {int limit = 50, int offset = 0}) async {
+    final uri = Uri.parse(
+        '$baseUrl/wishlist/user/$targetUserId?limit=$limit&offset=$offset');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['wishlist'] ?? []);
+      }
+      return [];
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [WISHLIST] user_list: $e');
+      return [];
+    }
+  }
 
   Future<bool?> toggleWishlist(int coordId) async {
     final uri = Uri.parse('$baseUrl/wishlist/toggle');
@@ -1193,6 +1282,45 @@ class ApiProvider {
     }
   }
 
+  Future<List<Map<String, dynamic>>> fetchUserLikedRoutes(
+    String userId, {
+    int limit = 20,
+  }) async {
+    final uri = Uri.parse(
+        '$baseUrl/route_likes/user_liked_routes/$userId?limit=$limit');
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(
+            jsonDecode(response.body)['routes'] ?? []);
+      }
+      return [];
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [ROUTE_LIKES] user_liked_routes: $e');
+      return [];
+    }
+  }
+
+  // ✅ DOĞRU
+  Future<Map<int, Map<String, dynamic>>> batchRouteLikeStatus(
+      List<int> routeIds) async {
+    try {
+      final uri = Uri.parse('$baseUrl/route_likes/batch_status');
+      final resp = await authorizedPost(uri, body: {'route_ids': routeIds});
+      if (resp.statusCode != 200) return {};
+      final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+      final raw = (decoded['statuses'] as Map<String, dynamic>?) ?? {};
+      return raw.map(
+        (k, v) => MapEntry(
+          int.parse(k),
+          Map<String, dynamic>.from(v as Map),
+        ),
+      );
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [ROUTE_LIKES] batch_status: $e');
+      return {};
+    }
+  }
   // ===========================================================================
   // 🗺️ ROUTE LIKES
   // ===========================================================================
@@ -1364,30 +1492,6 @@ class ApiProvider {
     return headers;
   }
 
-  Future<http.Response> _retryWithFreshToken(
-    Future<http.Response> Function(Map<String, String> headers) doRequest,
-  ) async {
-    final headers1 = await _getAuthHeaders();
-    final resp1 = await doRequest(headers1);
-    if (resp1.statusCode != 401) return resp1;
-
-    if (kDebugMode) debugPrint("🔄 401 → token yenileniyor...");
-    try {
-      final supabase = Supabase.instance.client;
-      final refreshed = await supabase.auth.refreshSession();
-      final newToken = refreshed.session?.accessToken;
-      if (newToken == null) throw Exception("Zorla refresh başarısız.");
-      if (kDebugMode) debugPrint("✅ Zorla refresh → istek tekrarlanıyor...");
-      return await doRequest({
-        'Authorization': 'Bearer $newToken',
-        'Content-Type': 'application/json',
-      });
-    } catch (e) {
-      if (kDebugMode) debugPrint("❌ Zorla refresh başarısız: $e");
-      return resp1;
-    }
-  }
-
   Future<http.Response> authorizedGet(Uri uri) async {
     if (kDebugMode) debugPrint("➡️ [GET] $uri");
     final resp = await _retryWithFreshToken(
@@ -1427,4 +1531,9 @@ class ApiProvider {
     final headers = await _getAuthHeaders(jsonContent: false);
     return await _client.delete(uri, headers: headers).timeout(_defaultTimeout);
   }
+}
+
+class BannedAccountException implements Exception {
+  final String? bannedUntil;
+  const BannedAccountException({this.bannedUntil});
 }

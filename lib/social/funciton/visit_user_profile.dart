@@ -4,12 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/profile/profile/profile.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/profile/routes/routes_tab.dart';
 import 'package:routeappyeni/profile/activities/activities_tab.dart';
 import 'package:routeappyeni/profile/moments/moments_tab.dart';
 import 'package:routeappyeni/social/follow_list_sheet.dart';
-
+import 'package:routeappyeni/auth/user_session.dart';
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
 const _teal = Color(0xFF2BAE9A);
@@ -64,11 +65,25 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       _followStatus == 'mutual' ||
       _followStatus == 'self';
 
+  // YENİ:
+  @override
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
-    _fetchVisitData();
+    _tabController = TabController(length: 3, vsync: this); // ← bu kalacak
+
+    final myNick = UserSession().nickName ?? '';
+    if (myNick.isNotEmpty &&
+        myNick.toLowerCase() == widget.nickName.toLowerCase()) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const ProfileScreen()),
+        );
+      });
+      return;
+    }
+    _fetchVisitData(); // ← ikinci _tabController satırı burada yoktu, bu kalacak
   }
 
   @override
@@ -97,16 +112,26 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           followStatus == 'mutual' ||
           followStatus == 'self';
 
-      if (canView) {
-        if (data['routes'] is List) {
-          routes = List<Map<String, dynamic>>.from(data['routes'] as List);
-        }
-        if (data['recent_activities'] is List) {
-          activities = (data['recent_activities'] as List)
-              .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
-              .toList();
-        }
-      }
+     if (canView) {
+  if (data['routes'] is List) {
+    routes = List<Map<String, dynamic>>.from(data['routes'] as List);
+  }
+  if (data['recent_activities'] is List) {
+    activities = (data['recent_activities'] as List)
+        .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
+        .toList();
+  }
+  // moments'ı merge et (postImage'lı kayıtlar burada)
+  if (data['moments'] is List) {
+    final existingIds = activities.map((a) => a.id).toSet();
+    final moments = (data['moments'] as List)
+        .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
+        .toList();
+    for (final m in moments) {
+      if (!existingIds.contains(m.id)) activities.add(m);
+    }
+  }
+}
 
       if (data['visited_country_ids'] is List) {
         countryIds = (data['visited_country_ids'] as List)
@@ -378,11 +403,17 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                       controller: _tabController,
                       physics: const NeverScrollableScrollPhysics(),
                       children: [
-                        RoutesTab(routes: _routes),
+                        RoutesTab(
+                          routes: _routes,
+                          isOwnProfile: false,
+                          profileUserId: _targetUserId,
+                        ),
                         ActivitiesTab(
                           activities: _activities,
                           isPrivate: _isPrivate,
                           isOwnProfile: false,
+                          targetUserId: _targetUserId, // ← ekle
+
                         ),
                         MomentsTab(moments: _activities),
                       ],

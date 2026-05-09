@@ -1,5 +1,5 @@
 // 📁 lib/main.dart
-
+import 'package:routeappyeni/widgets/account_gate.dart';
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/mainpage.dart';
@@ -169,13 +169,14 @@ class _MyAppState extends State<MyApp> {
     }
 
     return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        primarySwatch: Colors.blue,
-        useMaterial3: true,
-      ),
-      home: _isLoggedIn ? const HomeScreen() : const LoginScreen(),
-    );
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          primarySwatch: Colors.blue,
+          useMaterial3: true,
+        ),
+        home: _isLoggedIn
+            ? const AccountGate(child: HomeScreen())
+            : const LoginScreen());
   }
 }
 

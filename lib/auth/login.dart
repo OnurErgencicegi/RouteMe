@@ -144,7 +144,6 @@ class _LoginScreenState extends State<LoginScreen>
       if (refreshToken != null) {
         try {
           await Supabase.instance.client.auth.setSession(refreshToken);
-
           final profile = data['profile'];
           if (profile != null) {
             UserSession().saveSession(
@@ -157,9 +156,7 @@ class _LoginScreenState extends State<LoginScreen>
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: const Text(
-                  'Giriş yapıldı (Çevrimdışı Mod). Bulut özellikleri kısıtlı olabilir.',
-                ),
+                content: const Text('Giriş yapıldı (Çevrimdışı Mod).'),
                 backgroundColor: Colors.orange,
                 behavior: SnackBarBehavior.floating,
                 shape: RoundedRectangleBorder(
@@ -173,6 +170,8 @@ class _LoginScreenState extends State<LoginScreen>
     } on SocketException {
       _showSnackBar(
           'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.');
+    } on BannedAccountException catch (e) { // ← YENİ SATIR
+      _showBannedDialog(bannedUntil: e.bannedUntil);
     } catch (e) {
       debugPrint('❌ GİRİŞ HATASI: $e');
       _showSnackBar(
@@ -539,6 +538,91 @@ class _LoginScreenState extends State<LoginScreen>
           ),
         );
       },
+    );
+  }
+
+  void _showBannedDialog({String? bannedUntil}) {
+    if (!mounted) return;
+
+    String subtitle = 'Hesabın topluluk kurallarını ihlal ettiği için '
+        'askıya alınmıştır.';
+    if (bannedUntil != null) {
+      try {
+        final dt = DateTime.parse(bannedUntil).toLocal();
+        final formatted =
+            '${dt.day.toString().padLeft(2, '0')}.${dt.month.toString().padLeft(2, '0')}.${dt.year} '
+            '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+        subtitle += '\n\nBan bitiş tarihi: $formatted';
+      } catch (_) {}
+    }
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: _cardColor,
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFEBEE),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.block_rounded,
+                  color: Color(0xFFE53935),
+                  size: 32,
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Hesap Askıya Alındı',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: _textPrimary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                subtitle,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: _textMuted,
+                  height: 1.55,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: TextButton.styleFrom(
+                    backgroundColor: const Color(0xFFFFEBEE),
+                    foregroundColor: const Color(0xFFE53935),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  child: const Text(
+                    'Tamam',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

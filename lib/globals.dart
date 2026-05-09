@@ -25,7 +25,33 @@ set globalCityId(int? v) {
 }
 
 Set<int> cachedCityIds = {};
+// ─────────────────────────────────────────────────────────────────────────────
+// Account Status — Ban / Delete kontrolü
+// ─────────────────────────────────────────────────────────────────────────────
 
+enum AccountStatus { ok, banned, deleted }
+
+class AccountStatusNotifier extends ValueNotifier<AccountStatus> {
+  AccountStatusNotifier() : super(AccountStatus.ok);
+
+  String? bannedUntil;
+
+  void setBanned({String? until}) {
+    bannedUntil = until;
+    value = AccountStatus.banned;
+  }
+
+  void setDeleted() {
+    value = AccountStatus.deleted;
+  }
+
+  void reset() {
+    bannedUntil = null;
+    value = AccountStatus.ok;
+  }
+}
+
+final accountStatusNotifier = AccountStatusNotifier();
 // ─────────────────────────────────────────────────────────────────────────────
 // detectCityIdFromLocation
 // ─────────────────────────────────────────────────────────────────────────────

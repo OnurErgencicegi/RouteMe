@@ -45,6 +45,7 @@ class ActivitiesTab extends StatefulWidget {
   final bool isPrivate;
   final String checkinVisibility;
   final String wishlistVisibility;
+  final String? targetUserId; // ← ekle
 
   /// Kendi profilimizde true, başkasının profilinde false.
   /// false olduğunda görünürlük chip'i gizlenir ve
@@ -60,6 +61,7 @@ class ActivitiesTab extends StatefulWidget {
     this.checkinVisibility = 'only_me',
     this.wishlistVisibility = 'only_me',
     this.isOwnProfile = true,
+    this.targetUserId, // ← ekle
   });
 
   @override
@@ -478,7 +480,10 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     if (_wishlistLoading) return;
     setState(() => _wishlistLoading = true);
     try {
-      final raw = await _apiProvider.fetchMyWishlist(limit: 200);
+      final raw = widget.isOwnProfile
+          ? await _apiProvider.fetchMyWishlist(limit: 200)
+          : await _apiProvider.fetchUserWishlist(widget.targetUserId!,
+              limit: 200);
       if (!mounted) return;
       final items = raw
           .map((j) => WishlistItemModel.fromJson(j))

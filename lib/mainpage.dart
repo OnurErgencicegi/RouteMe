@@ -61,7 +61,7 @@ class _R {
   double get cardGap => isTablet ? 18 : (isSmallPhone ? 10 : 14);
 
   double get appBarExpandedHeight =>
-      isTablet ? 160 : (isSmallPhone ? 120 : 130);
+      isTablet ? 160 : (isSmallPhone ? 126 : 136);
   EdgeInsets get appBarPadding => isTablet
       ? const EdgeInsets.fromLTRB(28, 10, 28, 20)
       : (isSmallPhone

@@ -5,7 +5,7 @@
 //   2. lastKnown    → hızlı (~0ms),   GPS fix beklenmez
 //   3. currentPos   → yavaş (4-8s),   low → medium fallback
 //   4. IP fallback  → orta (~2s),     GPS yoksa IP'den şehir tahmini
-import 'dart:async'; // TimeoutException için
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
@@ -84,7 +84,7 @@ class CityDetectionService {
           if (id != null) {
             globalCityId = id;
             await _writeCityId(id);
-            _refreshInBackground(); // GPS fix'i arka planda bekle
+            _refreshInBackground();
             return id;
           }
         }
@@ -93,8 +93,7 @@ class CityDetectionService {
       }
     }
 
-    // ── Katman 3: IP fallback ────────────────────────────────────────────────
-    // GPS fix için bekleme yok, direkt IP'ye geç
+    // ── Katman 3: GPS fix arka planda, direkt IP'ye geç ─────────────────────
     if (hasPermission && serviceEnabled) _refreshInBackground();
     return await _runIpFallback();
   }
@@ -113,11 +112,13 @@ class CityDetectionService {
 
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final city = data['city'] as String? ?? '';
-      final region = data['region'] as String? ?? '';
+      final region = data['regionName'] as String? ??
+          ''; // ✅ DÜZELTİLDİ: 'region' → 'regionName'
 
       debugPrint('📡 IP fallback → city: $city | region: $region');
 
-      for (final candidate in [city, region]) {
+      // Önce regionName dene (il adı), sonra city (ilçe olabilir)
+      for (final candidate in [region, city]) {
         if (candidate.isEmpty) continue;
         final id = TomTomCityResolver.matchCity(candidate);
         if (id != null) {
@@ -142,8 +143,7 @@ class CityDetectionService {
       try {
         final pos = await Geolocator.getCurrentPosition(
           desiredAccuracy: LocationAccuracy.low,
-        ).timeout(
-            const Duration(seconds: 30)); // kullanıcı görmüyor, 30sn tamam
+        ).timeout(const Duration(seconds: 30));
 
         final id = await TomTomCityResolver.resolveFromCoords(
             pos.latitude, pos.longitude);

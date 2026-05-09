@@ -32,8 +32,13 @@ const _accents = [
 
 class RoutesTab extends StatefulWidget {
   final List<Map<String, dynamic>> routes;
-  const RoutesTab({super.key, required this.routes});
-
+  final bool isOwnProfile;
+  final String? profileUserId;
+  const RoutesTab(
+      {super.key,
+      required this.routes,
+      this.isOwnProfile = true,
+      this.profileUserId});
   @override
   State<RoutesTab> createState() => _RoutesTabState();
 }
@@ -59,8 +64,10 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this)
-      ..addListener(_onTabChanged);
+    _tabController = TabController(
+      length: 2,
+      vsync: this,
+    )..addListener(_onTabChanged);
     _buildStagger();
     _loadLikeStates();
   }
@@ -98,30 +105,73 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
   // ── Like işlemleri ────────────────────────────────────────────────────────
 
   Future<void> _loadLikeStates() async {
-    for (final r in widget.routes) {
-      final id = _rid(r);
-      if (id <= 0) continue;
-      try {
-        final data = await _api.checkRouteLike(id);
-        if (!mounted) return;
-        setState(() {
-          _likedMap[id] = data['liked'] as bool? ?? false;
-          _likeCountMap[id] = (data['like_count'] as num?)?.toInt() ?? 0;
-        });
-      } catch (_) {}
-    }
+    final ids = widget.routes.map(_rid).where((id) => id > 0).toList();
+    if (ids.isEmpty) return;
+    try {
+      final statuses = await _api.batchRouteLikeStatus(ids);
+      if (!mounted) return;
+      setState(() {
+        for (final entry in statuses.entries) {
+          _likedMap[entry.key] = entry.value['liked'] as bool? ?? false;
+          _likeCountMap[entry.key] =
+              (entry.value['like_count'] as num?)?.toInt() ?? 0;
+        }
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadLikedRoutes() async {
     if (_likedLoading) return;
     setState(() => _likedLoading = true);
     try {
-      final data = await _api.fetchLikedRoutes(limit: 50);
-      if (!mounted) return;
-      setState(() {
+      final data = widget.isOwnProfile
+          ? await _api.fetchLikedRoutes(limit: 50)
+          : await _api.fetchUserLikedRoutes(widget.profileUserId!, limit: 50);
+
+      final likedIds = <int>{};
+      final newCounts = <int, int>{};
+      for (final r in data) {
+        final id = (r['route_id'] as num?)?.toInt() ?? 0;
+        if (id > 0) {
+          likedIds.add(id);
+          newCounts[id] = (r['like_count'] as num?)?.toInt() ?? 0;
+        }
+      }
+
+      setState(() async {
         _likedRoutes = data;
         _likedLoaded = true;
         _likedLoading = false;
+
+        // My Routes kalpleriyle senkronize et
+        for (final r in _likedRoutes) {
+          final id = (r['route_id'] as num?)?.toInt() ?? 0;
+          if (id > 0) {
+            _likeCountMap[id] = (r['like_count'] as num?)?.toInt() ?? 0;
+          }
+        }
+
+// Sadece own profile'da kalp senkronizasyonu yap
+        if (widget.isOwnProfile) {
+          for (final id in likedIds) {
+            _likedMap[id] = true;
+          }
+          for (final r in widget.routes) {
+            final id = _rid(r);
+            if (id > 0 && !likedIds.contains(id)) {
+              _likedMap[id] = false;
+            }
+          }
+        } else {
+          // Başkasının profilinde — current user'ın beğeni durumunu batch'le çek
+          final allIds = likedIds.toList();
+          if (allIds.isNotEmpty) {
+            final statuses = await _api.batchRouteLikeStatus(allIds);
+            for (final entry in statuses.entries) {
+              _likedMap[entry.key] = entry.value['liked'] as bool? ?? false;
+            }
+          }
+        }
       });
     } catch (e) {
       if (mounted) setState(() => _likedLoading = false);
@@ -158,7 +208,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   int _rid(Map<String, dynamic> r) {
-    final v = r['route_id'];
+    final v = r['route_id'] ?? r['id']; // ← 'id' fallback eklendi
     if (v == null) return 0;
     return v is int ? v : int.tryParse(v.toString()) ?? 0;
   }
@@ -408,7 +458,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
                     'stop_count': r['stop_count'],
                   },
                   index: i,
-                  liked: true,
+                  liked: _likedMap[id] ?? false,
                   likeCount: (r['like_count'] as num?)?.toInt() ?? 0,
                   likeLoading: _loadingSet.contains(id),
                   onTap: () => _open(id),

@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
+import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -21,9 +22,33 @@ const _orange = Color(0xFFE07B00);
 const _orangePale = Color(0xFFFFF8F0);
 const _orangeBorder = Color(0xFFFFDDB5);
 
-// İstemci tarafı dosya boyutu limiti — sunucudaki MAX_UPLOAD_BYTES ile eşleşmeli.
-// Bu limit sayesinde büyük dosyalar sunucuya hiç gönderilmez.
-const _maxImageBytes = 5 * 1024 * 1024; // 5 MB
+const _maxImageBytes = 5 * 1024 * 1024;
+
+// ─── Konum modeli ─────────────────────────────────────────────────────────────
+
+class NearbyCoord {
+  final int id;
+  final String name;
+  final String imageUrl;
+  final double latitude;
+  final double longitude;
+
+  const NearbyCoord({
+    required this.id,
+    required this.name,
+    required this.imageUrl,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  factory NearbyCoord.fromMap(Map<String, dynamic> m) => NearbyCoord(
+        id: m['id'] as int,
+        name: (m['name'] as String?) ?? '',
+        imageUrl: (m['imageUrl'] as String?) ?? '',
+        latitude: (m['latitude'] as num).toDouble(),
+        longitude: (m['longitude'] as num).toDouble(),
+      );
+}
 
 // ─── Kategori modeli ──────────────────────────────────────────────────────────
 
@@ -55,22 +80,24 @@ const List<_CoordCategory> _categories = [
       typeId: 12, label: 'Lunapark / Eğlence', icon: Icons.attractions_rounded),
 ];
 
-// ─────────────────────────────────────────────────────────────────────────────
+// ─── Ekran modları ────────────────────────────────────────────────────────────
+
+// NOT: `selecting` modu kaldırıldı — artık form hemen gösteriliyor.
+enum _ScreenMode {
+  postToCoord, // belirli bir konuma paylaşım
+  createNew, // yeni konum oluştur
+}
+
+// ─── Ana ekran ────────────────────────────────────────────────────────────────
 
 class ShareActivityScreen extends StatefulWidget {
-  final int? coordId;
-  final String? coordName;
-  final String? coordImageUrl;
-  final bool isInRange;
-  final String? outOfRangeCoordName;
+  /// • boş liste  → createNew modu
+  /// • 1+ eleman  → ilk eleman default seçili, diğerleri inline alternatif olarak listelenir
+  final List<NearbyCoord> inRangeCoords;
 
   const ShareActivityScreen({
     Key? key,
-    this.coordId,
-    this.coordName,
-    this.coordImageUrl,
-    required this.isInRange,
-    this.outOfRangeCoordName,
+    required this.inRangeCoords,
   }) : super(key: key);
 
   @override
@@ -78,19 +105,29 @@ class ShareActivityScreen extends StatefulWidget {
 }
 
 class _ShareActivityScreenState extends State<ShareActivityScreen> {
-  final TextEditingController _captionCtrl = TextEditingController();
-  final TextEditingController _nameCtrl = TextEditingController();
-
+  final _captionCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
   File? _imageFile;
   bool _isSubmitting = false;
-  bool _isFetchingLocation = false;
-  Position? _currentPosition;
   int _selectedTypeId = 71;
+
+  late _ScreenMode _mode;
+  NearbyCoord? _chosenCoord;
+
+  Position? _currentPosition;
+  bool _isFetchingLocation = false;
 
   @override
   void initState() {
     super.initState();
-    if (!widget.isInRange) _fetchCurrentLocation();
+    if (widget.inRangeCoords.isEmpty) {
+      _mode = _ScreenMode.createNew;
+      _fetchCurrentLocation();
+    } else {
+      // İlk eleman (en yakın) default seçili
+      _mode = _ScreenMode.postToCoord;
+      _chosenCoord = widget.inRangeCoords.first;
+    }
   }
 
   @override
@@ -99,6 +136,8 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     _nameCtrl.dispose();
     super.dispose();
   }
+
+  // ── GPS ──────────────────────────────────────────────────────────────────
 
   Future<void> _fetchCurrentLocation() async {
     setState(() => _isFetchingLocation = true);
@@ -119,56 +158,65 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     }
   }
 
-  // ── Fotoğraf seç ─────────────────────────────────────────────────────────
+  // ── Inline konum değiştirme ───────────────────────────────────────────────
+
+  void _switchToCoord(NearbyCoord coord) {
+    setState(() {
+      _mode = _ScreenMode.postToCoord;
+      _chosenCoord = coord;
+    });
+  }
+
+  void _switchToCreateNew() {
+    setState(() {
+      _mode = _ScreenMode.createNew;
+      _chosenCoord = null;
+      _nameCtrl.clear();
+    });
+    _fetchCurrentLocation();
+  }
+
+  // ── Fotoğraf ──────────────────────────────────────────────────────────────
+
   Future<void> _pickImage(ImageSource source) async {
     final picked = await ImagePicker().pickImage(
       source: source,
-      // ImagePicker seviyesinde maksimum boyut kısıtlaması.
-      // Bu sayede 20 MP fotoğraf bellekte yeniden örneklenerek küçülür.
       imageQuality: 85,
       maxWidth: 1920,
       maxHeight: 1920,
     );
     if (picked == null || !mounted) return;
-
     final file = File(picked.path);
-
-    // İstemci tarafı boyut kontrolü: büyük dosyayı sunucuya göndermeden reddet.
     final bytes = await file.length();
     if (bytes > _maxImageBytes) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Dosya çok büyük (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB). '
-              'Maksimum 5 MB yüklenebilir.',
-            ),
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+            'Dosya çok büyük (${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB). '
+            'Maksimum 5 MB yüklenebilir.',
           ),
-        );
+        ));
       }
       return;
     }
-
     setState(() => _imageFile = file);
   }
 
   // ── Submit ────────────────────────────────────────────────────────────────
+
   Future<void> _submit() async {
-    // Çift tap koruması: setState'ten önce flag kontrolü.
-    // Kullanıcı butona hızlıca iki kez basarsa ikinci çağrı burada durur.
     if (_isSubmitting) return;
     setState(() => _isSubmitting = true);
-
     try {
       final caption = _captionCtrl.text.trim();
 
-      if (widget.isInRange && widget.coordId != null) {
+      if (_mode == _ScreenMode.postToCoord && _chosenCoord != null) {
         if (caption.isEmpty && _imageFile == null) {
           _showSnack('Lütfen açıklama yazın veya fotoğraf ekleyin');
           return;
         }
         await ApiProvider().markVisited(
-          coordId: widget.coordId!,
+          coordId: _chosenCoord!.id,
           postCaption: caption.isNotEmpty ? caption : null,
           postImage: _imageFile,
         );
@@ -177,7 +225,6 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
         return;
       }
 
-      // ── Kapsam dışı: yeni coord ──────────────────────────────────────────
       final name = _nameCtrl.text.trim();
       if (name.isEmpty) {
         _showSnack('Lütfen konuma bir isim verin');
@@ -191,8 +238,6 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
         _showSnack('Konum henüz alınamadı, lütfen bekleyin');
         return;
       }
-
-      final bool isSocial = _selectedTypeId == 71;
       await ApiProvider().createUserCoord(
         name: name,
         latitude: _currentPosition!.latitude,
@@ -201,7 +246,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
         typeId: _selectedTypeId,
         postCaption: caption.isNotEmpty ? caption : null,
         postImage: _imageFile,
-        useImageAsCoordCover: isSocial,
+        useImageAsCoordCover: _selectedTypeId == 71,
       );
       _showSnack('Konum ve paylaşım oluşturuldu!');
       if (mounted) Navigator.pop(context, true);
@@ -218,8 +263,8 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  String get _screenTitle =>
-      widget.isInRange ? 'Aktivite Paylaş' : 'Yeni Konum Oluştur';
+  String get _appBarTitle =>
+      _mode == _ScreenMode.createNew ? 'Yeni Konum Oluştur' : 'Aktivite Paylaş';
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
@@ -234,52 +279,110 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
           icon: const Icon(Icons.arrow_back_rounded, color: _textPrimary),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text(
-          _screenTitle,
-          style: const TextStyle(
-            color: _textPrimary,
-            fontWeight: FontWeight.w800,
-            fontSize: 17,
+        title: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 200),
+          child: Text(
+            _appBarTitle,
+            key: ValueKey(_appBarTitle),
+            style: const TextStyle(
+                color: _textPrimary, fontWeight: FontWeight.w800, fontSize: 17),
           ),
         ),
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!widget.isInRange && widget.outOfRangeCoordName != null) ...[
-              _OutOfRangeBanner(coordName: widget.outOfRangeCoordName!),
-              const SizedBox(height: 16),
-            ],
-            if (widget.isInRange && widget.coordId != null)
-              _CoordInfoBanner(
-                name: widget.coordName ?? '',
-                imageUrl: widget.coordImageUrl ?? '',
-              )
-            else ...[
-              _NameField(controller: _nameCtrl),
-              const SizedBox(height: 16),
-              _CategorySelector(
-                selectedTypeId: _selectedTypeId,
-                onSelected: (id) => setState(() => _selectedTypeId = id),
-              ),
-            ],
-            const SizedBox(height: 20),
-            if (!widget.isInRange) ...[
-              _LocationStatusTile(
-                isFetching: _isFetchingLocation,
-                position: _currentPosition,
-                onRetry: _fetchCurrentLocation,
-              ),
-              const SizedBox(height: 20),
-            ],
-            _ImagePreview(
-              imageFile: _imageFile,
-              onRemove: () => setState(() => _imageFile = null),
-            ),
+      body: _FormBody(
+        mode: _mode,
+        chosenCoord: _chosenCoord,
+        allCoords: widget.inRangeCoords,
+        captionCtrl: _captionCtrl,
+        nameCtrl: _nameCtrl,
+        imageFile: _imageFile,
+        isSubmitting: _isSubmitting,
+        isFetchingLocation: _isFetchingLocation,
+        currentPosition: _currentPosition,
+        selectedTypeId: _selectedTypeId,
+        onPickImage: _pickImage,
+        onRemoveImage: () => setState(() => _imageFile = null),
+        onTypeSelected: (id) => setState(() => _selectedTypeId = id),
+        onRetryLocation: _fetchCurrentLocation,
+        onSwitchToCoord: _switchToCoord,
+        onSwitchToNew: _switchToCreateNew,
+        onSubmit: _submit,
+      ),
+    );
+  }
+}
+
+// ─── Form gövdesi ─────────────────────────────────────────────────────────────
+
+class _FormBody extends StatelessWidget {
+  final _ScreenMode mode;
+  final NearbyCoord? chosenCoord;
+  final List<NearbyCoord> allCoords;
+  final TextEditingController captionCtrl;
+  final TextEditingController nameCtrl;
+  final File? imageFile;
+  final bool isSubmitting;
+  final bool isFetchingLocation;
+  final Position? currentPosition;
+  final int selectedTypeId;
+  final Future<void> Function(ImageSource) onPickImage;
+  final VoidCallback onRemoveImage;
+  final ValueChanged<int> onTypeSelected;
+  final VoidCallback onRetryLocation;
+  final ValueChanged<NearbyCoord> onSwitchToCoord;
+  final VoidCallback onSwitchToNew;
+  final VoidCallback onSubmit;
+
+  const _FormBody({
+    required this.mode,
+    required this.chosenCoord,
+    required this.allCoords,
+    required this.captionCtrl,
+    required this.nameCtrl,
+    required this.imageFile,
+    required this.isSubmitting,
+    required this.isFetchingLocation,
+    required this.currentPosition,
+    required this.selectedTypeId,
+    required this.onPickImage,
+    required this.onRemoveImage,
+    required this.onTypeSelected,
+    required this.onRetryLocation,
+    required this.onSwitchToCoord,
+    required this.onSwitchToNew,
+    required this.onSubmit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── 1. KONUM SEÇİCİ (her zaman en üstte) ──────────────────────────
+          _LocationSwitcher(
+            mode: mode,
+            chosenCoord: chosenCoord,
+            allCoords: allCoords,
+            isFetchingLocation: isFetchingLocation,
+            currentPosition: currentPosition,
+            onRetry: onRetryLocation,
+            onSwitchToCoord: onSwitchToCoord,
+            onSwitchToNew: onSwitchToNew,
+          ),
+          const SizedBox(height: 20),
+
+          // ── 2. YENİ KONUM ALANLARI (sadece createNew modunda) ─────────────
+          if (mode == _ScreenMode.createNew) ...[
+            _NameField(controller: nameCtrl),
             const SizedBox(height: 16),
-            if (!widget.isInRange && _selectedTypeId != 71) ...[
+            _CategorySelector(
+              selectedTypeId: selectedTypeId,
+              onSelected: onTypeSelected,
+            ),
+            const SizedBox(height: 20),
+            if (selectedTypeId != 71) ...[
               _InfoNote(
                 text:
                     'Sosyal Konum dışındaki kategorilerde fotoğrafınız yalnızca '
@@ -287,80 +390,459 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            Row(
-              children: [
-                Expanded(
-                  child: _PickButton(
-                    icon: Icons.camera_alt_rounded,
-                    label: 'Fotoğraf Çek',
-                    onTap: () => _pickImage(ImageSource.camera),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _PickButton(
-                    icon: Icons.photo_library_rounded,
-                    label: 'Galeriden Seç',
-                    onTap: () => _pickImage(ImageSource.gallery),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: _border),
-              ),
-              child: TextField(
-                controller: _captionCtrl,
-                maxLines: 4,
-                style: const TextStyle(fontSize: 15, color: _textPrimary),
-                decoration: const InputDecoration(
-                  hintText: 'Bu yer hakkında ne hissediyorsunuz?',
-                  hintStyle: TextStyle(color: _textMuted, fontSize: 14),
-                  contentPadding: EdgeInsets.all(16),
-                  border: InputBorder.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 28),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                // _isSubmitting kontrolü hem butonun disabled olmasını
-                // hem de _submit içindeki guard'ı kapsar (çift koruma).
-                onPressed: _isSubmitting ? null : _submit,
-                icon: _isSubmitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2),
-                      )
-                    : const Icon(Icons.send_rounded),
-                label: Text(_isSubmitting ? 'Gönderiliyor...' : 'Paylaş'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _teal,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(vertical: 15),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
-                  textStyle: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
           ],
-        ),
+
+          // ── 3. FOTOĞRAF ───────────────────────────────────────────────────
+          _ImagePreview(imageFile: imageFile, onRemove: onRemoveImage),
+          const SizedBox(height: 16),
+
+          Row(children: [
+            Expanded(
+              child: _PickButton(
+                icon: Icons.camera_alt_rounded,
+                label: 'Fotoğraf Çek',
+                onTap: () => onPickImage(ImageSource.camera),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _PickButton(
+                icon: Icons.photo_library_rounded,
+                label: 'Galeriden Seç',
+                onTap: () => onPickImage(ImageSource.gallery),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 20),
+
+          // ── 4. AÇIKLAMA ───────────────────────────────────────────────────
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _border),
+            ),
+            child: TextField(
+              controller: captionCtrl,
+              maxLines: 4,
+              style: const TextStyle(fontSize: 15, color: _textPrimary),
+              decoration: const InputDecoration(
+                hintText: 'Bu yer hakkında ne hissediyorsunuz?',
+                hintStyle: TextStyle(color: _textMuted, fontSize: 14),
+                contentPadding: EdgeInsets.all(16),
+                border: InputBorder.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 28),
+
+          // ── 5. PAYLAŞ butonu ──────────────────────────────────────────────
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: isSubmitting ? null : onSubmit,
+              icon: isSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          color: Colors.white, strokeWidth: 2),
+                    )
+                  : const Icon(Icons.send_rounded),
+              label: Text(isSubmitting ? 'Gönderiliyor...' : 'Paylaş'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _teal,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                textStyle:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-// ─── Kategori Seçici ──────────────────────────────────────────────────────────
+// ─── Inline Konum Seçici ──────────────────────────────────────────────────────
+//
+// Seçili konum → büyük kart (teal kenarlık + check)
+// Diğer konumlar → altta yatay kaydırılabilir küçük chip'ler
+// "Yeni Konum" seçeneği → chip listesinin sonunda her zaman görünür
+
+class _LocationSwitcher extends StatelessWidget {
+  final _ScreenMode mode;
+  final NearbyCoord? chosenCoord;
+  final List<NearbyCoord> allCoords;
+  final bool isFetchingLocation;
+  final Position? currentPosition;
+  final VoidCallback onRetry;
+  final ValueChanged<NearbyCoord> onSwitchToCoord;
+  final VoidCallback onSwitchToNew;
+
+  const _LocationSwitcher({
+    required this.mode,
+    required this.chosenCoord,
+    required this.allCoords,
+    required this.isFetchingLocation,
+    required this.currentPosition,
+    required this.onRetry,
+    required this.onSwitchToCoord,
+    required this.onSwitchToNew,
+  });
+
+  // Alternatif listesi: seçili olmayan koordinatlar
+  List<NearbyCoord> get _alternatives => mode == _ScreenMode.createNew
+      ? allCoords
+      : allCoords.where((c) => c.id != chosenCoord?.id).toList();
+
+  // Alternatif chip'leri göster? (başka konum VEYA "Yeni Konum" seçeneği var)
+  bool get _hasAlternatives => allCoords.isNotEmpty;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ── Seçili konum kartı ──────────────────────────────────────────────
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 250),
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.05),
+                end: Offset.zero,
+              ).animate(anim),
+              child: child,
+            ),
+          ),
+          child: mode == _ScreenMode.createNew
+              ? _SelectedNewCard(
+                  key: const ValueKey('new'),
+                  isFetching: isFetchingLocation,
+                  position: currentPosition,
+                  onRetry: onRetry,
+                )
+              : _SelectedCoordCard(
+                  key: ValueKey(chosenCoord?.id),
+                  coord: chosenCoord!,
+                ),
+        ),
+
+        // ── Alternatifler ───────────────────────────────────────────────────
+        if (_hasAlternatives) ...[
+          const SizedBox(height: 12),
+          const Text(
+            'Diğer seçenekler',
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w700, color: _textMuted),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 72,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                // Diğer koordinat chip'leri
+                ..._alternatives.map((c) => Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: _AlternativeCoordChip(
+                        coord: c,
+                        onTap: () => onSwitchToCoord(c),
+                      ),
+                    )),
+                // "Yeni Konum" chip — her zaman sonda
+                _NewLocationChip(
+                  isSelected: mode == _ScreenMode.createNew,
+                  onTap: onSwitchToNew,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+// ── Seçili koordinat kartı (büyük) ────────────────────────────────────────────
+
+class _SelectedCoordCard extends StatelessWidget {
+  final NearbyCoord coord;
+  const _SelectedCoordCard({super.key, required this.coord});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _teal, width: 2),
+        boxShadow: [
+          BoxShadow(
+              color: _teal.withOpacity(0.12),
+              blurRadius: 12,
+              offset: const Offset(0, 4)),
+        ],
+      ),
+      child: Row(children: [
+        // Görsel
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: coord.imageUrl.isNotEmpty
+              ? CachedNetworkImage(
+                  imageUrl: coord.imageUrl,
+                  width: 60,
+                  height: 60,
+                  fit: BoxFit.cover,
+                  placeholder: (_, __) =>
+                      Container(width: 60, height: 60, color: _tealMid),
+                  errorWidget: (_, __, ___) => _PlaceholderThumb(size: 60),
+                )
+              : _PlaceholderThumb(size: 60),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _tealPale,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'Seçili konum',
+                  style: TextStyle(
+                      fontSize: 10, color: _teal, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 5),
+            Text(
+              coord.name,
+              style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: _textPrimary),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        const Icon(Icons.check_circle_rounded, color: _teal, size: 26),
+      ]),
+    );
+  }
+}
+
+// ── Seçili "Yeni Konum" kartı (büyük) ────────────────────────────────────────
+
+class _SelectedNewCard extends StatelessWidget {
+  final bool isFetching;
+  final Position? position;
+  final VoidCallback onRetry;
+  const _SelectedNewCard(
+      {super.key,
+      required this.isFetching,
+      required this.position,
+      required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasPos = position != null;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _teal, width: 2),
+        boxShadow: [
+          BoxShadow(
+              color: _teal.withOpacity(0.12),
+              blurRadius: 12,
+              offset: const Offset(0, 4)),
+        ],
+      ),
+      child: Row(children: [
+        Container(
+          width: 60,
+          height: 60,
+          decoration: BoxDecoration(
+              color: _tealPale, borderRadius: BorderRadius.circular(10)),
+          child: Icon(
+            hasPos
+                ? Icons.add_location_alt_rounded
+                : Icons.location_off_rounded,
+            color: _teal,
+            size: 26,
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                  color: _tealPale, borderRadius: BorderRadius.circular(6)),
+              child: const Text('Yeni konum',
+                  style: TextStyle(
+                      fontSize: 10, color: _teal, fontWeight: FontWeight.w700)),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              isFetching
+                  ? 'Konum alınıyor...'
+                  : hasPos
+                      ? 'Bulunduğun noktaya konum ekle'
+                      : 'Konum alınamadı',
+              style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: _textPrimary),
+            ),
+          ]),
+        ),
+        if (isFetching)
+          const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: _teal))
+        else if (!hasPos)
+          GestureDetector(
+            onTap: onRetry,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: _tealPale,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: _tealMid),
+              ),
+              child: const Text('Tekrar Dene',
+                  style: TextStyle(
+                      fontSize: 11, color: _teal, fontWeight: FontWeight.w700)),
+            ),
+          )
+        else
+          const Icon(Icons.check_circle_rounded, color: _teal, size: 26),
+      ]),
+    );
+  }
+}
+
+// ── Alternatif koordinat chip ─────────────────────────────────────────────────
+
+class _AlternativeCoordChip extends StatelessWidget {
+  final NearbyCoord coord;
+  final VoidCallback onTap;
+  const _AlternativeCoordChip({required this.coord, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 180,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _border),
+        ),
+        child: Row(children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: coord.imageUrl.isNotEmpty
+                ? CachedNetworkImage(
+                    imageUrl: coord.imageUrl,
+                    width: 38,
+                    height: 38,
+                    fit: BoxFit.cover,
+                    placeholder: (_, __) =>
+                        Container(width: 38, height: 38, color: _tealMid),
+                    errorWidget: (_, __, ___) => _PlaceholderThumb(size: 38),
+                  )
+                : _PlaceholderThumb(size: 38),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              coord.name,
+              style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: _textPrimary),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ── "Yeni Konum" chip ─────────────────────────────────────────────────────────
+
+class _NewLocationChip extends StatelessWidget {
+  final bool isSelected;
+  final VoidCallback onTap;
+  const _NewLocationChip({required this.isSelected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: 130,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? _teal : _tealPale,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: isSelected ? _teal : _tealMid, width: 1.5),
+        ),
+        child: Row(children: [
+          Icon(Icons.add_location_alt_rounded,
+              size: 20, color: isSelected ? Colors.white : _teal),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Yeni Konum',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: isSelected ? Colors.white : _teal),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ─── Ortak küçük widget'lar ───────────────────────────────────────────────────
+
+class _PlaceholderThumb extends StatelessWidget {
+  final double size;
+  const _PlaceholderThumb({this.size = 54});
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        color: _tealPale,
+        child: Icon(Icons.place_rounded, color: _teal, size: size * 0.44),
+      );
+}
 
 class _CategorySelector extends StatelessWidget {
   final int selectedTypeId;
@@ -450,240 +932,66 @@ class _CategorySelector extends StatelessWidget {
   }
 }
 
-// ─── Info Note ────────────────────────────────────────────────────────────────
-
 class _InfoNote extends StatelessWidget {
   final String text;
   const _InfoNote({required this.text});
-
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: _orangePale,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: _orangeBorder),
-      ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Icon(Icons.info_outline_rounded, size: 14, color: _orange),
-        const SizedBox(width: 8),
-        Expanded(
-            child: Text(text,
-                style: const TextStyle(
-                    fontSize: 11, color: _orange, height: 1.4))),
-      ]),
-    );
-  }
-}
-
-// ─── Out-of-range Banner ──────────────────────────────────────────────────────
-
-class _OutOfRangeBanner extends StatelessWidget {
-  final String coordName;
-  const _OutOfRangeBanner({required this.coordName});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: _orangePale,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _orangeBorder),
-      ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Icon(Icons.location_off_rounded, color: _orange, size: 20),
-        const SizedBox(width: 10),
-        Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Bu konumun kapsam alanı dışındasın',
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w700, color: _orange)),
-          const SizedBox(height: 3),
-          Text(
-            '"$coordName" konumuna yaklaşarak oraya paylaşım yapabilirsin. '
-            'Şu an bulunduğun yere yeni bir konum ekleyebilirsin.',
-            style: const TextStyle(fontSize: 12, color: _orange, height: 1.4),
-          ),
-        ])),
-      ]),
-    );
-  }
-}
-
-// ─── Coord Info Banner ────────────────────────────────────────────────────────
-
-class _CoordInfoBanner extends StatelessWidget {
-  final String name;
-  final String imageUrl;
-  const _CoordInfoBanner({required this.name, required this.imageUrl});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _tealMid),
-      ),
-      child: Row(children: [
-        ClipRRect(
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: _orangePale,
           borderRadius: BorderRadius.circular(10),
-          child: imageUrl.isNotEmpty
-              ? CachedNetworkImage(
-                  imageUrl: imageUrl,
-                  width: 54,
-                  height: 54,
-                  fit: BoxFit.cover,
-                  placeholder: (_, __) =>
-                      Container(width: 54, height: 54, color: _tealMid),
-                  errorWidget: (_, __, ___) => Container(
-                    width: 54,
-                    height: 54,
-                    color: _tealPale,
-                    child:
-                        const Icon(Icons.place_rounded, color: _teal, size: 24),
-                  ),
-                )
-              : Container(
-                  width: 54,
-                  height: 54,
-                  color: _tealPale,
-                  child:
-                      const Icon(Icons.place_rounded, color: _teal, size: 24),
-                ),
+          border: Border.all(color: _orangeBorder),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Şu an burada',
-              style: TextStyle(
-                  fontSize: 11, color: _teal, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 2),
-          Text(name,
-              style: const TextStyle(
-                  fontSize: 15,
-                  color: _textPrimary,
-                  fontWeight: FontWeight.w700),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis),
-        ])),
-        const Icon(Icons.check_circle_rounded, color: _teal, size: 22),
-      ]),
-    );
-  }
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.info_outline_rounded, size: 14, color: _orange),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 11, color: _orange, height: 1.4))),
+        ]),
+      );
 }
-
-// ─── Name Field ───────────────────────────────────────────────────────────────
 
 class _NameField extends StatelessWidget {
   final TextEditingController controller;
   const _NameField({required this.controller});
-
   @override
-  Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Konuma bir isim ver',
-          style: TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w700, color: _textPrimary)),
-      const SizedBox(height: 8),
-      Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _border),
-        ),
-        child: TextField(
-          controller: controller,
-          style: const TextStyle(fontSize: 15, color: _textPrimary),
-          decoration: const InputDecoration(
-            hintText: 'ör. Köşedeki küçük kafe',
-            hintStyle: TextStyle(color: _textMuted),
-            contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            border: InputBorder.none,
-            prefixIcon: Icon(Icons.edit_location_alt_rounded, color: _teal),
-          ),
-        ),
-      ),
-    ]);
-  }
-}
-
-// ─── Location Status Tile ─────────────────────────────────────────────────────
-
-class _LocationStatusTile extends StatelessWidget {
-  final bool isFetching;
-  final Position? position;
-  final VoidCallback onRetry;
-  const _LocationStatusTile(
-      {required this.isFetching,
-      required this.position,
-      required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      decoration: BoxDecoration(
-        color: position != null ? _tealPale : _orangePale,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: position != null ? _tealMid : _orangeBorder),
-      ),
-      child: Row(children: [
-        if (isFetching)
-          const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2, color: _teal))
-        else
-          Icon(
-            position != null
-                ? Icons.my_location_rounded
-                : Icons.location_off_rounded,
-            color: position != null ? _teal : _orange,
-            size: 18,
-          ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            isFetching
-                ? 'Konum alınıyor...'
-                : position != null
-                    ? 'Konum alındı — bu noktada yeni yer oluşturulacak'
-                    : 'Konum alınamadı',
+  Widget build(BuildContext context) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Konuma bir isim ver',
             style: TextStyle(
-              fontSize: 12,
-              color: position != null ? _teal : _orange,
-              fontWeight: FontWeight.w600,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: _textPrimary)),
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _border),
+          ),
+          child: TextField(
+            controller: controller,
+            style: const TextStyle(fontSize: 15, color: _textPrimary),
+            decoration: const InputDecoration(
+              hintText: 'ör. Köşedeki küçük kafe',
+              hintStyle: TextStyle(color: _textMuted),
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              border: InputBorder.none,
+              prefixIcon: Icon(Icons.edit_location_alt_rounded, color: _teal),
             ),
           ),
         ),
-        if (!isFetching && position == null)
-          GestureDetector(
-            onTap: onRetry,
-            child: const Text('Tekrar Dene',
-                style: TextStyle(
-                    fontSize: 12,
-                    color: _teal,
-                    fontWeight: FontWeight.w700,
-                    decoration: TextDecoration.underline)),
-          ),
-      ]),
-    );
-  }
+      ]);
 }
-
-// ─── Image Preview ────────────────────────────────────────────────────────────
 
 class _ImagePreview extends StatelessWidget {
   final File? imageFile;
   final VoidCallback onRemove;
   const _ImagePreview({required this.imageFile, required this.onRemove});
-
   @override
   Widget build(BuildContext context) {
     if (imageFile == null) {
@@ -703,7 +1011,6 @@ class _ImagePreview extends StatelessWidget {
         ])),
       );
     }
-
     return Stack(children: [
       ClipRRect(
         borderRadius: BorderRadius.circular(14),
@@ -729,36 +1036,31 @@ class _ImagePreview extends StatelessWidget {
   }
 }
 
-// ─── Pick Button ──────────────────────────────────────────────────────────────
-
 class _PickButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   const _PickButton(
       {required this.icon, required this.label, required this.onTap});
-
   @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 13),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _border),
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 13),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _border),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 18, color: _teal),
+            const SizedBox(width: 7),
+            Text(label,
+                style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: _textPrimary)),
+          ]),
         ),
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(icon, size: 18, color: _teal),
-          const SizedBox(width: 7),
-          Text(label,
-              style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: _textPrimary)),
-        ]),
-      ),
-    );
-  }
+      );
 }

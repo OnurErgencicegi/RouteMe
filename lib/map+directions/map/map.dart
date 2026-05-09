@@ -948,58 +948,49 @@ class _MapScreenState extends State<MapScreen>
   Future<void> _onShareActivityPressed() async {
     if (!mounted) return;
 
-    final nearbyId = _rangeListener?.activeMarkers.isNotEmpty == true
-        ? _rangeListener!.activeMarkers.first
-        : null;
+    final activeIds = _rangeListener?.activeMarkers ?? {};
+    final locsToSearch =
+        _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
 
-    if (nearbyId != null) {
-      final locsToSearch =
-          _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
-      final nearLoc =
-          locsToSearch.where((l) => _locId(l) == nearbyId).firstOrNull;
+    // Kapsam alanındaki id'leri NearbyCoord listesine dönüştür
+    final inRangeCoords = activeIds
+        .map((id) => locsToSearch.where((l) => _locId(l) == id).firstOrNull)
+        .whereType<Map<String, dynamic>>()
+        .map((l) => NearbyCoord(
+              id: _locId(l),
+              name: l['name'] as String? ?? '',
+              imageUrl: l['imageUrl'] as String? ?? '',
+              latitude: (l['latitude'] as num).toDouble(),
+              longitude: (l['longitude'] as num).toDouble(),
+            ))
+        .toList();
+
+    // Kapsam dışı ama haritada seçili konum varsa → tek elemanlı liste (postToCoord modu)
+    if (inRangeCoords.isEmpty && _selectedLocation != null) {
+      final sel = _selectedLocation!;
+      final coord = NearbyCoord(
+        id: _locId(sel),
+        name: sel['name'] as String? ?? '',
+        imageUrl: sel['imageUrl'] as String? ?? '',
+        latitude: (sel['latitude'] as num).toDouble(),
+        longitude: (sel['longitude'] as num).toDouble(),
+      );
       await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ShareActivityScreen(
-              coordId: nearbyId,
-              coordName: nearLoc?['name'] as String?,
-              coordImageUrl: nearLoc?['imageUrl'] as String?,
-              isInRange: true,
-            ),
-          ));
-      return;
-    }
-
-    final selectedId =
-        _selectedLocation != null ? _locId(_selectedLocation!) : null;
-    final coordName = _selectedLocation?['name'] as String? ?? '';
-
-    // FIX: seçili lokasyon varken coordId ve coordName doğru geçiriliyor
-    if (selectedId != null && selectedId > 0) {
-      await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ShareActivityScreen(
-              coordId: selectedId,
-              coordName: coordName,
-              coordImageUrl: _selectedLocation?['imageUrl'] as String?,
-              isInRange: false,
-              outOfRangeCoordName: coordName,
-            ),
-          ));
-      return;
-    }
-
-    await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => const ShareActivityScreen(
-            coordId: null,
-            coordName: null,
-            coordImageUrl: null,
-            isInRange: false,
-          ),
-        ));
+          builder: (_) => ShareActivityScreen(inRangeCoords: [coord]),
+        ),
+      );
+      return;
+    }
+
+    // Kapsam alanındaki konumları geçir (boşsa → createNew modu)
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ShareActivityScreen(inRangeCoords: inRangeCoords),
+      ),
+    );
   }
 
   // ── Konumuma git ────────────────────────────────────────────────────────────
