@@ -11,7 +11,6 @@ import 'map+directions/map/map.dart';
 import 'profile/profile/profile.dart';
 import 'auth/login.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-
 import 'package:routeappyeni/auth/user_session.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 
@@ -19,6 +18,9 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'auth/secure_storage.dart';
 import 'social/custom_header.dart';
 import 'map+directions/directions_service/city_detection_service.dart';
+
+// ── Global navigator key — auth listener'ın stack'i temizlemesi için ──────────
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -46,7 +48,6 @@ Future<void> main() async {
   }
 
   // ✅ TCP + TLS bağlantısını arka planda ısıt — await YOK, uygulamayı bloke etmez
-  // Kullanıcı login ekranını görürken bağlantı kurulur, butona bastığında hazır olur
   ApiProvider().ping().catchError((_) {});
 
   runApp(const ProviderScope(child: MyApp()));
@@ -103,7 +104,6 @@ class _MyAppState extends State<MyApp> {
   void _startLoadingTimeout() {
     Future.delayed(const Duration(seconds: 10), () {
       if (_isLoading && mounted) {
-        debugPrint("⚠️ Auth stream timeout — login ekranına yönlendiriliyor.");
         setState(() {
           _isLoading = false;
           _isLoggedIn = false;
@@ -129,6 +129,14 @@ class _MyAppState extends State<MyApp> {
           _isLoggedIn = true;
           _isLoading = false;
         });
+
+        // Login / Verify stack'ini tamamen temizle, HomeScreen'e git
+        navigatorKey.currentState?.pushAndRemoveUntil(
+          MaterialPageRoute(
+            builder: (_) => const AccountGate(child: HomeScreen()),
+          ),
+          (route) => false,
+        );
       } else {
         if (!mounted) return;
         setState(() {
@@ -159,16 +167,8 @@ class _MyAppState extends State<MyApp> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Scaffold(
-          body: Center(child: CircularProgressIndicator()),
-        ),
-      );
-    }
-
     return MaterialApp(
+        navigatorKey: navigatorKey, // ← stack temizleme için
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           primarySwatch: Colors.blue,

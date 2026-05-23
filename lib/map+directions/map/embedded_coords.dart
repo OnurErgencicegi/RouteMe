@@ -22,9 +22,16 @@ class EmbeddedCoords {
           await rootBundle.load('assets/coords/city_$cityId.json.gz');
       final Uint8List compressed = data.buffer.asUint8List();
       final coords = await compute(_decodeGzipJson, compressed);
-      _cache[cityId] = coords;
-      debugPrint('📦 Embedded: city=$cityId → ${coords.length} coord');
-      return coords;
+
+      // ✅ Hive ile tutarlı: type_id=71 asla asset'ten gelmemeli,
+      //    bunlar her zaman network'ten çekilir (RLS + display_names ile)
+      final filtered =
+          coords.where((c) => (c['type_id'] as num?)?.toInt() != 71).toList();
+
+      _cache[cityId] = filtered;
+      debugPrint(
+          '📦 Embedded: city=$cityId → ${filtered.length} coord (71 hariç)');
+      return filtered;
     } catch (e) {
       debugPrint('⚠️ Embedded yok: city=$cityId ($e)');
       return const [];

@@ -9,15 +9,14 @@ import 'package:routeappyeni/map+directions/map/map.dart';
 
 class MomentsTab extends StatelessWidget {
   final List<ActivityModel> moments;
-
-  // Opsiyonel — _MomentDetailScreen zaten kendi navigate eder.
-  // profile.dart gibi dışarıdan callback geçmek isteyen caller'lar için korundu.
   final void Function(ActivityModel activity)? onPlaceTap;
+  final void Function(ActivityModel activity)? onMomentDeleted; // ← YENİ
 
   const MomentsTab({
     super.key,
     required this.moments,
     this.onPlaceTap,
+    this.onMomentDeleted, // ← YENİ
   });
 
   @override
@@ -63,6 +62,7 @@ class MomentsTab extends StatelessWidget {
                   initialIndex: index,
                   moments: photoMoments,
                   onPlaceTap: onPlaceTap,
+                  onMomentDeleted: onMomentDeleted, // ← YENİ
                 ),
               ),
             );
@@ -92,11 +92,13 @@ class _MomentDetailScreen extends StatefulWidget {
   final int initialIndex;
   final List<ActivityModel> moments;
   final void Function(ActivityModel activity)? onPlaceTap;
+  final void Function(ActivityModel activity)? onMomentDeleted; // ← YENİ
 
   const _MomentDetailScreen({
     required this.initialIndex,
     required this.moments,
     this.onPlaceTap,
+    this.onMomentDeleted, // ← YENİ
   });
 
   @override
@@ -105,11 +107,12 @@ class _MomentDetailScreen extends StatefulWidget {
 
 class _MomentDetailScreenState extends State<_MomentDetailScreen> {
   late final PageController _pageController;
+  late final List<ActivityModel> _moments; // ← YENİ: local kopya
 
   @override
   void initState() {
     super.initState();
-    // PageController ile her kart tam sayfa → her zaman doğru konuma atlar.
+    _moments = List.from(widget.moments); // ← YENİ
     _pageController = PageController(initialPage: widget.initialIndex);
   }
 
@@ -120,7 +123,6 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
   }
 
   void _navigateToPlace(ActivityModel activity) {
-    // Dışarıdan callback geldiyse onu kullan, yoksa kendi MapScreen navigate'i.
     if (widget.onPlaceTap != null) {
       widget.onPlaceTap!(activity);
       return;
@@ -162,9 +164,9 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
       body: PageView.builder(
         controller: _pageController,
         scrollDirection: Axis.vertical,
-        itemCount: widget.moments.length,
+        itemCount: _moments.length, // ← _moments
         itemBuilder: (context, index) {
-          final activity = widget.moments[index];
+          final activity = _moments[index]; // ← _moments
 
           return SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: 16),
@@ -172,6 +174,12 @@ class _MomentDetailScreenState extends State<_MomentDetailScreen> {
               activity: activity,
               onUserTap: () {},
               onPlaceTap: _navigateToPlace,
+              onDeleted: () {
+                // ← YENİ
+                widget.onMomentDeleted?.call(activity);
+                setState(() => _moments.remove(activity));
+                if (_moments.isEmpty) Navigator.pop(context);
+              },
             ),
           );
         },

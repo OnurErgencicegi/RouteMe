@@ -156,6 +156,17 @@ class _ActivityDetailPageState extends State<ActivityDetailPage> {
           child: ActivityCardOptimized(
             activity: _activity!,
             onUserTap: () => _navigateToUserProfile(_activity!.nickName),
+            onDeleted: () {
+              // ← YENİ
+              if (!mounted) return;
+              Navigator.of(context).pop(); // detail sayfasını kapat
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Gönderi silindi'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
           ),
         ),
       ),

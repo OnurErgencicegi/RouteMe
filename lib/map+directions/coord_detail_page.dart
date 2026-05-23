@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/social/funciton/comment_model.dart';
 import 'package:routeappyeni/social/funciton/comment_section.dart';
+import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const _teal = Color(0xFF2BAE9A);
@@ -267,6 +268,12 @@ class _CoordDetailPageState extends State<CoordDetailPage>
             onCommentSubmit: (text, parentId) =>
                 _handleCommentSubmit(text, parentId, 'coord_info'),
             onCommentDelete: _handleCommentDelete,
+            onUserTap: (nick) => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => VisitProfileScreen(nickName: nick),
+              ),
+            ),
           ),
           _BusinessTab(
             coordName: widget.coordName,
@@ -276,6 +283,13 @@ class _CoordDetailPageState extends State<CoordDetailPage>
             onCommentSubmit: (text, parentId) =>
                 _handleCommentSubmit(text, parentId, 'business'),
             onCommentDelete: _handleCommentDelete,
+            onUserTap: (nick) => Navigator.push(
+              // ← ekle
+              context,
+              MaterialPageRoute(
+                builder: (_) => VisitProfileScreen(nickName: nick),
+              ),
+            ),
           ),
         ],
       );
@@ -294,6 +308,13 @@ class _CoordDetailPageState extends State<CoordDetailPage>
         onCommentSubmit: (text, parentId) =>
             _handleCommentSubmit(text, parentId, 'coord_info'),
         onCommentDelete: _handleCommentDelete,
+        onUserTap: (nick) => Navigator.push(
+          // ← ekle
+          context,
+          MaterialPageRoute(
+            builder: (_) => VisitProfileScreen(nickName: nick),
+          ),
+        ),
       );
     }
     return _BusinessTab(
@@ -304,6 +325,12 @@ class _CoordDetailPageState extends State<CoordDetailPage>
       onCommentSubmit: (text, parentId) =>
           _handleCommentSubmit(text, parentId, 'business'),
       onCommentDelete: _handleCommentDelete,
+      onUserTap: (nick) => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => VisitProfileScreen(nickName: nick),
+        ),
+      ),
     );
   }
 }
@@ -323,6 +350,7 @@ class _CommunityTab extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final Future<void> Function(String text, String? parentId) onCommentSubmit;
   final Future<void> Function(String commentId) onCommentDelete;
+  final void Function(String nickName) onUserTap;
 
   const _CommunityTab({
     required this.coordId,
@@ -336,6 +364,7 @@ class _CommunityTab extends StatelessWidget {
     required this.onRefresh,
     required this.onCommentSubmit,
     required this.onCommentDelete,
+    required this.onUserTap,
   });
 
   List<Map<String, dynamic>> get _photos =>
@@ -370,6 +399,7 @@ class _CommunityTab extends StatelessWidget {
                     onCommentSubmitted: onCommentSubmit,
                     onCommentDeleted: onCommentDelete,
                     commentSource: 'coord_comments',
+                    onUserTap: onUserTap,
                   ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -389,6 +419,7 @@ class _BusinessTab extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final Future<void> Function(String text, String? parentId) onCommentSubmit;
   final Future<void> Function(String commentId) onCommentDelete;
+  final void Function(String nickName) onUserTap;
 
   const _BusinessTab({
     required this.coordName,
@@ -397,6 +428,7 @@ class _BusinessTab extends StatelessWidget {
     required this.onRefresh,
     required this.onCommentSubmit,
     required this.onCommentDelete,
+    required this.onUserTap,
   });
 
   @override
@@ -414,6 +446,7 @@ class _BusinessTab extends StatelessWidget {
                     comments: comments,
                     onCommentSubmitted: onCommentSubmit,
                     onCommentDeleted: onCommentDelete,
+                    onUserTap: onUserTap,
                   ),
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -445,99 +478,149 @@ class _PhotoCarousel extends StatelessWidget {
       children: [
         SizedBox(
           height: 240,
-          child: PageView.builder(
-            controller: pageCtrl,
-            itemCount: photos.length,
-            onPageChanged: onChanged,
-            itemBuilder: (_, i) {
-              final url = photos[i]['photo_url'] as String? ?? '';
-              final contributor =
-                  photos[i]['contributor'] as Map<String, dynamic>?;
-              final nick = contributor?['nick_name'] as String? ?? '';
+          child: Stack(
+            children: [
+              PageView.builder(
+                controller: pageCtrl,
+                itemCount: photos.length,
+                onPageChanged: onChanged,
+                itemBuilder: (_, i) {
+                  final url = photos[i]['photo_url'] as String? ?? '';
+                  final contributor =
+                      photos[i]['contributor'] as Map<String, dynamic>?;
+                  final nick = contributor?['nick_name'] as String? ?? '';
 
-              return Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: _border,
-                      child: const Icon(Icons.broken_image_rounded,
-                          color: _textMuted, size: 32),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: Container(
-                      height: 60,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.bottomCenter,
-                          end: Alignment.topCenter,
-                          colors: [
-                            Colors.black.withOpacity(0.55),
-                            Colors.transparent,
-                          ],
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.network(
+                        url,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          color: _border,
+                          child: const Icon(Icons.broken_image_rounded,
+                              color: _textMuted, size: 32),
                         ),
                       ),
-                    ),
-                  ),
-                  if (nick.isNotEmpty)
-                    Positioned(
-                      bottom: 10,
-                      left: 12,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.45),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.photo_camera_rounded,
-                                size: 11, color: Colors.white70),
-                            const SizedBox(width: 5),
-                            Text(
-                              'Fotoğraf: @$nick',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                              ),
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        child: Container(
+                          height: 60,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.bottomCenter,
+                              end: Alignment.topCenter,
+                              colors: [
+                                Colors.black.withOpacity(0.55),
+                                Colors.transparent
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (photos.length > 1)
-                    Positioned(
-                      bottom: 10,
-                      right: 12,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.45),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${i + 1}/${photos.length}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
+                      if (nick.isNotEmpty)
+                        Positioned(
+                          bottom: 10,
+                          left: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.45),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.photo_camera_rounded,
+                                    size: 11, color: Colors.white70),
+                                const SizedBox(width: 5),
+                                Text('Fotoğraf: @$nick',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (photos.length > 1)
+                        Positioned(
+                          bottom: 10,
+                          right: 12,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.45),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text('${i + 1}/${photos.length}',
+                                style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+
+              // ── Sol ok ──────────────────────────────────────────────
+              if (photos.length > 1 && index > 0)
+                Positioned(
+                  left: 8,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: GestureDetector(
+                      onTap: () => pageCtrl.previousPage(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeInOut,
+                      ),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.45),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.chevron_left_rounded,
+                            color: Colors.white, size: 20),
+                      ),
                     ),
-                ],
-              );
-            },
+                  ),
+                ),
+
+              // ── Sağ ok ──────────────────────────────────────────────
+              if (photos.length > 1 && index < photos.length - 1)
+                Positioned(
+                  right: 8,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: GestureDetector(
+                      onTap: () => pageCtrl.nextPage(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeInOut,
+                      ),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.45),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.chevron_right_rounded,
+                            color: Colors.white, size: 20),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
         if (photos.length > 1) ...[
@@ -676,7 +759,14 @@ class _InfoBlockState extends State<_InfoBlock> {
           ],
           GestureDetector(
             onTap: () {
-              // TODO: navigate to profile
+              if (nick.isNotEmpty && nick != 'Anonim') {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => VisitProfileScreen(nickName: nick),
+                  ),
+                );
+              }
             },
             child: Row(
               children: [

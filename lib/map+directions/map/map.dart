@@ -1,4 +1,11 @@
 // 📁 lib/map+directions/map/map.dart
+//
+// OPTİMİZASYON:
+//   - _visibleBounds getter eklendi — viewport culling aktif
+//   - _buildSplitMarkers bounds parametresi ile çağrılıyor
+//   - MarkerHelper.clearCache() _clearCache() ve şehir değişiminde çağrılıyor
+//   - setStateCallback tap'ten kaldırıldı (double rebuild önlendi)
+//   - _store global'den kaldırıldı — instance field
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -34,8 +41,6 @@ import '../slider.dart';
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFFEAF7F5);
 
-// FIX: _store global'den kaldırıldı — artık _MapScreenState içinde instance field
-
 class MapScreen extends StatefulWidget {
   const MapScreen({Key? key, this.routeId, this.coordId, this.singleCoordData})
       : super(key: key);
@@ -50,8 +55,6 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen>
     with SingleTickerProviderStateMixin {
-  // FIX: _store artık instance field — birden fazla MapScreen aynı anda
-  // açıksa biri diğerinin store'unu etkileyemez.
   final _store = MapStateStore();
 
   final ApiProvider _apiProvider = ApiProvider();
@@ -150,6 +153,17 @@ class _MapScreenState extends State<MapScreen>
 
   bool get _isRouteLoading => _isLoading && widget.routeId != null;
 
+  // ── Viewport bounds ───────────────────────────────────────────────────────
+  // Haritanın anlık görünür alanı — bounds culling için kullanılır.
+  // Hata durumunda null döner, createMarkers bounds=null ile çalışır (güvenli).
+  LatLngBounds? get _visibleBounds {
+    try {
+      return _mapController.camera.visibleBounds;
+    } catch (_) {
+      return null;
+    }
+  }
+
   LatLng get _initialCenter {
     if (widget.singleCoordData != null) {
       return LatLng(
@@ -209,11 +223,10 @@ class _MapScreenState extends State<MapScreen>
     _mapController.dispose();
     _rangeListener?.stop();
     _barFadeController.dispose();
-    // FIX: dispose'da setState benzeri atamalar kaldırıldı — widget tree yok
     super.dispose();
   }
 
-  // ── Progress bar ────────────────────────────────────────────────────────────
+  // ── Progress bar ──────────────────────────────────────────────────────────
 
   void _setProgress(double value) {
     if (!mounted) return;
@@ -235,7 +248,7 @@ class _MapScreenState extends State<MapScreen>
     _barFadeController.value = 1.0;
   }
 
-  // ── Filtre ──────────────────────────────────────────────────────────────────
+  // ── Filtre ────────────────────────────────────────────────────────────────
 
   List<Map<String, dynamic>> _applyMustSeeFilter(
       List<Map<String, dynamic>> locs) {
@@ -256,9 +269,11 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  // ── Marker tap ──────────────────────────────────────────────────────────────
+  // ── Marker tap ────────────────────────────────────────────────────────────
 
   void _handleMarkerTap(Map<String, dynamic> locationData) {
+    debugPrint('>>> created_by: ${locationData['created_by']}');
+
     final imageUrl = locationData['imageUrl'] as String? ?? '';
     if (imageUrl.isEmpty) {
       final coordId = _locId(locationData);
@@ -294,7 +309,7 @@ class _MapScreenState extends State<MapScreen>
     return 0;
   }
 
-  // ── Wishlist ────────────────────────────────────────────────────────────────
+  // ── Wishlist ──────────────────────────────────────────────────────────────
 
   Future<void> _loadWishlistIds() async {
     if (_wishlistLoading) return;
@@ -325,15 +340,19 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  // ── Marker oluşturma ────────────────────────────────────────────────────────
+  // ── Marker oluşturma ──────────────────────────────────────────────────────
 
   ({List<Marker> regular, List<Marker> wishlist}) _buildSplitMarkers(
     List<Map<String, dynamic>> locations,
-    Set<int> visitedIds,
-  ) {
+    Set<int> visitedIds, {
+    bool useBounds = true,
+  }) {
     final source = _applyMustSeeFilter(
         locations.isNotEmpty ? locations : _cachedLocations);
     if (source.isEmpty) return (regular: [], wishlist: []);
+
+    // Viewport culling: wishlist her zaman görünür, regular ekranda olanlar
+    final LatLngBounds? bounds = useBounds ? _visibleBounds : null;
 
     if (_wishlistCoordIds.isEmpty) {
       return (
@@ -341,6 +360,7 @@ class _MapScreenState extends State<MapScreen>
             source, _cachedLocations, _handleMarkerTap, setState, visitedIds,
             wishlistIds: const {},
             zoom: _currentZoom,
+            bounds: bounds,
             isPeopleMode: _currentMode == MapFilterMode.people),
         wishlist: [],
       );
@@ -356,13 +376,16 @@ class _MapScreenState extends State<MapScreen>
           regularLocs, _cachedLocations, _handleMarkerTap, setState, visitedIds,
           wishlistIds: const {},
           zoom: _currentZoom,
+          bounds: bounds,
           isPeopleMode: _currentMode == MapFilterMode.people),
+      // Wishlist marker'ları bounds dışında da görünür kalır
       wishlist: wishlistLocs.isEmpty
           ? []
           : MarkerHelper.createMarkers(wishlistLocs, _cachedLocations,
               _handleMarkerTap, setState, visitedIds,
               wishlistIds: _wishlistCoordIds,
               zoom: _currentZoom,
+              bounds: null,
               isPeopleMode: _currentMode == MapFilterMode.people,
               forceVisible: true),
     );
@@ -376,10 +399,11 @@ class _MapScreenState extends State<MapScreen>
         source, _cachedLocations, _handleMarkerTap, setState, visitedIds,
         wishlistIds: _wishlistCoordIds,
         zoom: _currentZoom,
+        bounds: _visibleBounds,
         isPeopleMode: _currentMode == MapFilterMode.people);
   }
 
-  // ── Snackbar ────────────────────────────────────────────────────────────────
+  // ── Snackbar ──────────────────────────────────────────────────────────────
 
   void _showRetrySnackbar() {
     if (!mounted) return;
@@ -401,7 +425,7 @@ class _MapScreenState extends State<MapScreen>
     ));
   }
 
-  // ── Init ────────────────────────────────────────────────────────────────────
+  // ── Init ──────────────────────────────────────────────────────────────────
 
   Future<void> _initAsync() async {
     if (widget.singleCoordData != null) {
@@ -426,7 +450,6 @@ class _MapScreenState extends State<MapScreen>
     if (_store.isReady &&
         _store.loadedCityId == _activeCityId &&
         _cachedLocations.isNotEmpty) {
-      // FIX: hızlı path'te de ikonlar yükleniyor — bellekten silinmiş olabilir
       await CustomMarkers.loadIcons();
       _wishlistCoordIds = _store.wishlistIds;
       _cachedVisitedIds = _store.visitedIds;
@@ -463,7 +486,7 @@ class _MapScreenState extends State<MapScreen>
     if (permissionGranted) _startRangeListener();
   }
 
-  // ── Rota yükleme ────────────────────────────────────────────────────────────
+  // ── Rota yükleme ──────────────────────────────────────────────────────────
 
   Future<void> _loadRoute() async {
     await loadRoute(
@@ -499,7 +522,7 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  // ── Coord fetch ─────────────────────────────────────────────────────────────
+  // ── Coord fetch ───────────────────────────────────────────────────────────
 
   Future<void> _doFetchCoords({required bool isPinsLoaded}) async {
     if (_isFetchingCoords) return;
@@ -544,8 +567,6 @@ class _MapScreenState extends State<MapScreen>
           _markMarkersBuilt(_currentZoom);
           _rangeLocations = List.from(locations);
           _buildSpatialIndex(locations);
-          // FIX: range listener çift tetik kaldırıldı —
-          // _initAsync zaten permission sonrası başlatıyor
           _loadWishlistIds();
         },
         markPinsLoaded: () {
@@ -564,7 +585,7 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  // ── Konum izni ──────────────────────────────────────────────────────────────
+  // ── Konum izni ────────────────────────────────────────────────────────────
 
   Future<bool> _checkLocationPermission() async {
     final status = await Permission.location.request();
@@ -583,7 +604,7 @@ class _MapScreenState extends State<MapScreen>
     if (status.isGranted) await _handleCityDetection();
   }
 
-  // ── Şehir tespiti ───────────────────────────────────────────────────────────
+  // ── Şehir tespiti ─────────────────────────────────────────────────────────
 
   static Future<void>? _cityDetectionFuture;
 
@@ -626,7 +647,7 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  // ── Range listener ──────────────────────────────────────────────────────────
+  // ── Range listener ────────────────────────────────────────────────────────
 
   void _startRangeListener() {
     _rangeListener?.stop();
@@ -658,7 +679,7 @@ class _MapScreenState extends State<MapScreen>
     _rangeListener!.start();
   }
 
-  // ── Single coord modu ───────────────────────────────────────────────────────
+  // ── Single coord modu ─────────────────────────────────────────────────────
 
   Future<void> _initSingleCoord() async {
     await CustomMarkers.loadIcons();
@@ -694,7 +715,7 @@ class _MapScreenState extends State<MapScreen>
     _loadWishlistIds();
   }
 
-  // ── Spatial index ───────────────────────────────────────────────────────────
+  // ── Spatial index ─────────────────────────────────────────────────────────
 
   Future<void> _buildSpatialIndex(List<Map<String, dynamic>> locations) async {
     final idx = SpatialIndex(locations);
@@ -703,7 +724,7 @@ class _MapScreenState extends State<MapScreen>
     if (mounted) setState(() => _spatialIndex = idx);
   }
 
-  // ── Camera ──────────────────────────────────────────────────────────────────
+  // ── Camera ────────────────────────────────────────────────────────────────
 
   void _onCameraIdle(MapCamera camera) {
     if (_isRouteVisible || widget.singleCoordData != null) return;
@@ -742,7 +763,7 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  // ── Şehir seçimi ────────────────────────────────────────────────────────────
+  // ── Şehir seçimi ──────────────────────────────────────────────────────────
 
   Future<void> _onCitySelected(int cityId, String cityName) async {
     final coords = cityNameToCoords[cityName];
@@ -753,6 +774,7 @@ class _MapScreenState extends State<MapScreen>
     _cityCoordsCache.remove(cityId);
     cachedCityIds.remove(cityId);
     _store.clearForCity(cityId);
+    // MarkerHelper cache şehir değişiminde temizlenir
     _clearCache();
     CityDetectionService.clearCache();
     _filterBarKey.currentState?.resetToPlaces();
@@ -776,7 +798,7 @@ class _MapScreenState extends State<MapScreen>
     await _doFetchCoords(isPinsLoaded: false);
   }
 
-  // ── Kategori filtresi ───────────────────────────────────────────────────────
+  // ── Kategori filtresi ─────────────────────────────────────────────────────
 
   Future<void> _onCategorySelectionChanged(Set<int> newSelectedIds) async {
     if (!mounted) return;
@@ -864,9 +886,11 @@ class _MapScreenState extends State<MapScreen>
     _cachedVisitedIds = {};
     _rangeLocations = [];
     _cacheTimestamp = null;
+    // Marker object cache + MicroMarkerPainter widget cache temizlenir
+    MarkerHelper.clearCache();
   }
 
-  // ── Mod değişimi ────────────────────────────────────────────────────────────
+  // ── Mod değişimi ──────────────────────────────────────────────────────────
 
   Future<void> _onModeChanged(MapFilterMode mode) async {
     if (_currentMode == mode || !mounted) return;
@@ -912,7 +936,7 @@ class _MapScreenState extends State<MapScreen>
     }
   }
 
-  // ── Seyahat modu ────────────────────────────────────────────────────────────
+  // ── Seyahat modu ──────────────────────────────────────────────────────────
 
   Future<void> _toggleTravelMode() async {
     if (!_isRouteVisible) return;
@@ -922,7 +946,7 @@ class _MapScreenState extends State<MapScreen>
     });
   }
 
-  // ── Bounds fit ──────────────────────────────────────────────────────────────
+  // ── Bounds fit ────────────────────────────────────────────────────────────
 
   void _fitBounds(List<LatLng> pts) {
     if (pts.isEmpty) return;
@@ -943,7 +967,7 @@ class _MapScreenState extends State<MapScreen>
     ));
   }
 
-  // ── Aktivite paylaş ─────────────────────────────────────────────────────────
+  // ── Aktivite paylaş ───────────────────────────────────────────────────────
 
   Future<void> _onShareActivityPressed() async {
     if (!mounted) return;
@@ -952,7 +976,6 @@ class _MapScreenState extends State<MapScreen>
     final locsToSearch =
         _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
 
-    // Kapsam alanındaki id'leri NearbyCoord listesine dönüştür
     final inRangeCoords = activeIds
         .map((id) => locsToSearch.where((l) => _locId(l) == id).firstOrNull)
         .whereType<Map<String, dynamic>>()
@@ -965,7 +988,6 @@ class _MapScreenState extends State<MapScreen>
             ))
         .toList();
 
-    // Kapsam dışı ama haritada seçili konum varsa → tek elemanlı liste (postToCoord modu)
     if (inRangeCoords.isEmpty && _selectedLocation != null) {
       final sel = _selectedLocation!;
       final coord = NearbyCoord(
@@ -984,7 +1006,6 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
 
-    // Kapsam alanındaki konumları geçir (boşsa → createNew modu)
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -993,7 +1014,7 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  // ── Konumuma git ────────────────────────────────────────────────────────────
+  // ── Konumuma git ──────────────────────────────────────────────────────────
 
   Future<void> _goToMyLocation() async {
     try {
@@ -1004,7 +1025,7 @@ class _MapScreenState extends State<MapScreen>
     } catch (_) {}
   }
 
-  // ── Build ────────────────────────────────────────────────────────────────────
+  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -1169,19 +1190,22 @@ class _MapScreenState extends State<MapScreen>
                   onPressed: _onShareActivityPressed)),
         if (_isSliderVisible && _selectedLocation != null)
           SliderWidget(
-              isOpen: _isSliderVisible,
-              coordId: _parseCoordId(_selectedLocation),
-              title: _selectedLocation?['name'] ?? "Bilinmeyen Konum",
-              imageUrl: _selectedLocation?['imageUrl'] ?? '',
-              initialIsWishlisted:
-                  _wishlistCoordIds.contains(_parseCoordId(_selectedLocation)),
-              onClose: () => setState(() {
-                    _isSliderVisible = false;
-                    _selectedLocation = null;
-                  }),
-              onShareActivity: (isSingleMode || _isRouteVisible)
-                  ? null
-                  : _onShareActivityPressed),
+            isOpen: _isSliderVisible,
+            coordId: _parseCoordId(_selectedLocation),
+            title: _selectedLocation?['name'] ?? "Bilinmeyen Konum",
+            imageUrl: _selectedLocation?['imageUrl'] ?? '',
+            initialIsWishlisted:
+                _wishlistCoordIds.contains(_parseCoordId(_selectedLocation)),
+            createdBy: _selectedLocation?['created_by'] as String?,
+            cityId: (_selectedLocation?['city_id'] as int?) ?? _activeCityId,
+            onClose: () => setState(() {
+              _isSliderVisible = false;
+              _selectedLocation = null;
+            }),
+            onShareActivity: (isSingleMode || _isRouteVisible)
+                ? null
+                : _onShareActivityPressed,
+          ),
         if (_isRouteLoading) const _RouteLoadingOverlay(),
       ]),
     );
@@ -1380,7 +1404,6 @@ class _RouteLoadingOverlayState extends State<_RouteLoadingOverlay>
 
   void _nextFact() {
     if (!mounted) return;
-    // FIX: clamp yerine % — son fact'tan sonra başa dönüyor, donmuyor
     setState(() => _factIndex = (_factIndex + 1) % _shuffled.length);
   }
 

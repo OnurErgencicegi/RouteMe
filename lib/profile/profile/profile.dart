@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:routeappyeni/globals.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../flask_request/api_provider.dart';
@@ -458,8 +459,7 @@ class ProfileScreenState extends State<ProfileScreen>
       ),
     );
     if (ok == true && mounted) {
-      await ApiProvider.logout();
-      if (context.mounted) globalLogout(context);
+      await globalLogout(context); // tek çağrı yeterli
     }
   }
 
@@ -594,6 +594,9 @@ class ProfileScreenState extends State<ProfileScreen>
       ],
       onSelected: (value) {
         switch (value) {
+          case 'logout':
+            _confirmLogout();
+            break;
           case 'account':
             showModalBottomSheet(
               context: context,
@@ -625,17 +628,24 @@ class ProfileScreenState extends State<ProfileScreen>
               isScrollControlled: true,
               backgroundColor: Colors.transparent,
               builder: (_) => SecuritySupportSheet(
-                onDeactivate: () {
-                  // TODO: _apiProvider.deactivateAccount() + globalLogout
+                // ✅ YENİ
+                onDeactivate: () async {
+                  final ok = await _apiProvider.deactivateAccount();
+                  if (ok && mounted) {
+                    accountStatusNotifier.setDeactivated(); // signOut yerine
+                  }
                 },
-                onDelete: () {
-                  // TODO: _apiProvider.deleteAccount() + globalLogout
+                onDelete: () async {
+                  final result = await _apiProvider.requestAccountDeletion();
+                  if (result != null && mounted) {
+                    // AccountGate yeniden render edilecek, deletionPending ekranı gösterecek
+                    accountStatusNotifier.setDeletionPending(
+                      deletionDate: result['deletion_date'],
+                    );
+                  }
                 },
               ),
             );
-            break;
-          case 'logout':
-            _confirmLogout();
             break;
         }
       },
@@ -1308,7 +1318,7 @@ class SecuritySupportSheet extends StatelessWidget {
                 style: TextStyle(fontSize: 14, height: 1.5),
               ),
               const SizedBox(height: 14),
-              const Text('Onaylamak için "SİL" yaz:',
+              const Text('Onaylamak için "sil" yaz:',
                   style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -1335,7 +1345,7 @@ class SecuritySupportSheet extends StatelessWidget {
               child: const Text('Vazgeç', style: TextStyle(color: _textMuted)),
             ),
             ElevatedButton(
-              onPressed: controller.text.trim() == 'SİL'
+              onPressed: controller.text.trim() == 'sil'
                   ? () => Navigator.pop(ctx, true)
                   : null,
               style: ElevatedButton.styleFrom(
@@ -1411,26 +1421,23 @@ class SecuritySupportSheet extends StatelessWidget {
           child: Divider(color: Color(0xFFEDEBE6), height: 1),
         ),
         _SheetTile(
-          icon: Icons.pause_circle_outline_rounded,
+          icon: Icons.manage_accounts_rounded,
           iconBg: const Color(0xFFE07B39).withOpacity(0.12),
           iconColor: const Color(0xFFE07B39),
-          title: 'Hesabı Dondur',
-          subtitle: 'Geçici olarak devre dışı bırak',
+          title: 'Hesap Durumu',
+          subtitle: 'Dondur veya kalıcı olarak sil',
           titleColor: const Color(0xFFE07B39),
-          trailing: const SizedBox.shrink(),
-          onTap: () => _confirmDeactivate(context),
+          onTap: () => showModalBottomSheet(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => _AccountStatusSheet(
+              onDeactivate: () => _confirmDeactivate(context),
+              onDelete: () => _confirmDelete(context),
+            ),
+          ),
         ),
         const _TileDivider(),
-        _SheetTile(
-          icon: Icons.delete_forever_rounded,
-          iconBg: const Color(0xFFD93B3B).withOpacity(0.10),
-          iconColor: const Color(0xFFD93B3B),
-          title: 'Hesabı Kalıcı Olarak Sil',
-          subtitle: 'Bu işlem geri alınamaz',
-          titleColor: const Color(0xFFD93B3B),
-          trailing: const SizedBox.shrink(),
-          onTap: () => _confirmDelete(context),
-        ),
       ],
     );
   }
@@ -1568,4 +1575,51 @@ class _TileDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       const Divider(height: 1, indent: 60, color: Color(0xFFEDEBE6));
+}
+
+class _AccountStatusSheet extends StatelessWidget {
+  final VoidCallback onDeactivate;
+  final VoidCallback onDelete;
+
+  const _AccountStatusSheet({
+    required this.onDeactivate,
+    required this.onDelete,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _BaseSheet(
+      emoji: '⚙️',
+      title: 'Hesap Durumu',
+      children: [
+        _SheetTile(
+          icon: Icons.pause_circle_outline_rounded,
+          iconBg: const Color(0xFFE07B39).withOpacity(0.12),
+          iconColor: const Color(0xFFE07B39),
+          title: 'Hesabı Dondur',
+          subtitle: 'Geçici olarak devre dışı bırak',
+          titleColor: const Color(0xFFE07B39),
+          trailing: const SizedBox.shrink(),
+          onTap: () {
+            Navigator.pop(context);
+            onDeactivate();
+          },
+        ),
+        const _TileDivider(),
+        _SheetTile(
+          icon: Icons.delete_forever_rounded,
+          iconBg: const Color(0xFFD93B3B).withOpacity(0.10),
+          iconColor: const Color(0xFFD93B3B),
+          title: 'Hesabı Kalıcı Olarak Sil',
+          subtitle: 'Bu işlem geri alınamaz',
+          titleColor: const Color(0xFFD93B3B),
+          trailing: const SizedBox.shrink(),
+          onTap: () {
+            Navigator.pop(context);
+            onDelete();
+          },
+        ),
+      ],
+    );
+  }
 }

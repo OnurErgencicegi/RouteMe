@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:path/path.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:mime/mime.dart';
+import 'package:routeappyeni/flask_request/supabase_auth_service.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -14,6 +15,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/comment_model.dart';
 import 'notification_model.dart';
+import 'package:routeappyeni/auth/exceptions.dart';
 
 // ── Feed parse isolate fonksiyonları (top-level zorunlu) ─────────────────────
 // compute() Dart isolate'ında çalıştırır; UI thread bloke olmaz.
@@ -61,17 +63,73 @@ class ApiProvider {
   static const _defaultTimeout = Duration(seconds: 15);
   static const _uploadTimeout = Duration(seconds: 45);
 
-  // ── Logout ────────────────────────────────────────────────────────────────
-  // Kullanıcı çıkış yaptığında Supabase oturumu + HTTP bağlantıları kapatılır.
-  static Future<void> logout() async {
-    // globalLogout tarafından yönetiliyor
-    // Doğrudan çağırma
-    if (kDebugMode) debugPrint('⛔ Logout: Supabase oturumu kapatıldı');
-  }
-
   // ===========================================================================
   // 🔐 AUTH
   // ===========================================================================
+  Future<bool> softDeleteCoord({
+    required int coordId,
+    required int cityId,
+  }) async {
+    final uri = Uri.parse(
+      '$baseUrl/fetch_coords/coord/$coordId?city_id=$cityId',
+    );
+    try {
+      final response = await authorizedDelete(uri);
+      if (kDebugMode) {
+        debugPrint('🗑️ [SOFT_DELETE] status: ${response.statusCode}');
+        debugPrint('🗑️ [SOFT_DELETE] body: ${response.body}');
+      }
+      return response.statusCode == 200;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [SOFT_DELETE_COORD] $e');
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> requestAccountDeletion() async {
+    final token = await SupabaseAuthService().getValidAccessToken();
+    if (token == null) return null;
+    final response = await _client.post(
+      Uri.parse('$baseUrl/auth/request_deletion'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    ).timeout(_defaultTimeout);
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    }
+    return null;
+  }
+
+  Future<bool> deactivateAccount() async {
+    final token = await SupabaseAuthService().getValidAccessToken();
+    if (token == null) return false;
+    final response = await _client.post(
+      Uri.parse('$baseUrl/auth/deactivate'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    ).timeout(_defaultTimeout);
+    return response.statusCode == 200;
+  }
+
+  Future<bool> reactivateAccount() async {
+    // Dondurulmuş kullanıcı — Supabase session hâlâ geçerli
+    final token = Supabase.instance.client.auth.currentSession?.accessToken;
+    if (token == null) return false;
+    final response = await _client.post(
+      Uri.parse('$baseUrl/auth/reactivate'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer $token',
+      },
+    ).timeout(_defaultTimeout);
+    return response.statusCode == 200;
+  }
+
   Future<void> ping() async {
     try {
       final uri = Uri.parse('$baseUrl/health');
@@ -431,8 +489,13 @@ class ApiProvider {
         );
       } else if (code == 'ACCOUNT_DELETED') {
         accountStatusNotifier.setDeleted();
+      } else if (code == 'ACCOUNT_DEACTIVATED') {
+        // AccountGate'in yakalaması için exception fırlat
+        throw const DeactivatedAccountException();
       }
-    } catch (_) {}
+    } catch (e) {
+      rethrow; // DeactivatedAccountException yukarı taşınsın
+    }
   }
 // ===========================================================================
   // DELETE COMMENT
@@ -761,7 +824,22 @@ class ApiProvider {
       return [];
     }
   }
+// ===========================================================================
+// 🗑️ DELETE ACTIVITY
+// ===========================================================================
 
+  Future<bool> deleteActivity({required int activityId}) async {
+    final uri = Uri.parse('$baseUrl/activity/$activityId');
+    try {
+      final response = await authorizedDelete(uri);
+      if (response.statusCode == 200) return true;
+      if (response.statusCode == 403) throw Exception('Yetki yok');
+      throw Exception('Gönderi silinemedi: ${response.statusCode}');
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [DELETE_ACTIVITY] $e');
+      rethrow;
+    }
+  }
 // ─── Activity By ID ────────────────────────────────────────────────────────────
 
   /// 404 → null, 200 → ActivityModel, diğer → exception fırlatır.
@@ -929,7 +1007,17 @@ class ApiProvider {
 
   Future<Map<String, dynamic>?> getUserProfile() async {
     final response = await authorizedGet(getUserProfileUri());
+
     if (response.statusCode == 200) return jsonDecode(response.body);
+
+    if (response.statusCode == 403) {
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final code = data['detail']?['error_code'] as String?;
+      if (code == 'ACCOUNT_DEACTIVATED') {
+        throw const DeactivatedAccountException();
+      }
+    }
+
     throw Exception('Failed to load user profile: ${response.statusCode}');
   }
 
@@ -1528,12 +1616,8 @@ class ApiProvider {
   }
 
   Future<http.Response> authorizedDelete(Uri uri) async {
-    final headers = await _getAuthHeaders(jsonContent: false);
-    return await _client.delete(uri, headers: headers).timeout(_defaultTimeout);
+    return await _retryWithFreshToken(
+      (h) => _client.delete(uri, headers: h),
+    ).timeout(_defaultTimeout);
   }
-}
-
-class BannedAccountException implements Exception {
-  final String? bannedUntil;
-  const BannedAccountException({this.bannedUntil});
 }

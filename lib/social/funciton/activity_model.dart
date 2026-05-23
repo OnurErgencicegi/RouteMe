@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart'; // Debug print için
 
 class ActivityModel {
   final int id;
+  final String? coordCreatedBy;
   final String nickName;
   final String pfpImageUrl;
   final String createdAt;
@@ -30,6 +31,7 @@ class ActivityModel {
     required this.createdAt,
     required this.placeName,
     required this.placeImageUrl,
+    this.coordCreatedBy,
     this.typeId = 1,
     this.latitude,
     this.longitude,
@@ -75,6 +77,8 @@ class ActivityModel {
     }
 
     return ActivityModel(
+      coordCreatedBy: json['coord_created_by'] as String?,
+
       id: parsedId,
       nickName: json['nick_name'] ?? fallbackName ?? 'Unknown',
       pfpImageUrl: json['pfp_image_url'] ?? fallbackPfp ?? '',

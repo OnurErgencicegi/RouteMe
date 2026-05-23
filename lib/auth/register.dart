@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/auth/user_session.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'verify_screen.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
@@ -36,6 +37,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   bool _isLoading = false;
   bool _obscurePassword = true;
+  bool _privacyAccepted = false;
 
   String? _nicknameError;
   String? _emailError;
@@ -79,7 +81,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         (today.month == birthDate.month && today.day < birthDate.day)) {
       age--;
     }
-    return age >= 18;
+    return age >= 16;
   }
 
   Future<void> _selectDateAndRegister() async {
@@ -89,7 +91,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     final now = DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate: DateTime(now.year - 18, now.month, now.day),
+      initialDate: DateTime(now.year - 16, now.month, now.day),
       firstDate: DateTime(1900),
       lastDate: now,
       helpText: "DOĞUM TARİHİNİZİ SEÇİN",
@@ -112,7 +114,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _register(picked);
       } else {
         _showSnackBar(
-            "Uygulamayı kullanmak için 18 yaşından büyük olmalısınız.");
+            "Uygulamayı kullanmak için 16 yaşından büyük olmalısınız.");
       }
     }
   }
@@ -152,6 +154,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
       valid = false;
     } else if (password.length < 6) {
       passwordErr = "Şifre en az 6 karakter olmalı.";
+      valid = false;
+    }
+
+    if (!_privacyAccepted) {
+      _showSnackBar("Gizlilik Politikası'nı kabul etmelisiniz.");
       valid = false;
     }
 
@@ -308,7 +315,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      "Kayıt sırasında doğum tarihiniz istenecek. Uygulama 18+ içindir.",
+                      "Kayıt sırasında doğum tarihiniz istenecek. Uygulama 16+ içindir.",
                       style: TextStyle(
                           fontSize: 11,
                           color: _teal,
@@ -319,7 +326,57 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
+
+            // Privacy Policy checkbox
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Checkbox(
+                  value: _privacyAccepted,
+                  activeColor: _teal,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(4)),
+                  onChanged: (val) =>
+                      setState(() => _privacyAccepted = val ?? false),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () =>
+                        setState(() => _privacyAccepted = !_privacyAccepted),
+                    child: RichText(
+                      text: TextSpan(
+                        style: const TextStyle(
+                            fontSize: 12, color: _textMuted, height: 1.4),
+                        children: [
+                          const TextSpan(text: "Okudum ve kabul ediyorum: "),
+                          WidgetSpan(
+                            alignment: PlaceholderAlignment.middle,
+                            child: GestureDetector(
+                              onTap: () => launchUrl(
+                                Uri.parse(
+                                    "https://onurergencicegi.github.io/Rotala-privacy-policy/privacy_policy.html"),
+                                mode: LaunchMode.externalApplication,
+                              ),
+                              child: const Text(
+                                "Gizlilik Politikası",
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: _teal,
+                                  fontWeight: FontWeight.w700,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
 
             // Kayıt Ol button
             _PrimaryButton(

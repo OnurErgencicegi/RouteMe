@@ -174,6 +174,8 @@ class _HomeFeedPageState extends State<HomeFeedPage>
   List<ActivityModel> _filterUnique(List<ActivityModel> items) {
     final result = <ActivityModel>[];
     for (final item in items) {
+      if (item.postImage.trim().isEmpty)
+        continue; // ✅ postImage olmayanları atla
       final id = item.coordId ?? item.hashCode;
       if (_seenIds.add(id)) result.add(item);
     }
@@ -360,6 +362,14 @@ class _HomeFeedPageState extends State<HomeFeedPage>
       onUserTap: () => _navigateToUserProfile(activity.nickName),
       onCommentUserTap: _navigateToUserProfile,
       onPlaceTap: _navigateToPlace,
+      onDeleted: () {
+        // ← YENİ
+        setState(() {
+          _homeActivities.remove(activity);
+          _exploreActivities.remove(activity);
+          _seenIds.remove(activity.coordId ?? activity.hashCode);
+        });
+      },
     );
   }
 

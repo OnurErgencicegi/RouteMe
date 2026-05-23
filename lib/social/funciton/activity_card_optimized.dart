@@ -26,6 +26,7 @@ class ActivityCardOptimized extends StatefulWidget {
   final VoidCallback? onUserTap;
   final void Function(String nickName)? onCommentUserTap;
   final void Function(ActivityModel activity)? onPlaceTap;
+  final VoidCallback? onDeleted;
 
   const ActivityCardOptimized({
     Key? key,
@@ -33,6 +34,7 @@ class ActivityCardOptimized extends StatefulWidget {
     this.onUserTap,
     this.onCommentUserTap,
     this.onPlaceTap,
+    this.onDeleted,
   }) : super(key: key);
 
   @override
@@ -172,6 +174,55 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     }
   }
 
+  Future<void> _handleDeleteActivity() async {
+    // Onay dialogu
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Gönderiyi sil',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+        ),
+        content: const Text(
+          'Bu gönderi, beğenileri ve yorumlarıyla birlikte kalıcı olarak silinecek.',
+          style: TextStyle(fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Vazgeç'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: _dangerRed),
+            child: const Text('Sil',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final ok =
+          await ApiProvider().deleteActivity(activityId: widget.activity.id);
+      if (!mounted) return;
+      if (ok) {
+        widget.onDeleted?.call(); // üst widget'ı bilgilendir
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gönderi silinemedi')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Hata: $e')),
+      );
+    }
+  }
   // ─── Activity bildir ──────────────────────────────────────────────────────
 
   Future<void> _handleReportActivity() async {
@@ -180,6 +231,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
       'inappropriate': 'Uygunsuz içerik',
       'misleading': 'Yanıltıcı bilgi',
       'harassment': 'Taciz veya zorbalık',
+      'child_abuse': 'Çocuk istismarı / CSAE',
       'other': 'Diğer',
     };
 
@@ -361,8 +413,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
                   widget.activity.createdAt,
                   style: const TextStyle(fontSize: 11, color: _textMuted),
                 ),
-                // 3 nokta — sadece başkasının gönderisinde
-                if (!_isOwnPost) ...[
+                ...[
                   const SizedBox(width: 4),
                   SizedBox(
                     width: 28,
@@ -374,25 +425,39 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
                           size: 18, color: Colors.grey[400]),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12)),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'report',
-                          child: Row(children: [
-                            Icon(Icons.flag_rounded,
-                                size: 16, color: _dangerRed),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Bildир',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: _dangerRed,
-                                fontWeight: FontWeight.w600,
+                      itemBuilder: (_) => _isOwnPost
+                          ? [
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Row(children: [
+                                  Icon(Icons.delete_rounded,
+                                      size: 16, color: _dangerRed),
+                                  const SizedBox(width: 8),
+                                  Text('Sil',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: _dangerRed,
+                                          fontWeight: FontWeight.w600)),
+                                ]),
                               ),
-                            ),
-                          ]),
-                        ),
-                      ],
+                            ]
+                          : [
+                              PopupMenuItem(
+                                value: 'report',
+                                child: Row(children: [
+                                  Icon(Icons.flag_rounded,
+                                      size: 16, color: _dangerRed),
+                                  const SizedBox(width: 8),
+                                  Text('Bildir',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: _dangerRed,
+                                          fontWeight: FontWeight.w600)),
+                                ]),
+                              ),
+                            ],
                       onSelected: (val) {
+                        if (val == 'delete') _handleDeleteActivity();
                         if (val == 'report') _handleReportActivity();
                       },
                     ),

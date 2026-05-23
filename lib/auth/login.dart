@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/auth/exceptions.dart';
 import 'package:routeappyeni/auth/secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -170,7 +171,8 @@ class _LoginScreenState extends State<LoginScreen>
     } on SocketException {
       _showSnackBar(
           'Sunucuya bağlanılamadı. İnternet bağlantınızı kontrol edin.');
-    } on BannedAccountException catch (e) { // ← YENİ SATIR
+    } on BannedAccountException catch (e) {
+      // ← YENİ SATIR
       _showBannedDialog(bannedUntil: e.bannedUntil);
     } catch (e) {
       debugPrint('❌ GİRİŞ HATASI: $e');
@@ -181,20 +183,6 @@ class _LoginScreenState extends State<LoginScreen>
     }
   }
 
-  Future<void> _signInWithGoogle() async {
-    try {
-      await Supabase.instance.client.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: _kOAuthRedirect,
-      );
-    } on SocketException {
-      _showSnackBar("İnternet bağlantısı yok!", isError: true);
-    } catch (e) {
-      debugPrint('❌ Google Sign-In hatası: $e');
-      _showSnackBar("Google ile giriş başarısız. Lütfen tekrar deneyin.");
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -202,65 +190,83 @@ class _LoginScreenState extends State<LoginScreen>
       body: SafeArea(
         child: Column(
           children: [
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(28, 40, 28, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: _teal,
-                      borderRadius: BorderRadius.circular(15),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _teal.withValues(alpha: 0.30),
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(Icons.route_rounded,
-                        color: Colors.white, size: 26),
+            Stack(
+              children: [
+                // Arka plan görseli
+                Positioned.fill(
+                  child: Image.asset(
+                    'assets/images/login.png',
+                    fit: BoxFit.cover,
                   ),
-                  const SizedBox(height: 20),
-                  RichText(
-                    text: const TextSpan(
-                      children: [
-                        TextSpan(
-                          text: "Route",
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w800,
-                            color: _textPrimary,
-                            letterSpacing: -1.0,
-                          ),
-                        ),
-                        TextSpan(
-                          text: "Me",
-                          style: TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w800,
-                            color: _teal,
-                            letterSpacing: -1.0,
-                          ),
-                        ),
-                      ],
-                    ),
+                ),
+                // Üzerine hafif karartma (yazı okunabilsin)
+                Positioned.fill(
+                  child: Container(
+                    color: Colors.black.withValues(alpha: 0.25),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    "Gideceğin her yere bir rota var.",
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: _textMuted,
-                      fontWeight: FontWeight.w500,
-                    ),
+                ),
+                // İçerik
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(28, 40, 28, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: _teal,
+                          borderRadius: BorderRadius.circular(15),
+                          boxShadow: [
+                            BoxShadow(
+                              color: _teal.withValues(alpha: 0.30),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(Icons.route_rounded,
+                            color: Colors.white, size: 26),
+                      ),
+                      const SizedBox(height: 20),
+                      RichText(
+                        text: const TextSpan(
+                          children: [
+                            TextSpan(
+                              text: "Route",
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                                letterSpacing: -1.0,
+                              ),
+                            ),
+                            TextSpan(
+                              text: "Me",
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.w800,
+                                color: _teal,
+                                letterSpacing: -1.0,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        "Gideceğin her yere bir rota var.",
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.white70,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
             Expanded(
               child: Container(
@@ -435,25 +441,6 @@ class _LoginScreenState extends State<LoginScreen>
               onTap: _login,
             ),
             const SizedBox(height: 20),
-            Row(
-              children: [
-                const Expanded(child: Divider(color: _border)),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(
-                    "veya",
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _textMuted,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const Expanded(child: Divider(color: _border)),
-              ],
-            ),
-            const SizedBox(height: 20),
-            _GoogleButton(onTap: _signInWithGoogle),
           ],
         ),
       ),

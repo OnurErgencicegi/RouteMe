@@ -6,10 +6,7 @@ plugins {
 
 android {
     namespace = "com.onurergencicegi.routeappyeni"
-    
-    // 1. DEĞİŞİKLİK: Burayı elle 36 yaptık (Hata mesajı bunu istiyordu)
-    compileSdk = 36 
-    
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -23,10 +20,7 @@ android {
 
     defaultConfig {
         applicationId = "com.onurergencicegi.routeappyeni"
-        
-        // 2. DEĞİŞİKLİK: Sadece 24 yazdık. Altındaki "minSdk = flutter..." satırını SİLDİK.
         minSdkVersion = 24
-        
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -34,10 +28,10 @@ android {
 
     signingConfigs {
         release {
-            storeFile file("C:/Users/onur_/OneDrive/Masaüstü/RouteMeApp_key.jks")
-            storePassword "#7XpJz!nA9@zKqR4v"
-            keyAlias "routeme_release_key"
-            keyPassword "#7XpJz!nA9@zKqR4v"
+            storeFile file("C:/Users/onur_/upload-keystore.jks")
+            storePassword "Xk9#mP2\$vL7qN4wR"
+            keyAlias "upload"
+            keyPassword "Xk9#mP2\$vL7qN4wR"
         }
     }
 

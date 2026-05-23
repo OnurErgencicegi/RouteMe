@@ -188,6 +188,12 @@ class _ExploreOptimizedState extends State<ExploreOptimized> {
                 }
               },
               onPlaceTap: _navigateToPlace,
+              onDeleted: () {
+                // ← YENİ
+                setState(() {
+                  _activities.remove(activity);
+                });
+              },
             ),
           );
         },

@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/activity_card_optimized.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
@@ -10,6 +11,7 @@ import 'package:routeappyeni/map+directions/map/fetch_coords.dart'
     as fetchcoords;
 import 'package:routeappyeni/map+directions/slider_menu.dart';
 import 'package:routeappyeni/map+directions/coord_detail_page.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -41,6 +43,14 @@ class SliderWidget extends StatefulWidget {
   final Future<void> Function()? onShareActivity;
   final bool? initialIsWishlisted;
 
+  /// Koordinatı oluşturan kullanıcının ID'si.
+  /// map.dart'tan _selectedLocation['created_by'] olarak geçilir.
+  /// null ise sil butonu gösterilmez.
+  final String? createdBy;
+
+  /// Koordinatın ait olduğu şehir ID'si — sil sonrası cache temizliği için.
+  final int cityId;
+
   const SliderWidget({
     Key? key,
     required this.isOpen,
@@ -50,6 +60,8 @@ class SliderWidget extends StatefulWidget {
     required this.onClose,
     this.onShareActivity,
     this.initialIsWishlisted,
+    this.createdBy,
+    this.cityId = 34,
   }) : super(key: key);
 
   @override
@@ -84,6 +96,13 @@ class _SliderWidgetState extends State<SliderWidget> {
   CoordStatus? _coordStatus;
   Map<String, dynamic>? _coordInfo;
   bool _loadingCoordInfo = false;
+
+  // ── Ownership ──────────────────────────────────────────────────────────────
+  bool get _isOwner {
+    if (widget.createdBy == null || widget.createdBy!.isEmpty) return false;
+    final currentUid = Supabase.instance.client.auth.currentUser?.id ?? '';
+    return currentUid == widget.createdBy;
+  }
 
   // ── Computed sorted list ───────────────────────────────────────────────────
   List<ActivityModel> get _sortedActivities {
@@ -433,7 +452,6 @@ class _SliderWidgetState extends State<SliderWidget> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    // Geri butonu
                     GestureDetector(
                       onTap: widget.onClose,
                       child: Container(
@@ -447,8 +465,6 @@ class _SliderWidgetState extends State<SliderWidget> {
                             color: Colors.white, size: 20),
                       ),
                     ),
-
-                    // Sağ üst: sadece 3 nokta menü
                     _buildTopRightControls(),
                   ],
                 ),
@@ -519,12 +535,14 @@ class _SliderWidgetState extends State<SliderWidget> {
     );
   }
 
-  // ── Sağ üst kontrol: sadece 3 nokta menü ─────────────────────────────────
+  // ── Sağ üst kontrol: 3 nokta menü — isOwner ve cityId geçilir ─────────────
 
   Widget _buildTopRightControls() {
     return SliderMenuButton(
       coordId: widget.coordId,
       coordName: widget.title,
+      isOwner: _isOwner,
+      cityId: widget.cityId,
     );
   }
 
@@ -637,6 +655,7 @@ class _SliderWidgetState extends State<SliderWidget> {
                   return Padding(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    // YENİ
                     child: ActivityCardOptimized(
                       activity: activity,
                       onUserTap: () {
@@ -649,6 +668,10 @@ class _SliderWidgetState extends State<SliderWidget> {
                         if (nickName.isNotEmpty && nickName != 'Unknown') {
                           _navigateToUserProfile(nickName);
                         }
+                      },
+                      onDeleted: () {
+                        // ← YENİ
+                        setState(() => _activities.remove(activity));
                       },
                     ),
                   );
@@ -857,10 +880,14 @@ class _SliderWidgetState extends State<SliderWidget> {
           context: context,
           backgroundColor: Colors.transparent,
           isScrollControlled: true,
+          useRootNavigator: true, // ← ekle
+
           builder: (_) => SliderMenuSheet(
             coordId: widget.coordId,
             coordName: widget.title,
             status: _coordStatus ?? const CoordStatus(),
+            isOwner: _isOwner,
+            cityId: widget.cityId,
           ),
         );
       },
@@ -872,38 +899,21 @@ class _SliderWidgetState extends State<SliderWidget> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// _DetailPhotoFallback
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _DetailPhotoFallback extends StatelessWidget {
-  const _DetailPhotoFallback();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 26,
-      height: 26,
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.18),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Icon(
-        Icons.photo_library_rounded,
-        color: Colors.white70,
-        size: 14,
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // _InlineMenuButton
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _InlineMenuButton extends StatefulWidget {
   final int coordId;
   final String coordName;
-  const _InlineMenuButton({required this.coordId, required this.coordName});
+  final bool isOwner;
+  final int cityId;
+
+  const _InlineMenuButton({
+    required this.coordId,
+    required this.coordName,
+    this.isOwner = false,
+    this.cityId = 34,
+  });
 
   @override
   State<_InlineMenuButton> createState() => _InlineMenuButtonState();
@@ -924,10 +934,14 @@ class _InlineMenuButtonState extends State<_InlineMenuButton> {
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
+        useRootNavigator: true, // ← ekle
+
         builder: (_) => SliderMenuSheet(
           coordId: widget.coordId,
           coordName: widget.coordName,
           status: status,
+          isOwner: widget.isOwner,
+          cityId: widget.cityId,
         ),
       );
     } catch (_) {
@@ -1133,36 +1147,45 @@ class _CoordInfoListBanner extends StatelessWidget {
                           ],
                           if (nick.isNotEmpty) ...[
                             const SizedBox(height: 7),
-                            Row(
-                              children: [
-                                if (pfp != null)
-                                  CircleAvatar(
-                                    radius: 8,
-                                    backgroundImage: NetworkImage(pfp),
-                                  )
-                                else
-                                  CircleAvatar(
-                                    radius: 8,
-                                    backgroundColor:
-                                        Colors.white.withOpacity(0.3),
-                                    child: Text(
-                                      nick[0].toUpperCase(),
-                                      style: const TextStyle(
-                                          fontSize: 8,
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w700),
+                            GestureDetector(
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      VisitProfileScreen(nickName: nick),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  if (pfp != null)
+                                    CircleAvatar(
+                                      radius: 8,
+                                      backgroundImage: NetworkImage(pfp),
+                                    )
+                                  else
+                                    CircleAvatar(
+                                      radius: 8,
+                                      backgroundColor:
+                                          Colors.white.withOpacity(0.3),
+                                      child: Text(
+                                        nick[0].toUpperCase(),
+                                        style: const TextStyle(
+                                            fontSize: 8,
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w700),
+                                      ),
+                                    ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '@$nick tarafından yazıldı',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.white.withOpacity(0.75),
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  '@$nick tarafından yazıldı',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: Colors.white.withOpacity(0.75),
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ],
                         ],
@@ -1608,7 +1631,12 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildCoordInfoHero(),
+        _CoordInfoListBanner(
+          coordInfo: widget.coordInfo,
+          isLoading: widget.loadingCoordInfo,
+          photoCount: (widget.coordInfo?['photos'] as List?)?.length ?? 0,
+          onTap: widget.onDetailTap ?? () {},
+        ),
         _buildSectionDivider(),
         const SizedBox(height: 20),
         Padding(
@@ -1681,236 +1709,6 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
         _buildBottomHint(hasInfo: false),
         const SizedBox(height: 32),
       ],
-    );
-  }
-
-  Widget _buildCoordInfoHero() {
-    if (widget.loadingCoordInfo) {
-      return Container(
-        height: 200,
-        color: _tealPale,
-        child: const Center(
-          child: CircularProgressIndicator(color: _teal, strokeWidth: 2),
-        ),
-      );
-    }
-
-    final info = widget.coordInfo;
-    final description = info?['description'] as String? ?? '';
-    final photos = List<Map<String, dynamic>>.from(info?['photos'] ?? []);
-    final contributor = info?['contributor'] as Map<String, dynamic>?;
-    final nick = contributor?['nick_name'] as String? ?? '';
-    final pfp = contributor?['pfp_image_url'] as String?;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (photos.isNotEmpty) _buildPhotoStrip(photos),
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Text(
-                    'Hakkında',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: _textPrimary,
-                    ),
-                  ),
-                  const Spacer(),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: _tealPale,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.verified_rounded, color: _teal, size: 11),
-                        SizedBox(width: 4),
-                        Text(
-                          'Topluluk onaylı',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: _teal,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (description.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(
-                  description,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 14, color: _textPrimary, height: 1.65),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  if (nick.isNotEmpty) ...[
-                    CircleAvatar(
-                      radius: 14,
-                      backgroundColor: _tealPale,
-                      backgroundImage: pfp != null ? NetworkImage(pfp) : null,
-                      child: pfp == null
-                          ? Text(
-                              nick[0].toUpperCase(),
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: _teal,
-                              ),
-                            )
-                          : null,
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '@$nick',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _teal,
-                          ),
-                        ),
-                        const Text(
-                          'Bu bilgiyi yazdı',
-                          style: TextStyle(fontSize: 10, color: _textMuted),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const Spacer(),
-                  if (widget.onDetailTap != null)
-                    GestureDetector(
-                      onTap: widget.onDetailTap,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            colors: [_teal, _tealDark],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _teal.withOpacity(0.35),
-                              blurRadius: 10,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'Tümünü Gör',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
-                            ),
-                            SizedBox(width: 5),
-                            Icon(Icons.arrow_forward_rounded,
-                                size: 13, color: Colors.white),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPhotoStrip(List<Map<String, dynamic>> photos) {
-    return SizedBox(
-      height: 170,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-        itemCount: photos.length,
-        itemBuilder: (_, i) {
-          final url = photos[i]['photo_url'] as String? ?? '';
-          return GestureDetector(
-            onTap: widget.onDetailTap,
-            child: Container(
-              width: 140,
-              margin: const EdgeInsets.only(right: 8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.12),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.network(
-                      url,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        color: _tealPale,
-                        child: const Icon(Icons.broken_image_rounded,
-                            color: _teal, size: 24),
-                      ),
-                    ),
-                    if (i == photos.length - 1 && photos.length > 1)
-                      Positioned(
-                        bottom: 8,
-                        right: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withOpacity(0.6),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${photos.length} fotoğraf',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              color: Colors.white,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
     );
   }
 

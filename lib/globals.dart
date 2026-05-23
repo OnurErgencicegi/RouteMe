@@ -29,24 +29,41 @@ Set<int> cachedCityIds = {};
 // Account Status — Ban / Delete kontrolü
 // ─────────────────────────────────────────────────────────────────────────────
 
-enum AccountStatus { ok, banned, deleted }
+// globals.dart — değişen kısımlar
+
+enum AccountStatus {
+  ok,
+  banned,
+  deleted,
+  deactivated,
+  deletionPending
+} // ← YENİ
 
 class AccountStatusNotifier extends ValueNotifier<AccountStatus> {
   AccountStatusNotifier() : super(AccountStatus.ok);
 
   String? bannedUntil;
+  DateTime? deletionDate; // ← YENİ
 
   void setBanned({String? until}) {
     bannedUntil = until;
     value = AccountStatus.banned;
   }
 
-  void setDeleted() {
-    value = AccountStatus.deleted;
+  void setDeleted() => value = AccountStatus.deleted;
+  void setDeactivated() => value = AccountStatus.deactivated;
+
+  // ← YENİ
+  void setDeletionPending({String? deletionDate}) {
+    if (deletionDate != null) {
+      this.deletionDate = DateTime.tryParse(deletionDate)?.toLocal();
+    }
+    value = AccountStatus.deletionPending;
   }
 
   void reset() {
     bannedUntil = null;
+    deletionDate = null; // ← YENİ
     value = AccountStatus.ok;
   }
 }

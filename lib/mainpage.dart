@@ -533,7 +533,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       Text(
-                        'RouteApp',
+                        'Rotala',
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: r.fontAppTitle,

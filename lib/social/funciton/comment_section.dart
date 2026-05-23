@@ -75,6 +75,7 @@ class _CommentSectionState extends State<CommentSection> {
     const reasons = {
       'spam': 'Spam / İstenmeyen içerik',
       'inappropriate': 'Uygunsuz içerik',
+      'child_abuse': 'Çocuk istismarı / CSAE',
       'harassment': 'Taciz veya zorbalık',
       'hate_speech': 'Nefret söylemi',
       'other': 'Diğer',

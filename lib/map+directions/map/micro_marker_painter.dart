@@ -40,6 +40,8 @@ String _cacheKey(CoordStatus s, MarkerTier t, int typeId, double score) =>
 class MicroMarkerPainter {
   MicroMarkerPainter._();
 
+  // MicroMarkerPainter.get() içinde — SizedBox'ı RepaintBoundary ile sar
+
   static Widget get(
     CoordStatus status,
     MarkerTier tier, {
@@ -50,16 +52,22 @@ class MicroMarkerPainter {
     if (_widgetCache.containsKey(key)) return _widgetCache[key]!;
 
     final double size = _sizeFor(tier);
-    final Widget w = SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(
-        painter: _MarkerPainter(
-          status: status,
-          tier: tier,
-          typeId: typeId,
-          score: score,
-          iconImage: CustomMarkers.getRawImage(typeId),
+    final Widget w = RepaintBoundary(
+      // ← EKLENDİ
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(
+          isComplex: tier !=
+              MarkerTier.micro, // ← EKLENDİ: Flutter raster cache kararı
+          willChange: false, // ← EKLENDİ: statik içerik
+          painter: _MarkerPainter(
+            status: status,
+            tier: tier,
+            typeId: typeId,
+            score: score,
+            iconImage: CustomMarkers.getRawImage(typeId),
+          ),
         ),
       ),
     );

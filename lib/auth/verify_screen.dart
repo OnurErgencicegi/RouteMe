@@ -176,13 +176,32 @@ class _VerifyScreenState extends State<VerifyScreen> {
         if (mounted) widget.onVerificationSuccess();
       } catch (supabaseError) {
         debugPrint("🛑 Supabase session hatası: $supabaseError");
-        if (mounted) {
-          _showSnackBar(
-            "Doğrulama başarılı ancak oturum açılamadı. Lütfen giriş yapın.",
-            color: Colors.orange,
-          );
-          // Session kurulamadıysa geri dön ki kullanıcı login ekranına gitsin.
-          Navigator.pop(context);
+
+        final currentSession = Supabase.instance.client.auth.currentSession;
+
+        if (currentSession != null) {
+          debugPrint("✅ Session zaten mevcut, devam ediliyor.");
+          if (profile != null) {
+            UserSession().saveSession(
+              id: profile['user_id'],
+              nick: profile['nick_name'] ?? widget.nickname,
+              pfp: profile['pfp_image_url'] ?? "",
+            );
+          }
+          if (mounted) {
+            _showSnackBar("Doğrulama başarılı! Giriş yapılıyor...",
+                color: _teal);
+            await Future.delayed(const Duration(milliseconds: 600));
+            widget.onVerificationSuccess();
+          }
+        } else {
+          if (mounted) {
+            _showSnackBar(
+              "Doğrulama başarılı ancak oturum açılamadı. Lütfen giriş yapın.",
+              color: Colors.orange,
+            );
+            Navigator.pop(context);
+          }
         }
       }
     } catch (e) {

@@ -24,6 +24,8 @@ class ImportanceScorer {
     return MarkerTier.micro;
   }
 
+  // importance_scorer.dart — decide() metodunu komple değiştir
+
   static MarkerRenderDecision decide({
     required double score,
     required bool mustSee,
@@ -31,47 +33,61 @@ class ImportanceScorer {
     bool forceHero = false,
     bool forceVisible = false,
   }) {
-    // People modu: her zaman hero
     if (forceHero) {
       return const MarkerRenderDecision(tier: MarkerTier.hero, visible: true);
     }
-
-    // Rota modu: zoom yok, score bazlı doğal tier
     if (forceVisible) {
       return MarkerRenderDecision(tier: tierFromScore(score), visible: true);
     }
 
-    // Zoom kademeleri — visible her zaman TRUE
-    // Düşük zoom'da marker gizlenmez, sadece tier küçülür.
-    // micro tier = 22px küçük nokta, GPU yükü minimumdur.
-
+    // zoom < 10: sadece çok önemli mustSee'ler görünür, geri kalan GİZLENİR
     if (zoom < 10.0) {
       if (mustSee && score >= 60) {
-        return const MarkerRenderDecision(tier: MarkerTier.hero, visible: true);
+        return const MarkerRenderDecision(
+            tier: MarkerTier.featured, visible: true);
       }
-      return const MarkerRenderDecision(tier: MarkerTier.micro, visible: true);
+      return const MarkerRenderDecision(
+          tier: MarkerTier.micro, visible: false); // ← KEY FIX
     }
 
+    // zoom < 12: mustSee + yüksek skorlu görünür
     if (zoom < 12.0) {
       if (mustSee) {
-        return const MarkerRenderDecision(tier: MarkerTier.hero, visible: true);
+        return const MarkerRenderDecision(
+            tier: MarkerTier.featured, visible: true);
+      }
+      if (score >= 70) {
+        return const MarkerRenderDecision(
+            tier: MarkerTier.standard, visible: true);
+      }
+      return const MarkerRenderDecision(
+          tier: MarkerTier.micro, visible: false); // ← GİZLİ
+    }
+
+    // zoom < 14: düşük skorlular micro dot olarak görünür (artık makul sayıda)
+    if (zoom < 14.0) {
+      if (mustSee || score >= 60) {
+        return const MarkerRenderDecision(
+            tier: MarkerTier.featured, visible: true);
+      }
+      if (score >= 30) {
+        return const MarkerRenderDecision(
+            tier: MarkerTier.standard, visible: true);
       }
       return const MarkerRenderDecision(tier: MarkerTier.micro, visible: true);
     }
 
-    if (zoom < 14.0) {
-      return mustSee
-          ? const MarkerRenderDecision(tier: MarkerTier.hero, visible: true)
-          : const MarkerRenderDecision(tier: MarkerTier.micro, visible: true);
-    }
-
+    // zoom < 15.5: tier normal, çok düşük skorlu micro
     if (zoom < 15.5) {
       final tier = tierFromScore(score);
-      return (tier == MarkerTier.hero || tier == MarkerTier.featured)
-          ? MarkerRenderDecision(tier: tier, visible: true)
-          : const MarkerRenderDecision(tier: MarkerTier.micro, visible: true);
+      if (tier == MarkerTier.micro && !mustSee) {
+        return const MarkerRenderDecision(
+            tier: MarkerTier.micro, visible: true);
+      }
+      return MarkerRenderDecision(tier: tier, visible: true);
     }
 
+    // zoom >= 15.5: hepsi tam görünür
     return MarkerRenderDecision(tier: tierFromScore(score), visible: true);
   }
 }

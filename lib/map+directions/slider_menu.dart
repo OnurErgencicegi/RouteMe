@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/coord_detail_page.dart';
+import 'package:routeappyeni/globals.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const _teal = Color(0xFF2BAE9A);
@@ -46,11 +47,15 @@ class CoordStatus {
 class SliderMenuButton extends StatefulWidget {
   final int coordId;
   final String coordName;
+  final bool isOwner;
+  final int cityId;
 
   const SliderMenuButton({
     Key? key,
     required this.coordId,
     required this.coordName,
+    this.isOwner = false,
+    this.cityId = 34,
   }) : super(key: key);
 
   @override
@@ -75,10 +80,14 @@ class _SliderMenuButtonState extends State<SliderMenuButton> {
         context: context,
         backgroundColor: Colors.transparent,
         isScrollControlled: true,
+        useRootNavigator: true, // ← ekle
+
         builder: (_) => SliderMenuSheet(
           coordId: widget.coordId,
           coordName: widget.coordName,
           status: status,
+          isOwner: widget.isOwner,
+          cityId: widget.cityId,
         ),
       );
     } catch (_) {
@@ -121,24 +130,21 @@ class _SliderMenuButtonState extends State<SliderMenuButton> {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SliderMenuSheet  —  PUBLIC (slider.dart'tan da çağrılabilir)
-//
-// Kurallar:
-//  • isBusinessClaimed=true  → Konum Detayları + Paylaş + Raporla
-//  • !isBusinessClaimed      →
-//      hasApprovedInfo=true  → Yeni Açıklama Öner + İşletme Sahipliği + Paylaş + Raporla
-//      hasPendingInfo=true   → (devre dışı) İncelemede + İşletme Sahipliği + Paylaş + Raporla
-//      yoksa                 → Konum Bilgisi Ekle + İşletme Sahipliği + Paylaş + Raporla
 // ─────────────────────────────────────────────────────────────────────────────
 class SliderMenuSheet extends StatelessWidget {
   final int coordId;
   final String coordName;
   final CoordStatus status;
+  final bool isOwner;
+  final int cityId;
 
   const SliderMenuSheet({
     Key? key,
     required this.coordId,
     required this.coordName,
     required this.status,
+    this.isOwner = false,
+    this.cityId = 34,
   }) : super(key: key);
 
   @override
@@ -201,61 +207,6 @@ class SliderMenuSheet extends StatelessWidget {
           ],
 
           // ── 2. Claim edilmemişse ───────────────────────────────────────────
-          if (!status.isBusinessClaimed) ...[
-            if (status.hasPendingInfo)
-              _MenuItem(
-                icon: Icons.hourglass_top_rounded,
-                label: 'Bilgi Başvurusu İncelemede',
-                subtitle: 'Gönderdiğiniz bilgi ekibimiz tarafından inceleniyor',
-                color: _amber,
-                onTap: null,
-              )
-            else
-              _MenuItem(
-                icon: status.hasApprovedInfo
-                    ? Icons.edit_note_rounded
-                    : Icons.add_circle_outline_rounded,
-                label: status.hasApprovedInfo
-                    ? 'Yeni Açıklama Öner'
-                    : 'Konum Bilgisi Ekle',
-                subtitle: status.hasApprovedInfo
-                    ? 'Mevcut açıklamayı geliştir — inceleme sonrası yayınlanır'
-                    : 'Fotoğraf ve açıklama ekle — onaylanınca yayınlanır',
-                color: _teal,
-                onTap: () {
-                  Navigator.pop(context);
-                  showModalBottomSheet(
-                    context: context,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (_) => _CoordInfoForm(
-                      coordId: coordId,
-                      isSuggestion: status.hasApprovedInfo,
-                    ),
-                  );
-                },
-              ),
-            const SizedBox(height: 4),
-            _MenuItem(
-              icon: Icons.store_rounded,
-              label: 'İşletme Sahipliği Talep Et',
-              subtitle: 'Bu işletmenin sahibiyseniz talep başlatın',
-              color: _indigo,
-              onTap: () {
-                Navigator.pop(context);
-                showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  backgroundColor: Colors.transparent,
-                  builder: (_) => _BusinessClaimForm(
-                    coordId: coordId,
-                    coordName: coordName,
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 4),
-          ],
 
           // ── Paylaş ────────────────────────────────────────────────────────
           _MenuItem(
@@ -281,6 +232,21 @@ class SliderMenuSheet extends StatelessWidget {
               _showReportDialog(context);
             },
           ),
+
+          // ── Konumu Sil — sadece owner görür ──────────────────────────────
+          if (isOwner) ...[
+            const SizedBox(height: 4),
+            _MenuItem(
+              icon: Icons.delete_outline_rounded,
+              label: 'Konumu Sil',
+              subtitle: 'Bu konumu ve bilgilerini kalıcı olarak gizle',
+              color: _red,
+              onTap: () {
+                Navigator.pop(context);
+                _showDeleteDialog(context);
+              },
+            ),
+          ],
         ],
       ),
     );
@@ -297,6 +263,88 @@ class SliderMenuSheet extends StatelessWidget {
         ),
       );
 
+  // ── Sil Dialog ─────────────────────────────────────────────────────────────
+  void _showDeleteDialog(BuildContext context) {
+    final messenger = ScaffoldMessenger.of(context); // ← önce al
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: const [
+            Icon(Icons.delete_outline_rounded, color: _red, size: 22),
+            SizedBox(width: 10),
+            Text('Konumu Sil',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          ],
+        ),
+        content: const Text(
+          'Bu konumu silmek istediğine emin misin?\n\n'
+          'Paylaşımların korunur ama konum adı, fotoğrafı ve '
+          'koordinatları gizlenir. Bu işlem geri alınamaz.',
+          style: TextStyle(fontSize: 13, height: 1.55),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Vazgeç', style: TextStyle(color: _textMuted)),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _doSoftDelete(messenger); // ← messenger geç
+            },
+            child: const Text(
+              'Evet, Sil',
+              style: TextStyle(color: _red, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _doSoftDelete(ScaffoldMessengerState messenger) async {
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                  color: Colors.white, strokeWidth: 2),
+            ),
+            SizedBox(width: 12),
+            Text('Konum siliniyor...'),
+          ],
+        ),
+        duration: Duration(seconds: 10),
+      ),
+    );
+
+    final ok = await ApiProvider().softDeleteCoord(
+      coordId: coordId,
+      cityId: cityId,
+    );
+
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? '✅ Konum silindi. Paylaşımların korunuyor.'
+              : '❌ Bir hata oluştu, tekrar dene.',
+        ),
+        backgroundColor: ok ? _teal : _red,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  // ── Rapor Dialog ───────────────────────────────────────────────────────────
+
   void _showReportDialog(BuildContext context) {
     String? _selectedReason;
 
@@ -305,6 +353,7 @@ class SliderMenuSheet extends StatelessWidget {
       'inappropriate': 'Uygunsuz içerik',
       'duplicate': 'Mükerrer / tekrar konum',
       'spam': 'Spam',
+      'child_abuse': 'Çocuk istismarı / CSAE',
       'other': 'Diğer',
     };
 
@@ -474,9 +523,15 @@ class _CoordInfoFormState extends State<_CoordInfoForm> {
       _snack('En fazla 10 fotoğraf ekleyebilirsiniz');
       return;
     }
-    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (picked != null && mounted) {
-      setState(() => _photos.add(File(picked.path)));
+    final picked = await ImagePicker().pickMultiImage();
+    if (picked.isEmpty || !mounted) return;
+
+    final remaining = 10 - _photos.length;
+    final toAdd = picked.take(remaining).map((x) => File(x.path)).toList();
+    setState(() => _photos.addAll(toAdd));
+
+    if (picked.length > remaining) {
+      _snack('En fazla 10 fotoğraf eklenebilir, ${remaining} tanesi eklendi');
     }
   }
 

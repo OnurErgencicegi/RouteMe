@@ -112,26 +112,26 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
           followStatus == 'mutual' ||
           followStatus == 'self';
 
-     if (canView) {
-  if (data['routes'] is List) {
-    routes = List<Map<String, dynamic>>.from(data['routes'] as List);
-  }
-  if (data['recent_activities'] is List) {
-    activities = (data['recent_activities'] as List)
-        .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
-        .toList();
-  }
-  // moments'ı merge et (postImage'lı kayıtlar burada)
-  if (data['moments'] is List) {
-    final existingIds = activities.map((a) => a.id).toSet();
-    final moments = (data['moments'] as List)
-        .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
-        .toList();
-    for (final m in moments) {
-      if (!existingIds.contains(m.id)) activities.add(m);
-    }
-  }
-}
+      if (canView) {
+        if (data['routes'] is List) {
+          routes = List<Map<String, dynamic>>.from(data['routes'] as List);
+        }
+        if (data['recent_activities'] is List) {
+          activities = (data['recent_activities'] as List)
+              .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
+              .toList();
+        }
+        // moments'ı merge et (postImage'lı kayıtlar burada)
+        if (data['moments'] is List) {
+          final existingIds = activities.map((a) => a.id).toSet();
+          final moments = (data['moments'] as List)
+              .map((j) => ActivityModel.fromJson(j as Map<String, dynamic>))
+              .toList();
+          for (final m in moments) {
+            if (!existingIds.contains(m.id)) activities.add(m);
+          }
+        }
+      }
 
       if (data['visited_country_ids'] is List) {
         countryIds = (data['visited_country_ids'] as List)
@@ -297,6 +297,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
       'spam': 'Spam / İstenmeyen içerik',
       'harassment': 'Taciz veya zorbalık',
       'inappropriate_content': 'Uygunsuz içerik',
+      'child_abuse': 'Çocuk istismarı / CSAE',
       'fake_account': 'Sahte hesap',
       'other': 'Diğer',
     };
@@ -413,7 +414,6 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
                           isPrivate: _isPrivate,
                           isOwnProfile: false,
                           targetUserId: _targetUserId, // ← ekle
-
                         ),
                         MomentsTab(moments: _activities),
                       ],

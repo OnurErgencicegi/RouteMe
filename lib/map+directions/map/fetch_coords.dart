@@ -1,16 +1,10 @@
 // 📁 lib/map+directions/map/fetch_coords.dart
 //
-// REFACTOR: Embedded-first + dynamic-only fetch
-//
-// ESKİ AKIŞ:
-//   Hive cache → yoksa 14K coord API'den çek (6-87s) → render
-//
-// YENİ AKIŞ:
-//   1. Asset'ten şehir coord'larını oku (~50ms, isolate) → ANINDA render
-//   2. Paralel: user coords (type_71) + visited IDs fetch → merge & re-render
-//   3. Arka plan: count check → mismatch ise Hive'a güncelle
-//
-// Sunucu yükü: ~%95 azalır (14K coord transferi yok)
+// AKIŞ:
+//   1. Asset/Hive → anında render (plain isimler)
+//   2. Paralel: user coords (type_71) + visited IDs → 2. render
+//   3. display_names → claimed coord'lar için viewer'a özel isimler → 3. render
+//   4. Arka plan: count check → mismatch ise Hive güncelle
 
 import 'dart:async';
 import 'dart:convert';
@@ -29,6 +23,14 @@ final apiProvider = ApiProvider();
 final baseUrl = apiProvider.baseUrl;
 
 // ─────────────────────────────────────────────
+// Hive'dan okunan Map'lerde int alanları num
+// olarak gelebilir — güvenli cast yardımcısı
+// ─────────────────────────────────────────────
+
+int? _toInt(dynamic v) => v == null ? null : (v as num).toInt();
+int _toIntOr0(dynamic v) => _toInt(v) ?? 0;
+
+// ─────────────────────────────────────────────
 // Callback tipleri
 // ─────────────────────────────────────────────
 
@@ -44,7 +46,7 @@ typedef OnMarkersFetchedCallback = void Function(
 );
 
 // ─────────────────────────────────────────────
-// HIVE CACHE (güncelleme geldiğinde yazılır)
+// HIVE CACHE
 // ─────────────────────────────────────────────
 
 const _boxName = 'coords_cache';
@@ -74,8 +76,8 @@ Future<void> _saveToHive(
   String categoryKey,
 ) async {
   try {
-    final toSave =
-        coords.where((c) => (c['type_id'] as int? ?? 0) != 71).toList();
+    // ✅ Hive'a yazmadan önce type_id güvenli cast
+    final toSave = coords.where((c) => _toIntOr0(c['type_id']) != 71).toList();
     final box = await Hive.openBox(_boxName);
     await box.put('city_$cityId', toSave);
     await box.put('city_${cityId}_catkey', categoryKey);
@@ -192,7 +194,7 @@ List<Map<String, dynamic>> _parseCoords(String body) {
 }
 
 // ─────────────────────────────────────────────
-// USER COORD'LARI (type_id=71 — sunucudan)
+// USER COORD'LARI (type_id=71)
 // ─────────────────────────────────────────────
 
 Future<List<Map<String, dynamic>>> _fetchUserCoords({
@@ -216,6 +218,67 @@ Future<List<Map<String, dynamic>>> _fetchUserCoords({
     debugPrint('❌ _fetchUserCoords: $e');
     return [];
   }
+}
+
+// ─────────────────────────────────────────────
+// DISPLAY NAMES — claimed coord'lar için viewer'a özel isim haritası
+// ─────────────────────────────────────────────
+
+/// Backend'den viewer'a özel coord isim haritasını çeker.
+/// Dönüş: coord_id → display_name
+///   null   → bu coord'u listeden kaldır
+///   "📍"   → görünür ama isimsiz
+///   string → caption override
+///   (listede yok) → gerçek coord adını kullan
+Future<Map<int, String?>> fetchDisplayNames({
+  required int cityId,
+  required Future<String> Function() getToken,
+}) async {
+  try {
+    final token = await getToken();
+    final uri = Uri.parse(
+      '$baseUrl/fetch_coords/display_names?city_id=$cityId',
+    );
+    final response = await http.get(uri, headers: {
+      'Authorization': 'Bearer $token'
+    }).timeout(const Duration(seconds: 15));
+
+    if (response.statusCode != 200) return {};
+
+    final raw =
+        jsonDecode(response.body)['display_names'] as Map<String, dynamic>? ??
+            {};
+    return raw.map((k, v) => MapEntry(int.parse(k), v as String?));
+  } catch (e) {
+    debugPrint('⚠️ fetchDisplayNames: $e');
+    return {};
+  }
+}
+
+/// display_names haritasını coord listesine uygular.
+/// null olan coord'lar listeden çıkar, string olanların name'i override edilir.
+List<Map<String, dynamic>> applyDisplayNames(
+  List<Map<String, dynamic>> coords,
+  Map<int, String?> displayNames,
+) {
+  if (displayNames.isEmpty) return coords;
+
+  final result = <Map<String, dynamic>>[];
+  for (final coord in coords) {
+    // ✅ Hive'dan gelen coord'larda id, num olarak okunabilir
+    final coordId = _toInt(coord['id']);
+
+    if (coordId == null || !displayNames.containsKey(coordId)) {
+      result.add(coord);
+      continue;
+    }
+
+    final override = displayNames[coordId];
+    if (override == null) continue; // haritadan kaldır
+
+    result.add({...coord, 'name': override}); // isim override
+  }
+  return result;
 }
 
 // ─────────────────────────────────────────────
@@ -258,12 +321,6 @@ Future<List<Map<String, dynamic>>> _fetchAllPages({
 
 // ─────────────────────────────────────────────
 // ARKA PLAN COUNT CHECK
-// Backend: GET /fetch_coords/version?city_id=X
-// Dönüş:  {"city_id": 34, "count": 14312}
-//
-// Lokal count (Hive veya Asset) != sunucu count
-//   → arka planda full fetch → Hive'a yaz
-//   → bir sonraki açılışta Hive'dan yüklenir
 // ─────────────────────────────────────────────
 
 Future<void> _backgroundVersionCheck({
@@ -280,10 +337,8 @@ Future<void> _backgroundVersionCheck({
 
     if (resp.statusCode != 200) return;
     final serverCount = (jsonDecode(resp.body)['count'] as num?)?.toInt() ?? 0;
-
     if (serverCount <= 0) return;
 
-    // Lokal count: önce Hive, sonra Asset
     final hiveCoords = await _loadFromHive(cityId);
     final localCount = (hiveCoords != null && hiveCoords.isNotEmpty)
         ? hiveCoords.length
@@ -336,34 +391,45 @@ Future<void> fetchCoords({
   if (isPinsLoaded) return;
 
   try {
-    // ── 1. In-memory cache (aynı oturumda tekrar açılış) ────
+    // ── 1. In-memory cache (aynı oturumda tekrar açılış) ────────────────────
     if (cachedCityIds.contains(cityId) &&
         cityCoordsCache.containsKey(cityId) &&
         cityCoordsCache[cityId]!.isNotEmpty) {
       debugPrint('📦 In-memory cache\'den yükleniyor');
-      final userCoords =
-          await _fetchUserCoords(cityId: cityId, getToken: getToken);
-      final visitedIds =
-          await _safeVisitedIds(cityId: cityId, getToken: getToken);
-      final cached = cityCoordsCache[cityId]!;
-      final merged = [...cached, ...userCoords];
-      cityCoordsCache[cityId] = merged;
-      onMarkersFetched(createMarkers(merged, visitedIds), merged, visitedIds);
+
+      // type_id=71'leri cached'den temizle → taze fetch + display_names ile yenile
+      final officialOnly = cityCoordsCache[cityId]!
+          .where((c) => _toIntOr0(c['type_id']) != 71)
+          .toList();
+
+      final results = await Future.wait([
+        _fetchUserCoords(cityId: cityId, getToken: getToken),
+        _safeVisitedIds(cityId: cityId, getToken: getToken),
+        fetchDisplayNames(cityId: cityId, getToken: getToken),
+      ]);
+
+      final userCoords = results[0] as List<Map<String, dynamic>>;
+      final visitedIds = results[1] as Set<int>;
+      final displayNames = results[2] as Map<int, String?>;
+
+      final merged = [...officialOnly, ...userCoords];
+      final mergedWithNames = applyDisplayNames(merged, displayNames);
+      cityCoordsCache[cityId] = mergedWithNames;
+
+      onMarkersFetched(createMarkers(mergedWithNames, visitedIds),
+          mergedWithNames, visitedIds);
       return;
     }
 
-    // ── 2. EMBEDDED ASSET + HIVE ────────────────────────────
+    // ── 2. EMBEDDED ASSET + HIVE ─────────────────────────────────────────────
     List<Map<String, dynamic>> officialCoords = [];
     String source = '';
 
-    // Önce Hive'a bak (arka plan güncelleme yazmış olabilir)
     final hiveCoords = await _loadFromHive(cityId);
     if (hiveCoords != null && hiveCoords.isNotEmpty) {
       officialCoords = hiveCoords;
       source = 'Hive';
-    }
-    // Sonra asset'e bak
-    else {
+    } else {
       officialCoords = await EmbeddedCoords.load(cityId);
       source = 'Asset';
     }
@@ -371,49 +437,53 @@ Future<void> fetchCoords({
     if (officialCoords.isNotEmpty) {
       debugPrint('⚡ $source: ${officialCoords.length} coord → anında render');
 
-      // Kategori filtresi
+      // ✅ Kategori filtresi — Hive'dan gelen type_id num olabilir
       final selectedCategoryIds = await getSelectedCategoryIds();
       final selectedSet = selectedCategoryIds.toSet();
       final filtered = selectedCategoryIds.isEmpty
           ? officialCoords
           : officialCoords
-              .where((c) => selectedSet.contains(c['type_id'] as int? ?? 0))
+              .where((c) => selectedSet.contains(_toIntOr0(c['type_id'])))
               .toList();
 
-      // ─── İLK RENDER — pin'ler anında çıkar (~50-80ms) ────
+      // ─── 1. RENDER: pin'ler anında çıkar (~50-80ms) ──────────────────────
       onMarkersFetched(
         createMarkers(filtered, const {}),
         filtered,
         const {},
       );
 
-      // ─── Paralel: user coords + visited IDs ──────────────
+      // ─── Paralel: user coords + visited IDs + display names ──────────────
       final results = await Future.wait([
         _fetchUserCoords(cityId: cityId, getToken: getToken),
         _safeVisitedIds(cityId: cityId, getToken: getToken),
+        fetchDisplayNames(cityId: cityId, getToken: getToken),
       ]);
 
       final userCoords = results[0] as List<Map<String, dynamic>>;
       final visitedIds = results[1] as Set<int>;
+      final displayNames = results[2] as Map<int, String?>;
 
-      // ─── İKİNCİ RENDER — visited + user coords eklenir ───
+      // ─── 2. RENDER: display names + visited + user coords ────────────────
       final merged = [...filtered, ...userCoords];
-      cityCoordsCache[cityId] = merged;
+      final mergedWithNames = applyDisplayNames(merged, displayNames);
+
+      cityCoordsCache[cityId] = mergedWithNames;
       cachedCityIds.add(cityId);
 
       onMarkersFetched(
-        createMarkers(merged, visitedIds),
-        merged,
+        createMarkers(mergedWithNames, visitedIds),
+        mergedWithNames,
         visitedIds,
       );
 
-      // ─── Arka plan: count check ──────────────────────────
+      // ─── Arka plan: count check ──────────────────────────────────────────
       _backgroundVersionCheck(cityId: cityId, getToken: getToken);
 
       return;
     }
 
-    // ── 3. FALLBACK: asset yok → sunucudan çek ─────────────
+    // ── 3. FALLBACK: asset yok → sunucudan çek ───────────────────────────────
     debugPrint('⚠️ Embedded veri yok: city=$cityId → network fetch');
     await _fallbackNetworkFetch(
       cityId: cityId,
@@ -449,26 +519,34 @@ Future<void> _fallbackNetworkFetch({
   final categoryParam = selectedCategoryIds.join(',');
   final token = await getToken();
 
-  final visitedIds = await _safeVisitedIds(cityId: cityId, getToken: getToken);
-  final userCoords = await _fetchUserCoords(cityId: cityId, getToken: getToken);
+  final results = await Future.wait([
+    _safeVisitedIds(cityId: cityId, getToken: getToken),
+    _fetchUserCoords(cityId: cityId, getToken: getToken),
+    fetchDisplayNames(cityId: cityId, getToken: getToken),
+    _fetchAllPages(
+      token: token,
+      cityId: cityId,
+      categoryParam: categoryParam,
+      limit: limit,
+    ),
+  ]);
 
-  final officialCoords = await _fetchAllPages(
-    token: token,
-    cityId: cityId,
-    categoryParam: categoryParam,
-    limit: limit,
-  );
+  final visitedIds = results[0] as Set<int>;
+  final userCoords = results[1] as List<Map<String, dynamic>>;
+  final displayNames = results[2] as Map<int, String?>;
+  final officialCoords = results[3] as List<Map<String, dynamic>>;
 
   final locations = [...officialCoords, ...userCoords];
 
   if (locations.isNotEmpty) {
-    cityCoordsCache[cityId] = locations;
+    final locationsWithNames = applyDisplayNames(locations, displayNames);
+    cityCoordsCache[cityId] = locationsWithNames;
     cachedCityIds.add(cityId);
     await _saveToHive(
         cityId, officialCoords, _buildCategoryKey(selectedCategoryIds));
     onMarkersFetched(
-      createMarkers(locations, visitedIds),
-      locations,
+      createMarkers(locationsWithNames, visitedIds),
+      locationsWithNames,
       visitedIds,
     );
   } else {
@@ -487,15 +565,15 @@ Future<List<Map<String, dynamic>>> fetchCoordsByTypeIds({
 }) async {
   if (typeIds.isEmpty) return [];
 
-  // Önce Hive/Asset'ten bak
   final hiveCoords = await _loadFromHive(cityId);
   final allLocal = (hiveCoords != null && hiveCoords.isNotEmpty)
       ? hiveCoords
       : await EmbeddedCoords.load(cityId);
 
   if (allLocal.isNotEmpty) {
+    // ✅ Hive'dan gelen type_id num olabilir
     final filtered = allLocal
-        .where((c) => typeIds.contains(c['type_id'] as int? ?? 0))
+        .where((c) => typeIds.contains(_toIntOr0(c['type_id'])))
         .toList();
 
     if (filtered.isNotEmpty) {
@@ -504,7 +582,6 @@ Future<List<Map<String, dynamic>>> fetchCoordsByTypeIds({
     }
   }
 
-  // Lokalde yoksa sunucudan çek
   debugPrint('📡 Network category fetch: types=$typeIds');
   final token = await getToken();
   return _fetchAllPages(
@@ -515,7 +592,7 @@ Future<List<Map<String, dynamic>>> fetchCoordsByTypeIds({
 }
 
 // ─────────────────────────────────────────────
-// PEOPLE MODU (sunucudan — değişmedi)
+// PEOPLE MODU
 // ─────────────────────────────────────────────
 
 Future<void> fetchPeopleCoords({

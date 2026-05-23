@@ -45,11 +45,7 @@ class ActivitiesTab extends StatefulWidget {
   final bool isPrivate;
   final String checkinVisibility;
   final String wishlistVisibility;
-  final String? targetUserId; // ← ekle
-
-  /// Kendi profilimizde true, başkasının profilinde false.
-  /// false olduğunda görünürlük chip'i gizlenir ve
-  /// tab/başlık metinleri "Visited Places" / "Want to Visit" olur.
+  final String? targetUserId;
   final bool isOwnProfile;
 
   const ActivitiesTab({
@@ -61,7 +57,7 @@ class ActivitiesTab extends StatefulWidget {
     this.checkinVisibility = 'only_me',
     this.wishlistVisibility = 'only_me',
     this.isOwnProfile = true,
-    this.targetUserId, // ← ekle
+    this.targetUserId,
   });
 
   @override
@@ -92,9 +88,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   WishlistItemModel? _selectedWishlistItem;
   bool _isSliderOpen = false;
 
+  // ── Root-overlay entry — tab bar'ın üstünde görünür ──────────────────────
   OverlayEntry? _sliderOverlayEntry;
 
-  // Visibility state — sadece kendi profilinde kullanılır
   late String _checkinVisibility;
   late String _wishlistVisibility;
   bool _isUpdatingVisibility = false;
@@ -203,7 +199,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
-  // ── Visibility helpers (sadece kendi profili) ─────────────────────────────
+  // ── Visibility helpers ────────────────────────────────────────────────────
 
   static String _visibilityLabel(String v) => switch (v) {
         'only_me' => 'Sadece Ben',
@@ -409,10 +405,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     );
   }
 
-  // ── Overlay slider ────────────────────────────────────────────────────────
+  // ── ROOT Overlay — tab bar dahil her şeyin üstünde görünür ───────────────
 
   void _showSliderOverlay() {
     _removeSliderOverlay();
+
     final sliderCoordId =
         _selectedActivity?.coordId ?? _selectedWishlistItem?.coordId ?? 0;
     final sliderTitle =
@@ -420,21 +417,32 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     final sliderImageUrl = _selectedActivity?.placeImageUrl ??
         _selectedWishlistItem?.imageUrl ??
         '';
+    final sliderCreatedBy = _selectedActivity?.coordCreatedBy;
+    final sliderCityId =
+        _selectedActivity?.cityId ?? _selectedWishlistItem?.cityId ?? 34;
+
     if (sliderCoordId <= 0) return;
+
     _sliderOverlayEntry = OverlayEntry(
-      builder: (context) => SliderWidget(
+      builder: (ctx) => SliderWidget(
         isOpen: true,
         coordId: sliderCoordId,
         title: sliderTitle,
         imageUrl: sliderImageUrl,
+        createdBy: sliderCreatedBy,
+        cityId: sliderCityId,
         onClose: _closeSlider,
       ),
     );
+
+    // ✅ rootOverlay: true → root Navigator overlay'ine gider.
+    //    SliverPersistentHeader (teal tab bar) dahil her şeyin üstünde boyar.
     Overlay.of(context, rootOverlay: true).insert(_sliderOverlayEntry!);
   }
 
   void _removeSliderOverlay() {
     _sliderOverlayEntry?.remove();
+    _sliderOverlayEntry?.dispose();
     _sliderOverlayEntry = null;
   }
 
@@ -595,7 +603,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     final lngSpan = maxLng - minLng;
     final maxSpan = latSpan > lngSpan ? latSpan : lngSpan;
 
-    // span'a göre zoom seviyesi belirle
     double zoom;
     if (maxSpan > 20) {
       zoom = 3;
@@ -656,9 +663,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   void _groupActivities() {
     final temp = <String, Map<String, List<ActivityModel>>>{};
     for (final a in widget.activities) {
-      final country =
-          _countryIdToNameMap[a.countryId ?? 0] ?? 'Unknown Country';
-      final city = _cityIdToNameMap[a.cityId ?? 0] ?? 'Unknown City';
+      final country = _countryIdToNameMap[a.countryId ?? 0];
+      final city = _cityIdToNameMap[a.cityId ?? 0];
+      if (country == null || city == null) continue;
       temp.putIfAbsent(country, () => {});
       temp[country]!.putIfAbsent(city, () => []);
       temp[country]![city]!.add(a);
@@ -678,6 +685,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   @override
   Widget build(BuildContext context) {
+    // ✅ Artık lokal Overlay wrapper YOK.
+    //    Slider doğrudan root overlay'e gidiyor (_showSliderOverlay içinde
+    //    Overlay.of(context, rootOverlay: true) kullanılıyor).
+    return _buildContent(context);
+  }
+
+  Widget _buildContent(BuildContext context) {
     final screenHeight = MediaQuery.of(context).size.height;
     final panelMaxHeight = screenHeight - kToolbarHeight;
 
@@ -748,8 +762,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   }
 
   Widget _panelContent() {
-    // Başlık metinleri: kendi profilinde "MY PLACES / Visited",
-    // başkasının profilinde "THEIR PLACES / Places"
     final headerLabel = widget.isOwnProfile ? 'MY PLACES' : ' PLACES';
     final headerTitle = widget.isOwnProfile ? 'Visited' : 'Places';
 
@@ -854,7 +866,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
           ),
         ),
 
-        // ── Visibility satırı — sadece kendi profilinde göster ────────────────
+        // ── Visibility satırı ─────────────────────────────────────────────────
         if (widget.isOwnProfile)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
@@ -947,6 +959,32 @@ class _ActivitiesTabState extends State<ActivitiesTab>
           _panelController.close();
           _mapController.move(LatLng(a.latitude!, a.longitude!), 16);
           _openSliderForActivity(a);
+        },
+        onPlaceDeleted: (a) async {
+          // ← YENİ
+          try {
+            final ok = await ApiProvider().deleteActivity(activityId: a.id);
+            if (!ok || !mounted) return;
+            setState(() {
+              for (final cities in _groupedActivities.values) {
+                for (final list in cities.values) {
+                  list.remove(a);
+                }
+              }
+              // Boş şehir/ülke temizle
+              _groupedActivities.removeWhere((_, cities) {
+                cities.removeWhere((_, list) => list.isEmpty);
+                return cities.isEmpty;
+              });
+            });
+            await _rebuildVisitedMarkers();
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Silinemedi: $e')),
+              );
+            }
+          }
         },
       );
     });
@@ -1408,6 +1446,8 @@ class _EmptyState extends StatelessWidget {
 class _CountrySection extends StatefulWidget {
   final String countryName;
   final int? countryId;
+  final void Function(ActivityModel) onPlaceDeleted; // ← YENİ
+
   final Color accent;
   final Map<String, List<ActivityModel>> cities;
   final String Function(String) formatDate;
@@ -1420,6 +1460,7 @@ class _CountrySection extends StatefulWidget {
     required this.cities,
     required this.formatDate,
     required this.onPlaceTap,
+    required this.onPlaceDeleted,
   });
 
   @override
@@ -1530,6 +1571,7 @@ class _CountrySectionState extends State<_CountrySection> {
                       accent: widget.accent,
                       formatDate: widget.formatDate,
                       onPlaceTap: widget.onPlaceTap,
+                      onPlaceDeleted: widget.onPlaceDeleted,
                     );
                   }).toList(),
                 ),
@@ -1552,12 +1594,14 @@ class _CountrySectionState extends State<_CountrySection> {
 class _CityGroup extends StatefulWidget {
   final String cityName;
   final List<ActivityModel> places;
+  final void Function(ActivityModel) onPlaceDeleted;
   final Color accent;
   final String Function(String) formatDate;
   final void Function(ActivityModel) onPlaceTap;
 
   const _CityGroup({
     required this.cityName,
+    required this.onPlaceDeleted,
     required this.places,
     required this.accent,
     required this.formatDate,
@@ -1571,6 +1615,7 @@ class _CityGroup extends StatefulWidget {
 class _CityGroupState extends State<_CityGroup> {
   bool _expanded = true;
 
+  @override
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -1614,11 +1659,66 @@ class _CityGroupState extends State<_CityGroup> {
           ),
         ),
         if (_expanded)
-          ...widget.places.map((a) => _PlaceRow(
-                activity: a,
-                accent: widget.accent,
-                date: widget.formatDate(a.createdAt),
-                onTap: () => widget.onPlaceTap(a),
+          ...widget.places.map((a) => Dismissible(
+                key: Key('place_${a.id}'),
+                direction: DismissDirection.endToStart,
+                confirmDismiss: (_) async {
+                  return await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                          title: const Text('Paylaşımı sil',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 16)),
+                          content: const Text(
+                              'Bu paylaşım, beğenileri ve yorumlarıyla birlikte kalıcı olarak silinecek.'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Vazgeç'),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              style: TextButton.styleFrom(
+                                  foregroundColor: Colors.red),
+                              child: const Text('Sil',
+                                  style:
+                                      TextStyle(fontWeight: FontWeight.w700)),
+                            ),
+                          ],
+                        ),
+                      ) ??
+                      false;
+                },
+                onDismissed: (_) => widget.onPlaceDeleted(a),
+                background: Container(
+                  margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade400,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 20),
+                  child: const Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.delete_rounded, color: Colors.white, size: 24),
+                      SizedBox(height: 4),
+                      Text('Sil',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                ),
+                child: _PlaceRow(
+                  activity: a,
+                  accent: widget.accent,
+                  date: widget.formatDate(a.createdAt),
+                  onTap: () => widget.onPlaceTap(a),
+                ),
               )),
       ],
     );
