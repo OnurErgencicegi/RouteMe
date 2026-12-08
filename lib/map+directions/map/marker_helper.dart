@@ -1,11 +1,7 @@
 // 📁 lib/map+directions/map/marker_helper.dart
 //
 // OPTİMİZASYON:
-//   - _markerCache: aynı coord+status+tier+typeId → aynı Marker nesnesi döner
-//   - MicroMarkerPainter kendi widget cache'ini yönetir, burada _widgetCache yok
-//   - setStateCallback tap'ten kaldırıldı — double rebuild önlendi
-//   - bounds viewport culling aktif edildi
-//   - debugPrint'ler assert() ile guard'landı (release build'de çalışmaz)
+//   - debugPrint çağrıları assert() ile guard'landı (release build'de çalışmaz)
 
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart' show Marker, LatLngBounds;
@@ -18,8 +14,6 @@ import 'package:routeappyeni/social/funciton/activity_model.dart';
 
 typedef OnMarkerTap = void Function(Map<String, dynamic> location);
 typedef SetStateCallback = void Function(void Function());
-
-// ── Tier sıralama & boyut ───────────────────────────────────────────────────
 
 int _tierOrder(MarkerTier t) {
   switch (t) {
@@ -47,31 +41,12 @@ double _canvasSize(MarkerTier t) {
   }
 }
 
-// ── MarkerHelper ────────────────────────────────────────────────────────────
-
 class MarkerHelper {
-  // Marker object cache:
-  // Key: "$coordId-${status.index}-${tier.index}-$typeId"
-  // Aynı key → aynı Marker referansı döner.
-  // Flutter diff engine bunu "değişmedi" olarak görür, layout/paint tetiklemez.
-  static final Map<String, Marker> _markerCache = {};
-
-  /// Cache'i tamamen temizler.
-  /// _clearCache() veya şehir değişiminde çağrılmalı.
-  /// MicroMarkerPainter widget cache'ini de birlikte sıfırlar.
-  static void clearCache() {
-    _markerCache.clear();
-    MicroMarkerPainter.clearCache();
-  }
-
-  // ── Ana marker oluşturucu ───────────────────────────────────────────────
-
   static List<Marker> createMarkers(
     List<Map<String, dynamic>> locations,
     List<Map<String, dynamic>> cachedLocations,
     OnMarkerTap onMarkerTap,
-    SetStateCallback
-        setStateCallback, // artık tap'te kullanılmıyor, imza korundu
+    SetStateCallback setStateCallback,
     Set<int> visitedIds, {
     Set<int> wishlistIds = const {},
     double zoom = 14.0,
@@ -97,11 +72,10 @@ class MarkerHelper {
       final double? lng = _parseDouble(loc['longitude']);
       if (lat == null || lng == null) continue;
 
-      final LatLng point = LatLng(lat, lng);
-
-      // ── Viewport culling ──────────────────────────────────────────────
-      // bounds geçilmişse ekran dışı koordinatlar hiç işlenmez.
-      if (bounds != null && !bounds.contains(point)) continue;
+      if (bounds != null) {
+        final pt = LatLng(lat, lng);
+        if (!bounds.contains(pt)) continue;
+      }
 
       final int coordId = _parseInt(loc['id']);
       final bool mustSee = loc['must_see'] == true;
@@ -129,23 +103,10 @@ class MarkerHelper {
         forceVisible: forceVisible,
       );
 
-      // importance_scorer visible:false döndürdüğünde atla
       if (!decision.visible) continue;
 
       final double size = _canvasSize(decision.tier);
 
-      // ── Marker object cache ─────────────────────────────────────────
-      // Aynı coord, aynı görsel durum → cache'ten döner, yeni nesne yaratılmaz.
-      final String cacheKey =
-          '$coordId-${status.index}-${decision.tier.index}-$typeId';
-
-      final Marker? cached = _markerCache[cacheKey];
-      if (cached != null) {
-        results.add((marker: cached, tier: decision.tier));
-        continue;
-      }
-
-      // ── Widget: MicroMarkerPainter kendi cache'ini halleder ─────────
       final Widget markerWidget = MicroMarkerPainter.get(
         status,
         decision.tier,
@@ -153,12 +114,8 @@ class MarkerHelper {
         score: score,
       );
 
-      // ── Tap: setStateCallback KALDIRILDI ────────────────────────────
-      // Önceden: setStateCallback(() => onMarkerTap(loc))  → 2x rebuild
-      // Şimdi:   onMarkerTap(loc)                          → 1x rebuild
-      // _handleMarkerTap zaten kendi setState'ini içeriyor.
       final marker = Marker(
-        point: point,
+        point: LatLng(lat, lng),
         width: size,
         height: size,
         alignment: Alignment.center,
@@ -172,17 +129,15 @@ class MarkerHelper {
               );
               return true;
             }());
-            onMarkerTap(loc);
+            setStateCallback(() => onMarkerTap(loc));
           },
           child: markerWidget,
         ),
       );
 
-      _markerCache[cacheKey] = marker;
       results.add((marker: marker, tier: decision.tier));
     }
 
-    // Tier sıralaması: micro en altta, hero en üstte render edilir
     results.sort((a, b) => _tierOrder(a.tier).compareTo(_tierOrder(b.tier)));
 
     final markers = results.map((r) => r.marker).toList();
@@ -190,8 +145,7 @@ class MarkerHelper {
     assert(() {
       debugPrint(
         '✅ createMarkers: ${markers.length}/${usedLocations.length} '
-        '(zoom=$zoom | people=$isPeopleMode | '
-        'culled=${bounds != null} | forceVisible=$forceVisible)',
+        '(zoom=$zoom | people=$isPeopleMode | culled=${bounds != null} | forceVisible=$forceVisible)',
       );
       return true;
     }());
@@ -199,8 +153,7 @@ class MarkerHelper {
     return markers;
   }
 
-  // ── Activity marker'ları ──────────────────────────────────────────────────
-
+  // ── Activity marker'ları ───────────────────────────────────────────────────
   static List<Marker> createMarkersFromActivities(
     List<ActivityModel> activities,
     SetStateCallback setStateCallback, {
@@ -231,13 +184,10 @@ class MarkerHelper {
       wishlistIds: wishlistIds,
       zoom: 15.5,
       isPeopleMode: true,
-      // Activity marker'ları viewport dışına çıksa da görünür kalsın
-      bounds: null,
     );
   }
 
-  // ── Type helpers ───────────────────────────────────────────────────────────
-
+  // ── Type helpers ──────────────────────────────────────────────────────────
   static double? _parseDouble(dynamic v) {
     if (v == null) return null;
     if (v is double) return v;
