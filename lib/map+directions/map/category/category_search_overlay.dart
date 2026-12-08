@@ -436,13 +436,17 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
                 size: 16,
               ),
               const SizedBox(width: 7),
-              Text(
-                'Kategori Seç',
-                style: TextStyle(
-                  color: _isOverlayVisible ? _teal : _textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -0.2,
+              Flexible(
+                child: Text(
+                  'Kategori Seç',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: _isOverlayVisible ? _teal : _textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                  ),
                 ),
               ),
               const SizedBox(width: 5),

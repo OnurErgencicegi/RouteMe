@@ -503,22 +503,22 @@ class _SliderWidgetState extends State<SliderWidget> {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 10),
-                  Row(
+                  // Wrap: dar ekranda (360 dp) üç hap tek satıra sığmayınca
+                  // taşmak yerine alt satıra geçer.
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (!_isLoading && _activities.isNotEmpty)
                         _HeaderBadge(
                           icon: Icons.photo_camera_rounded,
                           label: '${_activities.length} paylaşım',
                         ),
-                      if (!_isLoading &&
-                          _activities.isNotEmpty &&
-                          widget.onShareActivity != null)
-                        const SizedBox(width: 8),
                       if (widget.onShareActivity != null)
                         _ShareButton(
                           onTap: () async => await widget.onShareActivity!(),
                         ),
-                      const SizedBox(width: 8),
                       _WishlistButton(
                         isWishlisted: _isWishlisted,
                         isLoading: _isWishlistLoading,
@@ -624,7 +624,7 @@ class _SliderWidgetState extends State<SliderWidget> {
                 controller: _scrollController,
                 padding: EdgeInsets.only(
                   top: hasInfo ? 0 : 12,
-                  bottom: 12,
+                  bottom: 12 + MediaQuery.paddingOf(context).bottom,
                 ),
                 itemCount: sorted.length +
                     bannerOffset +
@@ -1849,8 +1849,11 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
 
   Widget _buildCardSlider() {
     final cards = _activeCards;
+    // Büyük yazı tipi ayarında içerik 230 px'e sığmıyordu.
+    final double height =
+        MediaQuery.textScalerOf(context).scale(230).clamp(230.0, 320.0);
     return SizedBox(
-      height: 230,
+      height: height,
       child: PageView.builder(
         controller: _cardPageCtrl,
         itemCount: cards.length,

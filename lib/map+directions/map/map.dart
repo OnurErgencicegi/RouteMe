@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:permission_handler/permission_handler.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/city_detection_service.dart';
@@ -31,6 +30,8 @@ import 'package:routeappyeni/map+directions/map/city_seach_bar.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import '../slider.dart';
+import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
+import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFFEAF7F5);
@@ -135,8 +136,6 @@ class _MapScreenState extends State<MapScreen>
   bool _wishlistLoading = false;
 
   bool _isFetchingCoords = false;
-
-  String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
 
   Set<int> get _userCoordIds => _rangeLocations
       .where((l) => (l['type_id'] as int? ?? 0) == 71)
@@ -499,8 +498,14 @@ class _MapScreenState extends State<MapScreen>
     }
     if (widget.routeId != null) {
       setState(() => _isLoading = true);
-      await _loadWishlistIds();
-      await Future.wait([CustomMarkers.loadIcons(), _loadRoute()]);
+      // Wishlist yalnızca pinlerdeki kalp işareti için: en fazla 2 sn beklenir,
+      // rota açılışı onu beklemez (eskiden önce o tamamlanıyordu, 15 sn'ye kadar).
+      await Future.wait([
+        _loadWishlistIds()
+            .timeout(const Duration(seconds: 2), onTimeout: () {}),
+        CustomMarkers.loadIcons(),
+      ]);
+      await _loadRoute();
       _checkLocationPermissionSilent();
       return;
     }
@@ -1080,6 +1085,12 @@ class _MapScreenState extends State<MapScreen>
   // ── Konumuma git ────────────────────────────────────────────────────────────
 
   Future<void> _goToMyLocation() async {
+    // Haritadaki konum noktası zaten biliniyorsa beklemeden oraya git,
+    // ardından taze konumla düzelt.
+    final known = CurrentLocationLayer.lastPosition;
+    if (known != null && _mapReady) {
+      _mapController.move(LatLng(known.latitude, known.longitude), 15);
+    }
     try {
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.high,
@@ -1128,6 +1139,7 @@ class _MapScreenState extends State<MapScreen>
               initialZoom: _initialZoom,
               minZoom: 4,
               maxZoom: 18,
+              backgroundColor: kMapBackgroundColor,
               onTap: (_, __) {
                 if (_isSliderVisible)
                   setState(() {
@@ -1157,13 +1169,7 @@ class _MapScreenState extends State<MapScreen>
               },
             ),
             children: [
-              TileLayer(
-                urlTemplate:
-                    'https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png'
-                    '?key={apiKey}&tileSize=256',
-                additionalOptions: {'apiKey': _tomtomKey},
-                userAgentPackageName: 'com.yourcompany.routeapp',
-              ),
+              const RouteMeTileLayer(),
               if (_polylines.isNotEmpty)
                 RepaintBoundary(child: PolylineLayer(polylines: _polylines)),
               if (!_isRouteVisible && _markers.isNotEmpty)
@@ -1176,6 +1182,7 @@ class _MapScreenState extends State<MapScreen>
               if (_isRouteVisible && _routeMarkers.isNotEmpty)
                 RepaintBoundary(
                     child: MarkerLayer(markers: _routeMarkers, rotate: false)),
+              const CurrentLocationLayer(),
             ],
           ),
         ),

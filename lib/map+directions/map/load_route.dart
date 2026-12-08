@@ -16,8 +16,7 @@ import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/route_polylines.dart';
 import 'package:routeappyeni/map+directions/map/marker_helper.dart';
-
-const _teal = Color(0xFF2BAE9A);
+import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 
 Future<void> loadRoute({
   required int routeId,
@@ -59,20 +58,13 @@ Future<void> loadRoute({
     // TomTomCityResolver tekrar çağrılmıyor — gereksiz HTTP + GPS yükü ortadan kalktı.
     final int? gpsCityId = globalCityId;
 
-    Future<Position?> positionFuture = locationAllowed
-        ? Geolocator.getCurrentPosition(
-            desiredAccuracy: LocationAccuracy.high,
-          ).timeout(const Duration(seconds: 6)).catchError((e) {
-            debugPrint('⚠️ loadRoute: GPS pozisyonu alınamadı → $e');
-            return Future<Position?>.value(null);
-          })
-        : Future.value(null);
+    final Future<Position?> positionFuture =
+        locationAllowed ? _quickPosition() : Future<Position?>.value(null);
 
-    Future<http.Response> apiFuture = () async {
-      final String token = await apiProvider.getToken();
-      final Uri uri = apiProvider.getPlayRouteUri(routeId: routeId);
-      return http.get(uri, headers: {'Authorization': 'Bearer $token'});
-    }();
+    // Ortak istemci: bağlantı yeniden kullanılır, zaman aşımı ve token
+    // yenileme var (eskiden zaman aşımı olmayan tek seferlik http.get idi).
+    final Future<http.Response> apiFuture = apiProvider
+        .authorizedGet(apiProvider.getPlayRouteUri(routeId: routeId));
 
     // GPS ve API aynı anda çalışır, ikisi de bitince devam edilir
     final results = await Future.wait([positionFuture, apiFuture]);
@@ -176,8 +168,8 @@ Future<void> loadRoute({
     } else if (hasCachedWalk && hasCachedCar) {
       final userToFirst = [routeCoordinates[0], routeCoordinates[1]];
       final polyResults = await Future.wait([
-        RoutePolylines.createPolylines(userToFirst, 'walking'),
-        RoutePolylines.createPolylines(userToFirst, 'driving'),
+        _quickPolylines(userToFirst, 'walking'),
+        _quickPolylines(userToFirst, 'driving'),
         _decodePolylines(cachedWalk!, 'walking'),
         _decodePolylines(cachedCar!, 'driving'),
       ]);
@@ -208,23 +200,9 @@ Future<void> loadRoute({
       forceVisible: true,
     );
 
-    final List<Marker> currentLocationMarkers = normalizedCoords
-        .where((c) => c['is_current_location'] == true)
-        .map((c) => Marker(
-              point: LatLng(
-                (c['latitude'] as num).toDouble(),
-                (c['longitude'] as num).toDouble(),
-              ),
-              width: 88,
-              height: 88,
-              alignment: Alignment.center,
-              child: const IgnorePointer(
-                child: _CurrentLocationMarker(),
-              ),
-            ))
-        .toList();
-
-    final allMarkers = [...currentLocationMarkers, ...regularMarkers];
+    // Mevcut konum artık haritanın canlı konum katmanında (CurrentLocationLayer)
+    // gösteriliyor; burada ikinci, sabit bir nokta çizilmiyor.
+    final allMarkers = regularMarkers;
 
     onRouteLoaded(
       routeCoordinates,
@@ -239,115 +217,6 @@ Future<void> loadRoute({
   } catch (e) {
     debugPrint('❌ loadRoute error: $e');
     onError();
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Mevcut Konum Marker
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _CurrentLocationMarker extends StatefulWidget {
-  const _CurrentLocationMarker();
-
-  @override
-  State<_CurrentLocationMarker> createState() => _CurrentLocationMarkerState();
-}
-
-class _CurrentLocationMarkerState extends State<_CurrentLocationMarker>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _pulse;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat(reverse: true);
-    _pulse = Tween<double>(begin: 0.85, end: 1.15).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        AnimatedBuilder(
-          animation: _pulse,
-          builder: (_, __) => Stack(
-            alignment: Alignment.center,
-            children: [
-              Transform.scale(
-                scale: _pulse.value,
-                child: Container(
-                  width: 54,
-                  height: 54,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _teal.withOpacity(0.18),
-                    border:
-                        Border.all(color: _teal.withOpacity(0.35), width: 1.5),
-                  ),
-                ),
-              ),
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _teal,
-                  boxShadow: [
-                    BoxShadow(
-                      color: _teal.withOpacity(0.45),
-                      blurRadius: 10,
-                      spreadRadius: 1,
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.person_pin_circle_rounded,
-                  color: Colors.white,
-                  size: 22,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-          decoration: BoxDecoration(
-            color: _teal,
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: [
-              BoxShadow(
-                color: _teal.withOpacity(0.35),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: const Text(
-            'Sen buradasınız',
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-              letterSpacing: 0.1,
-            ),
-          ),
-        ),
-      ],
-    );
   }
 }
 
@@ -382,3 +251,29 @@ List<Polyline> _mergePolylines(
     ),
   ];
 }
+
+/// Konum: önce son bilinen (anında), yoksa en fazla 4 sn bekleyen taze konum.
+/// Eski kod catchError'da yanlış tür döndürüyordu; GPS zaman aşımına uğrayınca
+/// bütün rota yüklemesi "Rota yüklenirken hata oluştu" ile düşüyordu.
+Future<Position?> _quickPosition() async {
+  try {
+    final Position? known = CurrentLocationLayer.lastPosition ??
+        await Geolocator.getLastKnownPosition();
+    if (known != null) return known;
+    return await Geolocator.getCurrentPosition(
+      desiredAccuracy: LocationAccuracy.high,
+    ).timeout(const Duration(seconds: 4));
+  } catch (e) {
+    debugPrint('⚠️ loadRoute: GPS pozisyonu alınamadı → $e');
+    return null;
+  }
+}
+
+/// Kullanıcıdan ilk durağa kısa parça: TomTom 4 sn içinde dönmezse düz çizgi.
+/// Kayıtlı rota çizgisi hazırken rota bu parça yüzünden bekletilmez.
+Future<List<Polyline>> _quickPolylines(List<LatLng> pts, String mode) =>
+    RoutePolylines.createPolylines(pts, mode).timeout(
+      const Duration(seconds: 4),
+      onTimeout: () =>
+          RoutePolylines.createPolylines(pts, mode, skipTomTom: true),
+    );

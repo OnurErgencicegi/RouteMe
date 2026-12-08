@@ -225,8 +225,9 @@ class MarkerClusterer {
   /// Bu zoom ve üstünde kümeleme yok, tek noktalar gösterilir.
   static const double individualMinZoom = 16.0;
 
-  /// Küme ızgara hücresi (ekran pikseli). Gerçek boyut zoom'a göre 1–2 katı.
-  static const double clusterCellPx = 56.0;
+  /// Kümeleme yarıçapı (ekran pikseli). Küme merkezleri birbirinden en az bu
+  /// kadar uzak olur; balonlar ([ClusterBubble], en fazla 56 px) üst üste binmez.
+  static const double clusterRadiusPx = 64.0;
 
   /// Tek nokta modunda iki pin arasındaki en az mesafe (ekran pikseli).
   static const double individualSpacingPx = 34.0;
@@ -370,38 +371,70 @@ class MarkerClusterer {
   }
 
   /// Tüm noktaların [level] seviyesindeki kümeleri (bir kez hesaplanır).
+  ///
+  /// Mesafeye dayalı kümeleme (Google Maps "NonHierarchicalDistanceBased" gibi):
+  /// noktalar önem sırasıyla gezilir; henüz bir kümeye girmemiş her nokta yeni
+  /// bir küme başlatır ve [clusterRadiusPx] içindeki boştaki komşuları toplar.
+  /// Küme, en önemli üyesinin (gerçek bir yerin) üzerinde durur.
+  /// Eski sabit ızgara yöntemi balonları dama tahtası gibi dizip yan yana
+  /// hücrelerde üst üste bindiriyordu.
   List<ClusterItem> _clustersAt(int level) {
     final int lv = level < 0 ? 0 : level;
     final List<ClusterItem>? cached = _levels[lv];
     if (cached != null) return cached;
 
-    final double cell = clusterCellPx / (_tilePx * math.pow(2.0, lv));
-    final Map<int, _Acc> acc = <int, _Acc>{};
+    final int n = points.length;
+    final double r = clusterRadiusPx / (_tilePx * math.pow(2.0, lv));
+    final double r2 = r * r;
 
-    for (int i = 0; i < points.length; i++) {
-      final int cx = (_x[i] / cell).floor();
-      final int cy = (_y[i] / cell).floor();
-      final int key = cx * _gridMul + cy;
-      final _Acc? a = acc[key];
-      if (a == null) {
-        acc[key] = _Acc(i, _x[i], _y[i], _score[i], _must[i] == 1, _lat[i], _lng[i]);
-      } else {
-        a.add(i, _x[i], _y[i], _score[i], _must[i] == 1, _lat[i], _lng[i]);
-      }
+    final Map<int, List<int>> grid = <int, List<int>>{};
+    for (int i = 0; i < n; i++) {
+      final int key = (_x[i] / r).floor() * _gridMul + (_y[i] / r).floor();
+      (grid[key] ??= <int>[]).add(i);
     }
 
+    // Önemli olan önce; eşitlikte indeks (kararlı sonuç)
+    final List<int> order = List<int>.generate(n, (int i) => i)
+      ..sort((int a, int b) {
+        final int c = _score[b].compareTo(_score[a]);
+        return c != 0 ? c : a.compareTo(b);
+      });
+
+    final Uint8List used = Uint8List(n);
     final List<ClusterItem> out = <ClusterItem>[];
-    for (final _Acc a in acc.values) {
+
+    for (final int s in order) {
+      if (used[s] == 1) continue;
+      used[s] = 1;
+      final double sx = _x[s];
+      final double sy = _y[s];
+      final _Acc a = _Acc(s, sx, sy, _score[s], _must[s] == 1, _lat[s], _lng[s]);
+
+      final int cx = (sx / r).floor();
+      final int cy = (sy / r).floor();
+      for (int dx = -1; dx <= 1; dx++) {
+        for (int dy = -1; dy <= 1; dy++) {
+          final List<int>? near = grid[(cx + dx) * _gridMul + (cy + dy)];
+          if (near == null) continue;
+          for (final int j in near) {
+            if (used[j] == 1) continue;
+            final double ddx = _x[j] - sx;
+            final double ddy = _y[j] - sy;
+            if (ddx * ddx + ddy * ddy > r2) continue;
+            used[j] = 1;
+            a.add(j, _x[j], _y[j], _score[j], _must[j] == 1, _lat[j], _lng[j]);
+          }
+        }
+      }
+
       if (a.count == 1) {
-        out.add(_single(a.bestIndex));
+        out.add(_single(s));
       } else {
-        final double cx = a.sumX / a.count;
-        final double cy = a.sumY / a.count;
         out.add(ClusterItem(
-          lat: _latOf(cy),
-          lng: _lngOf(cx),
-          x: cx,
-          y: cy,
+          lat: _lat[s],
+          lng: _lng[s],
+          x: sx,
+          y: sy,
           count: a.count,
           index: a.bestIndex,
           hasMustSee: a.must,

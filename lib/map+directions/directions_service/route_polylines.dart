@@ -46,7 +46,7 @@ class RoutePolylines {
     );
 
     try {
-      final res = await http.get(uri).timeout(const Duration(seconds: 20));
+      final res = await http.get(uri).timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return fallback;
       final json = jsonDecode(res.body) as Map<String, dynamic>;
       final routes = json['routes'] as List?;

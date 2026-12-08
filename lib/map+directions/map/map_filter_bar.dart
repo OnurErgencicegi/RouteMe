@@ -62,8 +62,11 @@ class MapFilterBarState extends State<MapFilterBar> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        CategorySearchOverlay(
-          onSelectionChanged: _onCategoryChanged, // [DEĞİŞİKLİK]
+        // Flexible: dar ekranda / büyük yazıda düğme daralır, metin "…" ile kısalır
+        Flexible(
+          child: CategorySearchOverlay(
+            onSelectionChanged: _onCategoryChanged, // [DEĞİŞİKLİK]
+          ),
         ),
         const SizedBox(width: 8),
         _TogglePill(

@@ -212,11 +212,12 @@ class MapMarkerEngine {
     }
   }
 
+  /// MarkerClusterer.clusterRadiusPx (64) altında kalır → balonlar üst üste binmez.
   static double _clusterSize(int count) {
-    if (count < 10) return 40;
-    if (count < 100) return 46;
-    if (count < 1000) return 54;
-    return 62;
+    if (count < 10) return 38;
+    if (count < 100) return 44;
+    if (count < 1000) return 50;
+    return 56;
   }
 
   static int _parseInt(dynamic v, {int fallback = 0}) {
@@ -228,7 +229,10 @@ class MapMarkerEngine {
   }
 }
 
-/// Küme balonu: nokta sayısını gösterir; içinde must-see varsa altın çerçeve.
+/// Küme balonu: yumuşak bir hale içinde dolu daire ve nokta sayısı.
+/// Renk sayıyla koyulaşır; içinde must-see yer varsa halenin kenarı altın rengi.
+/// Bulanık gölge (BoxShadow blur) yok: harita kaydırılırken her karede yeniden
+/// çizilen yüzlerce balonda pahalıydı. RepaintBoundary ile çizim bir kez yapılır.
 class ClusterBubble extends StatelessWidget {
   final int count;
   final double size;
@@ -241,39 +245,57 @@ class ClusterBubble extends StatelessWidget {
     required this.hasMustSee,
   });
 
+  static const Color _gold = Color(0xFFF6C344);
+
   static String labelFor(int n) {
     if (n < 1000) return '$n';
     final String s = (n / 1000).toStringAsFixed(1);
     return '${s.endsWith('.0') ? s.substring(0, s.length - 2) : s}K';
   }
 
+  static Color colorFor(int n) {
+    if (n < 10) return const Color(0xFF38A3A5);
+    if (n < 100) return const Color(0xFF2C7A7B);
+    if (n < 1000) return const Color(0xFF22615F);
+    return const Color(0xFF1B4D4B);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0xFF2C7A7B),
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: hasMustSee ? const Color(0xFFFFD700) : Colors.white,
-          width: 3,
+    final Color c = colorFor(count);
+    final double inner = size * 0.72;
+    return RepaintBoundary(
+      child: Container(
+        width: size,
+        height: size,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: c.withOpacity(0.22),
+          shape: BoxShape.circle,
+          border: hasMustSee ? Border.all(color: _gold, width: 2) : null,
         ),
-        boxShadow: const [
-          BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 1)),
-        ],
-      ),
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Text(
-          labelFor(count),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-            decoration: TextDecoration.none,
+        child: Container(
+          width: inner,
+          height: inner,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          decoration: BoxDecoration(
+            color: c,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              labelFor(count),
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: inner * 0.42,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                decoration: TextDecoration.none,
+              ),
+            ),
           ),
         ),
       ),

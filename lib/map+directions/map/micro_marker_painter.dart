@@ -50,7 +50,10 @@ class MicroMarkerPainter {
     if (_widgetCache.containsKey(key)) return _widgetCache[key]!;
 
     final double size = _sizeFor(tier);
-    final Widget w = SizedBox(
+    // RepaintBoundary: pin bir kez çizilir, kaydırırken yalnızca yeri değişir
+    // (eskiden her karede gradient + ikon + gölge yeniden çiziliyordu).
+    final Widget w = RepaintBoundary(
+      child: SizedBox(
       width: size,
       height: size,
       child: CustomPaint(
@@ -62,6 +65,7 @@ class MicroMarkerPainter {
           iconImage: CustomMarkers.getRawImage(typeId),
         ),
       ),
+    ),
     );
 
     _widgetCache[key] = w;
@@ -161,12 +165,10 @@ class _MarkerPainter extends CustomPainter {
     const double r = 6.0;
     final c = Offset(size.width / 2, size.height / 2);
 
-    canvas.drawCircle(
-        c,
-        r + 4,
-        Paint()
-          ..color = _fill.withOpacity(0.22)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+    // Yumuşak hale: bulanıklaştırma (MaskFilter.blur) yerine iki saydam halka —
+    // görüntü benzer, GPU maliyeti çok düşük.
+    canvas.drawCircle(c, r + 5, Paint()..color = _fill.withOpacity(0.10));
+    canvas.drawCircle(c, r + 3, Paint()..color = _fill.withOpacity(0.16));
     canvas.drawCircle(
         c, r + 1.5, Paint()..color = Colors.white.withOpacity(0.55));
     canvas.drawCircle(c, r, Paint()..color = _fill);
@@ -300,12 +302,7 @@ class _MarkerPainter extends CustomPainter {
       final bR = _iconSize * 0.175;
       final bp = Offset(center.dx + outerR * 0.62, center.dy + outerR * 0.62);
 
-      canvas.drawCircle(
-          bp,
-          bR + 3,
-          Paint()
-            ..color = _goldColor.withOpacity(0.40)
-            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3));
+      canvas.drawCircle(bp, bR + 3, Paint()..color = _goldColor.withOpacity(0.30));
       canvas.drawCircle(bp, bR + 1, Paint()..color = Colors.white);
       canvas.drawCircle(bp, bR, Paint()..color = _isHero ? _goldColor : _fill);
 

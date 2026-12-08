@@ -211,10 +211,14 @@ class _RouteListerState extends State<RouteLister>
       alignment: Alignment.bottomCenter,
       child: AnimatedBuilder(
         animation: _heightFactor,
-        builder: (_, child) => SizedBox(
-          height: screenH * _heightFactor.value,
-          child: child,
-        ),
+        builder: (_, child) {
+          // Kapalı hal ekranın %12'si: küçük ekranda / büyük yazıda başlık
+          // sığmıyordu. En az başlık + sistem gezinme çubuğu kadar yükseklik.
+          final double minH = MediaQuery.textScalerOf(context).scale(84) +
+              MediaQuery.paddingOf(context).bottom;
+          final double h = screenH * _heightFactor.value;
+          return SizedBox(height: h < minH ? minH : h, child: child);
+        },
         child: Container(
           decoration: const BoxDecoration(
             color: _cardColor,
@@ -359,7 +363,9 @@ class _RouteListerState extends State<RouteLister>
                 child: filteredCoords.isEmpty
                     ? _buildEmpty()
                     : ListView.separated(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        padding: EdgeInsets.only(
+                            top: 8,
+                            bottom: 8 + MediaQuery.paddingOf(context).bottom),
                         itemCount: filteredCoords.length,
                         separatorBuilder: (_, __) => const Divider(
                             height: 1, indent: 62, color: _border),

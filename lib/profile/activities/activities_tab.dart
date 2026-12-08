@@ -7,7 +7,6 @@ import 'package:intl/intl.dart';
 import 'package:routeappyeni/profile/profile/wishlist/wishlist_item_model.dart';
 import 'package:sliding_up_panel/sliding_up_panel.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 import 'package:routeappyeni/map+directions/map/custom_markers.dart';
 import 'package:routeappyeni/map+directions/map/marker_helper.dart';
@@ -17,6 +16,8 @@ import 'package:routeappyeni/map+directions/slider.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
+import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFF3EC9B4);
@@ -96,7 +97,6 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   bool _isUpdatingVisibility = false;
 
   static const double _collapsedHeight = 72;
-  String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
 
   List<Marker> get _activeMarkers =>
       _tabController.index == 0 ? _visitedMarkers : _wishlistMarkers;
@@ -718,15 +718,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
           options: const MapOptions(
             initialCenter: LatLng(41.0082, 28.9784),
             initialZoom: 5,
+            backgroundColor: kMapBackgroundColor,
           ),
           children: [
-            TileLayer(
-              urlTemplate:
-                  'https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png'
-                  '?key={apiKey}&tileSize=256',
-              additionalOptions: {'apiKey': _tomtomKey},
-              userAgentPackageName: 'com.yourcompany.routeapp',
-            ),
+            const RouteMeTileLayer(),
+            const CurrentLocationLayer(),
             if (_activeMarkers.isNotEmpty) MarkerLayer(markers: _activeMarkers),
           ],
         ),

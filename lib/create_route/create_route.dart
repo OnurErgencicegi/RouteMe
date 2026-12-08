@@ -3,7 +3,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:routeappyeni/create_route/location_selector.dart';
 import 'package:routeappyeni/map+directions/directions_service/city_coords_helper.dart';
 import 'package:routeappyeni/create_route/locations_permissions.dart';
@@ -11,6 +10,8 @@ import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
 import 'custom_app_bar.dart';
 import 'send_request_to_api.dart';
+import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
+import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -80,7 +81,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   bool _isButtonDisabled = false;
 
-  String get _tomtomKey => dotenv.env['TOMTOM_API_KEY'] ?? '';
 
   // Haritanın ilk merkezi: seçili rota şehrine göre
   LatLng get _initialCenter => getCoordsFromGlobalCityId(_currentCityId);
@@ -444,16 +444,12 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                 initialZoom: 11.5,
                 minZoom: 4,
                 maxZoom: 18,
+                backgroundColor: kMapBackgroundColor,
                 onTap: _handleMapTap,
               ),
               children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://api.tomtom.com/map/1/tile/basic/main/{z}/{x}/{y}.png'
-                      '?key={apiKey}&tileSize=256',
-                  additionalOptions: {'apiKey': _tomtomKey},
-                  userAgentPackageName: 'com.yourcompany.routeapp',
-                ),
+                const RouteMeTileLayer(),
+                const CurrentLocationLayer(),
                 if (_markers.isNotEmpty) MarkerLayer(markers: _markers),
               ],
             ),
