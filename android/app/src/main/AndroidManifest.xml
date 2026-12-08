@@ -12,16 +12,12 @@
         android:name="${applicationName}"
         android:label="routeappyeni"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true"> 
+        android:usesCleartextTraffic="false">
         
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="false" />
 
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="AIzaSyCxuegnK1bR_tQeeBMPCoixT7GffunFtZQ"
-            tools:replace="android:value" />
 
         <activity
             android:name=".MainActivity"
@@ -40,6 +36,14 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Google ile giriş: tarayıcıdan uygulamaya dönüş (Supabase OAuth callback) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="io.supabase.flutter" android:host="login-callback" />
             </intent-filter>
         </activity>
 

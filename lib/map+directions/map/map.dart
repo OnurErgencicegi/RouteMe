@@ -1,6 +1,7 @@
 // 📁 lib/map+directions/map/map.dart
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
@@ -18,8 +19,8 @@ import 'package:routeappyeni/map+directions/map/importance_scorer.dart';
 import 'package:routeappyeni/map+directions/map/marker_helper.dart';
 import 'package:routeappyeni/map+directions/map/micro_marker_painter.dart';
 import 'package:routeappyeni/map+directions/map/share_activity.dart';
-import 'package:routeappyeni/map+directions/map/spatial_index.dart';
-import 'package:routeappyeni/map+directions/map/coord_prescorer.dart';
+import 'package:routeappyeni/map+directions/map/map_marker_engine.dart';
+import 'package:routeappyeni/map+directions/map/marker_clusterer.dart';
 import 'package:routeappyeni/map+directions/map/map_state_store.dart';
 import 'package:routeappyeni/map+directions/map/route_loading_facts.dart';
 import 'package:routeappyeni/route_lister.dart';
@@ -96,21 +97,23 @@ class _MapScreenState extends State<MapScreen>
   DateTime? _cacheTimestamp;
   static const _cacheTTL = Duration(minutes: 30);
 
-  SpatialIndex? _spatialIndex;
-  Timer? _panDebounceTimer;
-  static const _panDebounceDuration = Duration(milliseconds: 120);
+  // Hangi pinlerin çizileceğine (kümeleme + görünür alan) MapMarkerEngine karar verir
+  final MapMarkerEngine _engine = MapMarkerEngine();
+  bool _mapReady = false;
+  GeoBounds? _lastViewBounds;
 
   int get _activeCityId => globalCityId ?? 34;
   double _currentZoom = 14.0;
 
-  int _lastBuiltZoomBucket = -1;
   Set<int> _lastBuiltWishlist = {};
   Set<int> _lastBuiltVisited = {};
   bool _lastBuiltMustSee = false;
 
-  bool _markersNeedRebuild(double newZoom) {
-    final newBucket = newZoom.floor();
-    if (newBucket != _lastBuiltZoomBucket) return true;
+  /// Kamera hareketinde marker'ların yeniden hesaplanması gerekiyor mu?
+  /// [full] false ise (kaydırma sırasında her kare) sadece ucuz kamera kontrolü yapılır.
+  bool _markersNeedRebuild(double newZoom, GeoBounds view, {bool full = true}) {
+    if (_engine.needsRebuild(view, newZoom)) return true;
+    if (!full) return false;
     if (_mustSeeOnly != _lastBuiltMustSee) return true;
     if (!_setEquals(_wishlistCoordIds, _lastBuiltWishlist)) return true;
     if (!_setEquals(_cachedVisitedIds, _lastBuiltVisited)) return true;
@@ -118,7 +121,6 @@ class _MapScreenState extends State<MapScreen>
   }
 
   void _markMarkersBuilt(double zoom) {
-    _lastBuiltZoomBucket = zoom.floor();
     _lastBuiltWishlist = Set.from(_wishlistCoordIds);
     _lastBuiltVisited = Set.from(_cachedVisitedIds);
     _lastBuiltMustSee = _mustSeeOnly;
@@ -205,7 +207,7 @@ class _MapScreenState extends State<MapScreen>
 
   @override
   void dispose() {
-    _panDebounceTimer?.cancel();
+    _mapReady = false;
     _mapController.dispose();
     _rangeListener?.stop();
     _barFadeController.dispose();
@@ -329,7 +331,91 @@ class _MapScreenState extends State<MapScreen>
 
   // ── Marker oluşturma ────────────────────────────────────────────────────────
 
+  /// Kameranın şu anki görünür alanı ve zoom'u. Harita henüz hazır değilse son
+  /// bilinen alan, o da yoksa başlangıç merkezine göre bir tahmin kullanılır.
+  ({GeoBounds bounds, double zoom}) _cameraView() {
+    if (_mapReady) {
+      try {
+        final cam = _mapController.camera;
+        final b = cam.visibleBounds;
+        return (
+          bounds: GeoBounds(
+              south: b.south, north: b.north, west: b.west, east: b.east),
+          zoom: cam.zoom,
+        );
+      } catch (_) {
+        // controller dispose edilmiş olabilir; aşağıdaki yedeğe düş
+      }
+    }
+    final last = _lastViewBounds;
+    if (last != null) return (bounds: last, zoom: _currentZoom);
+    final c = _initialCenter;
+    return (
+      bounds: GeoBounds.fromCenter(
+          lat: c.latitude,
+          lng: c.longitude,
+          zoom: _currentZoom,
+          widthPx: 420,
+          heightPx: 860),
+      zoom: _currentZoom,
+    );
+  }
+
+  /// Normal (places) modunda: pinler görünür alana göre kümelenir/elenir,
+  /// böylece ekranda en fazla birkaç yüz öğe olur. Wishlist ayrı katmanda.
   ({List<Marker> regular, List<Marker> wishlist}) _buildSplitMarkers(
+    List<Map<String, dynamic>> locations,
+    Set<int> visitedIds,
+  ) {
+    // Kişiler modunda liste küçük ve hepsi hero: eski yol
+    if (_currentMode == MapFilterMode.people) {
+      return _buildSplitMarkersLegacy(locations, visitedIds);
+    }
+
+    final raw = locations.isNotEmpty ? locations : _cachedLocations;
+    if (raw.isEmpty) return (regular: <Marker>[], wishlist: <Marker>[]);
+
+    final view = _cameraView();
+    final regular = _engine.build(
+      source: raw,
+      mustSeeOnly: _mustSeeOnly,
+      excludeIds: _wishlistCoordIds,
+      visitedIds: visitedIds,
+      view: view.bounds,
+      zoom: view.zoom,
+      onMarkerTap: _handleMarkerTap,
+      setStateCallback: setState,
+      onClusterTap: _handleClusterTap,
+    );
+
+    List<Marker> wishlist = <Marker>[];
+    if (_wishlistCoordIds.isNotEmpty) {
+      final wishlistLocs = _applyMustSeeFilter(raw)
+          .where((l) => _wishlistCoordIds.contains(_locId(l)))
+          .toList();
+      if (wishlistLocs.isNotEmpty) {
+        wishlist = MarkerHelper.createMarkers(wishlistLocs, _cachedLocations,
+            _handleMarkerTap, setState, visitedIds,
+            wishlistIds: _wishlistCoordIds,
+            zoom: view.zoom,
+            forceVisible: true);
+      }
+    }
+    return (regular: regular, wishlist: wishlist);
+  }
+
+  List<Marker> _createMarkers(
+      List<Map<String, dynamic>> locations, Set<int> visitedIds) {
+    if (_currentMode == MapFilterMode.people) {
+      return _createMarkersLegacy(locations, visitedIds);
+    }
+    final result = _buildSplitMarkers(locations, visitedIds);
+    return [...result.regular, ...result.wishlist];
+  }
+
+  // ── Eski yol: sadece kişiler (people) modu için ─────────────────────────────
+
+  ({List<Marker> regular, List<Marker> wishlist}) _buildSplitMarkersLegacy(
     List<Map<String, dynamic>> locations,
     Set<int> visitedIds,
   ) {
@@ -370,7 +456,7 @@ class _MapScreenState extends State<MapScreen>
     );
   }
 
-  List<Marker> _createMarkers(
+  List<Marker> _createMarkersLegacy(
       List<Map<String, dynamic>> locations, Set<int> visitedIds) {
     final source = _applyMustSeeFilter(
         locations.isNotEmpty ? locations : _cachedLocations);
@@ -545,7 +631,6 @@ class _MapScreenState extends State<MapScreen>
 
           _markMarkersBuilt(_currentZoom);
           _rangeLocations = List.from(locations);
-          _buildSpatialIndex(locations);
           // FIX: range listener çift tetik kaldırıldı —
           // _initAsync zaten permission sonrası başlatıyor
           _loadWishlistIds();
@@ -696,52 +781,51 @@ class _MapScreenState extends State<MapScreen>
     _loadWishlistIds();
   }
 
-  // ── Spatial index ───────────────────────────────────────────────────────────
-
-  Future<void> _buildSpatialIndex(List<Map<String, dynamic>> locations) async {
-    final idx = SpatialIndex(locations);
-    final scored = await CoordPrescorer.score(locations);
-    idx.setPrecomputedScores(scored.scores, scored.tiers);
-    if (mounted) setState(() => _spatialIndex = idx);
-  }
-
   // ── Camera ──────────────────────────────────────────────────────────────────
 
-  void _onCameraIdle(MapCamera camera) {
+  /// Kamera değişti. [full]: hareket bitti (tam kontrol); false: hareket sürüyor
+  /// (sadece ucuz kontrol; küme seviyesi değişti veya görünür alan hazırlanan
+  /// bölgenin dışına çıktıysa yeniden hesaplanır).
+  void _onCameraChanged(MapCamera camera, {required bool full}) {
+    final b = camera.visibleBounds;
+    final view = GeoBounds(
+        south: b.south, north: b.north, west: b.west, east: b.east);
+    _lastViewBounds = view;
+    _currentZoom = camera.zoom;
+
+    if (!mounted) return;
     if (_isRouteVisible || widget.singleCoordData != null) return;
+    if (_currentMode == MapFilterMode.people) return;
     if (_cachedLocations.isEmpty) return;
+    if (!_markersNeedRebuild(camera.zoom, view, full: full)) return;
 
-    final newZoom = camera.zoom;
-    final zoomChanged = (newZoom - _currentZoom).abs() >= 0.8;
-    _currentZoom = newZoom;
+    final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
+    _markMarkersBuilt(camera.zoom);
+    setState(() {
+      _markers = result.regular;
+      _wishlistMarkers = result.wishlist;
+      _cachedMarkers = result.regular;
+    });
+  }
 
-    if (!zoomChanged && !_markersNeedRebuild(newZoom)) return;
-
-    if (zoomChanged) {
-      _panDebounceTimer?.cancel();
-      if (!_markersNeedRebuild(newZoom)) return;
-      final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
-      if (!mounted) return;
-      _markMarkersBuilt(newZoom);
-      setState(() {
-        _markers = result.regular;
-        _wishlistMarkers = result.wishlist;
-        _cachedMarkers = result.regular;
-      });
-    } else {
-      _panDebounceTimer?.cancel();
-      _panDebounceTimer = Timer(_panDebounceDuration, () {
-        if (!mounted) return;
-        if (!_markersNeedRebuild(_currentZoom)) return;
-        final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
-        _markMarkersBuilt(_currentZoom);
-        setState(() {
-          _markers = result.regular;
-          _wishlistMarkers = result.wishlist;
-          _cachedMarkers = result.regular;
-        });
-      });
+  /// Küme balonuna dokununca o kümeye yakınlaş.
+  void _handleClusterTap(ClusterItem c) {
+    if (!_mapReady) return;
+    final camera = _mapController.camera;
+    final tiny = (c.maxLat - c.minLat).abs() < 1e-5 &&
+        (c.maxLng - c.minLng).abs() < 1e-5;
+    if (tiny) {
+      _mapController.move(
+          LatLng(c.lat, c.lng), math.min(18.0, camera.zoom + 2.0));
+      return;
     }
+    final fitted = CameraFit.bounds(
+      bounds: LatLngBounds(LatLng(c.minLat, c.minLng), LatLng(c.maxLat, c.maxLng)),
+      padding: const EdgeInsets.all(64),
+      maxZoom: 18,
+    ).fit(camera);
+    final target = math.min(18.0, math.max(fitted.zoom, camera.zoom + 1.0));
+    _mapController.move(fitted.center, target);
   }
 
   // ── Şehir seçimi ────────────────────────────────────────────────────────────
@@ -767,7 +851,6 @@ class _MapScreenState extends State<MapScreen>
       _markers.clear();
       _wishlistMarkers = [];
       _wishlistCoordIds = {};
-      _spatialIndex = null;
       _isSliderVisible = false;
       _selectedLocation = null;
     });
@@ -852,7 +935,6 @@ class _MapScreenState extends State<MapScreen>
       _cachedMarkers.clear();
       _cachedLocations.clear();
       _wishlistCoordIds = {};
-      _spatialIndex = null;
       _isPinsLoaded = false;
       _isLoading = true;
     });
@@ -861,6 +943,7 @@ class _MapScreenState extends State<MapScreen>
   }
 
   void _clearCache() {
+    _engine.reset();
     _cachedMarkers.clear();
     _cachedLocations.clear();
     _cachedVisitedIds = {};
@@ -872,13 +955,13 @@ class _MapScreenState extends State<MapScreen>
 
   Future<void> _onModeChanged(MapFilterMode mode) async {
     if (_currentMode == mode || !mounted) return;
+    _engine.reset();
     setState(() {
       _currentMode = mode;
       _markers.clear();
       _wishlistMarkers = [];
       _cachedMarkers.clear();
       _cachedLocations.clear();
-      _spatialIndex = null;
       _isPinsLoaded = false;
       _isLoading = true;
     });
@@ -898,7 +981,6 @@ class _MapScreenState extends State<MapScreen>
             _cachedLocations = locations;
             _cachedVisitedIds = visitedIds;
           });
-          _buildSpatialIndex(locations);
           _loadWishlistIds();
         },
         markPinsLoaded: () {
@@ -1053,8 +1135,25 @@ class _MapScreenState extends State<MapScreen>
                     _selectedLocation = null;
                   });
               },
+              onMapReady: () {
+                _mapReady = true;
+                // Gerçek ekran boyutu bilindi: ilk pinleri kameraya göre yeniden hesapla
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  _onCameraChanged(_mapController.camera, full: true);
+                });
+              },
               onMapEvent: (event) {
-                if (event is MapEventMoveEnd) _onCameraIdle(event.camera);
+                if (event is MapEventMoveEnd ||
+                    event is MapEventFlingAnimationEnd ||
+                    event is MapEventDoubleTapZoomEnd ||
+                    event is MapEventScrollWheelZoom) {
+                  _onCameraChanged(event.camera, full: true);
+                } else if (event is MapEventMove ||
+                    event is MapEventFlingAnimation ||
+                    event is MapEventDoubleTapZoom) {
+                  _onCameraChanged(event.camera, full: false);
+                }
               },
             ),
             children: [
