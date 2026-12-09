@@ -69,6 +69,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     with TickerProviderStateMixin {
   final PanelController _panelController = PanelController();
   final MapController _mapController = MapController();
+  double _areaHeight = 0; // sekmenin görünen yüksekliği (build'de ölçülür)
   late final TabController _tabController;
   final ApiProvider _apiProvider = ApiProvider();
   final ScrollController _panelListScrollController = ScrollController();
@@ -561,64 +562,60 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
   }
 
-  void _fitBoundsVisited() {
-    final valid = widget.activities
-        .where((a) => a.latitude != null && a.longitude != null)
-        .toList();
-    if (valid.isEmpty) return;
-    _fitToPoints(valid.map((a) => LatLng(a.latitude!, a.longitude!)).toList());
+  List<LatLng> _visitedPoints() => widget.activities
+      .where((a) => a.latitude != null && a.longitude != null)
+      .map((a) => LatLng(a.latitude!, a.longitude!))
+      .toList();
+
+  List<LatLng> _wishlistPoints() => _wishlistItems
+      .where((w) => w.hasCoords)
+      .map((w) => LatLng(w.latitude!, w.longitude!))
+      .toList();
+
+  // Pin yokken gösterilecek alan: Türkiye.
+  static const List<LatLng> _turkeyBounds = [
+    LatLng(35.8, 25.9),
+    LatLng(42.1, 44.8),
+  ];
+
+  void _fitBoundsVisited() => _fitToPoints(_visitedPoints());
+
+  void _fitBoundsWishlist() => _fitToPoints(_wishlistPoints());
+
+  /// Noktaları görünen alana tam sığdıran kamera ayarı.
+  /// sliding_up_panel haritayı tam ekran boyunda çizer; ekranda görünen kısım
+  /// haritanın üstünden katlanmış panelin (Visited/Wishlist) üstüne kadardır.
+  /// Altta kalan kısım boşluk olarak verilir.
+  CameraFit? _cameraFitFor(List<LatLng> points) {
+    if (points.isEmpty || _areaHeight <= 0) return null;
+    final double mapH = MediaQuery.sizeOf(context).height;
+    final double visibleH = _areaHeight - _collapsedHeight;
+    // Yarım pin + boşluk: kenardaki pin ve rozetler kesilmesin.
+    final double m = math.max(8.0, math.min(44.0, (visibleH - 40) / 2));
+    return CameraFit.coordinates(
+      coordinates: points,
+      padding: EdgeInsets.fromLTRB(m, m, m, (mapH - visibleH) + m),
+      maxZoom: points.length == 1 ? 12 : 15,
+    );
   }
 
-  void _fitBoundsWishlist() {
-    final pts = _wishlistItems
-        .where((w) => w.hasCoords)
-        .map((w) => LatLng(w.latitude!, w.longitude!))
-        .toList();
-    if (pts.isEmpty) return;
-    _fitToPoints(pts);
-  }
-
+  /// Tüm pinler görünen alana tam sığacak şekilde yakınlaştırır.
   void _fitToPoints(List<LatLng> points) {
-    if (!mounted || points.isEmpty) return;
-
-    if (points.length == 1) {
-      _mapController.move(
-          LatLng(points.first.latitude - 0.05, points.first.longitude), 12);
-      return;
+    if (!mounted) return;
+    final fit = _cameraFitFor(points);
+    if (fit == null) return;
+    try {
+      _mapController.fitCamera(fit);
+    } catch (e) {
+      debugPrint('⚠️ ActivitiesTab fitCamera: $e');
     }
+  }
 
-    double minLat = points.first.latitude, maxLat = points.first.latitude;
-    double minLng = points.first.longitude, maxLng = points.first.longitude;
-    for (final p in points) {
-      if (p.latitude < minLat) minLat = p.latitude;
-      if (p.latitude > maxLat) maxLat = p.latitude;
-      if (p.longitude < minLng) minLng = p.longitude;
-      if (p.longitude > maxLng) maxLng = p.longitude;
-    }
-
-    final centerLat = (minLat + maxLat) / 2 - 5.5;
-    final centerLng = (minLng + maxLng) / 2;
-
-    final latSpan = maxLat - minLat;
-    final lngSpan = maxLng - minLng;
-    final maxSpan = latSpan > lngSpan ? latSpan : lngSpan;
-
-    double zoom;
-    if (maxSpan > 20) {
-      zoom = 3;
-    } else if (maxSpan > 10) {
-      zoom = 4;
-    } else if (maxSpan > 5) {
-      zoom = 5;
-    } else if (maxSpan > 2) {
-      zoom = 6;
-    } else if (maxSpan > 1) {
-      zoom = 7;
-    } else {
-      zoom = 8;
-    }
-
-    _mapController.move(LatLng(centerLat, centerLng), zoom);
+  /// Harita açılırken kullanılacak kamera: etkin sekmenin pinleri,
+  /// pin yoksa Türkiye. Böylece ilk karede yanlış yer (ör. Ukrayna) görünmez.
+  CameraFit? _initialFit() {
+    final pts = _tabController.index == 0 ? _visitedPoints() : _wishlistPoints();
+    return _cameraFitFor(pts.isNotEmpty ? pts : _turkeyBounds);
   }
 
   // ── Slider ────────────────────────────────────────────────────────────────
@@ -697,7 +694,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
     return Scaffold(
       backgroundColor: _bgColor,
-      body: SlidingUpPanel(
+      body: LayoutBuilder(builder: (context, constraints) {
+        _areaHeight = constraints.maxHeight;
+        return SlidingUpPanel(
         controller: _panelController,
         minHeight: _collapsedHeight,
         maxHeight: panelMaxHeight,
@@ -715,9 +714,10 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         onPanelSlide: _syncOuterScroll,
         body: FlutterMap(
           mapController: _mapController,
-          options: const MapOptions(
-            initialCenter: LatLng(41.0082, 28.9784),
+          options: MapOptions(
+            initialCenter: const LatLng(39.0, 35.0),
             initialZoom: 5,
+            initialCameraFit: _initialFit(),
             backgroundColor: kMapBackgroundColor,
           ),
           children: [
@@ -728,7 +728,8 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         ),
         collapsed: _collapsedHeader(),
         panel: _panelContent(),
-      ),
+        );
+      }),
     );
   }
 

@@ -24,13 +24,15 @@ class SecureLocalStorage extends LocalStorage {
     debugPrint('🔒 keep_logged_in → $value');
   }
 
-  /// Güvenli default: key hiç yazılmamışsa (ilk kurulum) false döner.
+  /// Varsayılan AÇIK: oturum, kullanıcı giriş ekranında "Oturumu açık tut"u
+  /// bilerek kapatmadıysa kalıcıdır. Aksi halde kayıt olan, Google ile giren
+  /// ve misafir kullanıcılar her açılışta oturumunu kaybederdi.
   Future<bool> getKeepLoggedIn() async {
     try {
       final val = await _storage.read(key: _keepKey);
-      return val == 'true';
+      return val != 'false';
     } catch (_) {
-      return false;
+      return true;
     }
   }
 

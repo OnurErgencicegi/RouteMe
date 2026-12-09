@@ -46,7 +46,7 @@ class _LoginScreenState extends State<LoginScreen>
   final _identifierController = TextEditingController();
   final _passwordController = TextEditingController();
 
-  bool _keepLoggedIn = false;
+  bool _keepLoggedIn = true;
   bool _isLoading = false;
   bool _obscurePassword = true;
 
@@ -60,9 +60,10 @@ class _LoginScreenState extends State<LoginScreen>
     _loadKeepLoggedInPreference();
   }
 
+  /// Kutu her girişte işaretli başlar; eski sürümde kaydedilmiş "kapalı"
+  /// tercihi yeni girişe taşınmaz.
   Future<void> _loadKeepLoggedInPreference() async {
-    final keep = await SecureLocalStorage().getKeepLoggedIn();
-    if (mounted) setState(() => _keepLoggedIn = keep);
+    if (mounted) setState(() => _keepLoggedIn = true);
   }
 
   @override
@@ -180,6 +181,20 @@ class _LoginScreenState extends State<LoginScreen>
           'Giriş başarısız. Bilgilerinizi kontrol edip tekrar deneyin.');
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _signInWithGoogle() async {
+    try {
+      await Supabase.instance.client.auth.signInWithOAuth(
+        OAuthProvider.google,
+        redirectTo: _kOAuthRedirect,
+      );
+    } on SocketException {
+      _showSnackBar("İnternet bağlantısı yok!");
+    } catch (e) {
+      debugPrint('❌ Google Sign-In hatası: $e');
+      _showSnackBar("Google ile giriş başarısız. Lütfen tekrar deneyin.");
     }
   }
 
@@ -440,6 +455,26 @@ class _LoginScreenState extends State<LoginScreen>
               isLoading: _isLoading,
               onTap: _login,
             ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                const Expanded(child: Divider(color: _border)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    "veya",
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _textMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Expanded(child: Divider(color: _border)),
+              ],
+            ),
+            const SizedBox(height: 20),
+            _GoogleButton(onTap: _signInWithGoogle),
             const SizedBox(height: 20),
           ],
         ),

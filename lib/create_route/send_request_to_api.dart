@@ -7,7 +7,14 @@ import 'package:routeappyeni/map+directions/map/category/types.dart';
 
 final String baseUrl = ApiProvider().baseUrl;
 
-Future<List<LatLng>?> sendRouteRequestToApi({
+/// Rota isteğinin sonucu: durak koordinatları ve kaydedilen rotanın id'si.
+class RouteRequestResult {
+  final List<LatLng> coords;
+  final int? routeId;
+  const RouteRequestResult(this.coords, this.routeId);
+}
+
+Future<RouteRequestResult?> sendRouteRequestToApi({
   required BuildContext context,
   required int cityId,
   required double latitude,
@@ -72,12 +79,18 @@ Future<List<LatLng>?> sendRouteRequestToApi({
       final responseData = json.decode(response.body);
       if (responseData.containsKey("route")) {
         final List<dynamic> routeData = responseData["route"];
-        return routeData
-            .map<LatLng>((point) => LatLng(
-                  (point["lat"] as num).toDouble(),
-                  (point["lng"] as num).toDouble(),
-                ))
-            .toList();
+        final rawId = responseData["route_id"];
+        final int? routeId =
+            rawId is int ? rawId : int.tryParse('${rawId ?? ''}');
+        return RouteRequestResult(
+          routeData
+              .map<LatLng>((point) => LatLng(
+                    (point["lat"] as num).toDouble(),
+                    (point["lng"] as num).toDouble(),
+                  ))
+              .toList(),
+          routeId,
+        );
       } else {
         throw Exception("API'den geçerli rota verisi alınamadı.");
       }

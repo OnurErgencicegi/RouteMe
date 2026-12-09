@@ -1,5 +1,6 @@
 // lib/social/suggested_users_widget.dart
 
+import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -44,6 +45,7 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
   }
 
   Future<void> _follow(String userId) async {
+    if (!requireAccount(context)) return;
     if (userId.isEmpty) return;
     setState(() => _followStatus[userId] = 'loading');
 

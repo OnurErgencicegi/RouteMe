@@ -10,6 +10,8 @@ import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
 import 'custom_app_bar.dart';
 import 'send_request_to_api.dart';
+import 'package:routeappyeni/main.dart' show HomeScreen;
+import 'package:routeappyeni/map+directions/map/map.dart' show MapScreen;
 import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
 import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 
@@ -336,7 +338,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     // globalCityId = kullanıcının GPS şehri (İstanbul)
     // _currentCityId = rota kurulacak şehir (örn. Antalya)
     // ─────────────────────────────────────────────────────────────────────
-    final coords = await sendRouteRequestToApi(
+    final result = await sendRouteRequestToApi(
       context: context,
       cityId: _currentCityId ?? 1,
       latitude: double.tryParse(_latitudeController.text) ?? 0.0,
@@ -355,14 +357,23 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
           : _routeNameController.text.trim(),
     );
 
-    if (coords != null && mounted) {
+    if (result != null && mounted) {
       _snack('Rota başarıyla oluşturuldu!');
-      await Future.delayed(const Duration(milliseconds: 800));
-      if (mounted) {
-        _resetForm();
-        Navigator.of(context).pushNamedAndRemoveUntil(
-          '/profile',
-          (route) => false,
+      final nav = Navigator.of(context);
+      final routeId = result.routeId;
+      _resetForm();
+      // Alttaki sekme Profil > Rotalar olur: geri dönünce yeni rota listede.
+      // (Eski kod kayıtlı olmayan '/profile' adresine gidip hata veriyordu.)
+      HomeScreen.selectTab(context, HomeScreen.profileTab);
+      // Oluşturulan rota sormadan, Rotalarım'daki gibi doğrudan açılır.
+      if (routeId != null && routeId > 0) {
+        nav.push(
+          PageRouteBuilder(
+            pageBuilder: (_, __, ___) => MapScreen(routeId: routeId),
+            transitionsBuilder: (_, a, __, child) =>
+                FadeTransition(opacity: a, child: child),
+            transitionDuration: const Duration(milliseconds: 320),
+          ),
         );
       }
     }
@@ -370,7 +381,9 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
     _enableButton();
   }
 
-  void _enableButton() => setState(() => _isButtonDisabled = false);
+  void _enableButton() {
+    if (mounted) setState(() => _isButtonDisabled = false);
+  }
 
   void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

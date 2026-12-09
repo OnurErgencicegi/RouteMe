@@ -4,6 +4,7 @@
 //   • creatorPfpUrl, creatorNickname, onCreatorTap parametreleri eklendi.
 //   • Header: sol = pfp + nickname (tıklanabilir), orta = rota adı, sağ = kalp butonu.
 
+import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -126,6 +127,7 @@ class _RouteListerState extends State<RouteLister>
   }
 
   Future<void> _toggleLike() async {
+    if (!requireAccount(context)) return;
     if (_likeLoading) return;
 
     setState(() {

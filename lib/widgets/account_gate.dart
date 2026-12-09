@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/auth/login.dart';
+import 'package:routeappyeni/auth/guest.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/auth/logout.dart';
 import 'package:routeappyeni/auth/exceptions.dart';
@@ -54,6 +55,7 @@ class _AccountGateState extends State<AccountGate> {
 
   Future<void> _checkStatus() async {
     try {
+      if (isGuest) return; // misafirin hesap durumu yok
       final profile = await ApiProvider().getUserProfile();
 
       // deleted_at kontrolü — silme bekleniyor mu?

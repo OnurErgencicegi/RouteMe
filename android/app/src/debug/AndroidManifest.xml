@@ -1,10 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     package="com.onurergencicegi.routeappyeni">
 
+    <!-- Yalnızca debug: yerel API (http://10.0.2.2 / 127.0.0.1) için şifresiz trafiğe izin ver.
+         Release manifest'inde usesCleartextTraffic="false" kalır. -->
     <application
         android:label="routeappyeni"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="true"
+        tools:replace="android:usesCleartextTraffic">
 
         <!-- Google Maps API Anahtarı -->
         <meta-data

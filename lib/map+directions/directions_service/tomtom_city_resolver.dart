@@ -90,7 +90,8 @@ class TomTomCityResolver {
       '&language=tr-TR',
     );
 
-    debugPrint('🌐 TomTom istek URL: $uri');
+    // Adresi anahtarsız yaz: debugPrint yayın sürümünde de logcat'e düşer.
+    debugPrint('🌐 TomTom istek: ${uri.path} (anahtar gizli)');
 
     try {
       final response = await http.get(uri).timeout(const Duration(seconds: 12));

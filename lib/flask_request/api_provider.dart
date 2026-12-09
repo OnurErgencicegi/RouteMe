@@ -1,3 +1,4 @@
+import 'package:routeappyeni/auth/guest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -40,7 +41,10 @@ class ApiProvider {
   // Env eksikse uygulama debug'da hemen crash eder, production'a geçemez.
   // Bu sayede şifresiz trafik riski ortadan kalkar.
   final String baseUrl = () {
-    final url = dotenv.env['API_BASE_URL'];
+    // --dart-define=API_BASE_URL=... verilirse .env'deki değerin önüne geçer
+    // (ör. emülatörde yerel API: http://10.0.2.2:8000).
+    const fromDefine = String.fromEnvironment('API_BASE_URL');
+    final url = fromDefine.isNotEmpty ? fromDefine : dotenv.env['API_BASE_URL'];
     assert(
       // 'https://' yerine sadece 'http' ile başlamasını kontrol ediyoruz.
       // Bu sayede hem http:// hem de https:// kabul edilmiş oluyor.
@@ -128,6 +132,26 @@ class ApiProvider {
       },
     ).timeout(_defaultTimeout);
     return response.statusCode == 200;
+  }
+
+  /// Mekânın Vikipedi özeti. Yanıt gelirse {found: bool, title, extract,
+  /// image_url, page_url, source, license, lang}; ağ ya da sunucu hatasında
+  /// null döner.
+  Future<Map<String, dynamic>?> getCoordWiki({
+    required int coordId,
+    required String lang,
+  }) async {
+    final uri = Uri.parse('$baseUrl/coord_wiki/$coordId')
+        .replace(queryParameters: {'lang': lang});
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      return data is Map<String, dynamic> ? data : null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [COORD_WIKI] $e');
+      return null;
+    }
   }
 
   Future<void> ping() async {
@@ -492,6 +516,9 @@ class ApiProvider {
       } else if (code == 'ACCOUNT_DEACTIVATED') {
         // AccountGate'in yakalaması için exception fırlat
         throw const DeactivatedAccountException();
+      } else if (code == 'GUEST_NOT_ALLOWED') {
+        // Misafir hesap isteyen bir işlem denedi: hesap oluşturmaya davet et.
+        showAccountSheet();
       }
     } catch (e) {
       rethrow; // DeactivatedAccountException yukarı taşınsın
@@ -1043,6 +1070,9 @@ class ApiProvider {
     String? postCaption,
     File? postImage,
   }) async {
+    // Misafirin ziyareti sunucuya yazılmaz (profili yok); harita yine de
+    // yerel olarak "gezildi" gösterir.
+    if (isGuest) return;
     final uri = Uri.parse('$baseUrl/mark_visited');
     final token = await getToken();
 

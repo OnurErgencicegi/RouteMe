@@ -1,5 +1,7 @@
 // 📁 lib/map+directions/slider.dart
 
+import 'package:routeappyeni/map+directions/wiki_info_card.dart';
+import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -219,6 +221,7 @@ class _SliderWidgetState extends State<SliderWidget> {
   }
 
   Future<void> _toggleWishlist() async {
+    if (!requireAccount(context)) return;
     if (_isWishlistLoading || widget.coordId <= 0) return;
     setState(() => _isWishlistLoading = true);
     final result = await _apiProvider.toggleWishlist(widget.coordId);
@@ -405,6 +408,7 @@ class _SliderWidgetState extends State<SliderWidget> {
               child: Column(
                 children: [
                   _buildHeader(MediaQuery.of(context).size.height),
+                  WikiInfoCard(coordId: widget.coordId),
                   _buildBody(),
                 ],
               ),

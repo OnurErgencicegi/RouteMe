@@ -1,5 +1,6 @@
 // lib/social/visit_profile_screen.dart
 
+import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -164,6 +165,7 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
   // ─── Takip et ─────────────────────────────────────────────────────────────
 
   Future<void> _sendFollowRequest() async {
+    if (!requireAccount(context)) return;
     if (_isProcessing || _targetUserId == null) return;
     setState(() => _isProcessing = true);
     try {

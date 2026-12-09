@@ -1,5 +1,6 @@
 // lib/profile/routes/routes_tab.dart
 
+import 'package:routeappyeni/auth/guest.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -179,6 +180,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
   }
 
   Future<void> _toggleLike(int routeId) async {
+    if (!requireAccount(context)) return;
     if (_loadingSet.contains(routeId)) return;
     setState(() => _loadingSet.add(routeId));
     try {

@@ -1,5 +1,6 @@
 // 📁 lib/map+directions/map/map.dart
 
+import 'package:routeappyeni/auth/guest.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -721,6 +722,9 @@ class _MapScreenState extends State<MapScreen>
   // ── Range listener ──────────────────────────────────────────────────────────
 
   void _startRangeListener() {
+    // Yükleme sürerken sekmeden çıkılırsa ekran kapanmış olur: context yok,
+    // dinleyici başlatılırsa GPS de boşuna çalışmaya devam eder.
+    if (!mounted) return;
     _rangeListener?.stop();
     final locs =
         _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
@@ -1036,6 +1040,11 @@ class _MapScreenState extends State<MapScreen>
 
   Future<void> _onShareActivityPressed() async {
     if (!mounted) return;
+    if (!requireAccount(context,
+        reason: 'Paylaşım yapmak ve bu mekânda iz bırakmak için '
+            'ücretsiz hesap oluştur.')) {
+      return;
+    }
 
     final activeIds = _rangeListener?.activeMarkers ?? {};
     final locsToSearch =

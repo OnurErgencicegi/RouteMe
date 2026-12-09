@@ -10,6 +10,7 @@ import 'create_route/create_route.dart';
 import 'map+directions/map/map.dart';
 import 'profile/profile/profile.dart';
 import 'auth/login.dart';
+import 'auth/guest.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:routeappyeni/auth/user_session.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -93,6 +94,7 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   bool _isLoggedIn = false;
   bool _isLoading = true;
+  bool _guestSignInRunning = false;
 
   @override
   void initState() {
@@ -121,7 +123,8 @@ class _MyAppState extends State<MyApp> {
       }
 
       if (session != null) {
-        if (UserSession().nickName == null) {
+        // Misafirin profili yoktur; yalnızca üyede profil yüklenir.
+        if (!isGuest && UserSession().nickName == null) {
           await _initializeUserSession();
         }
         if (!mounted) return;
@@ -129,6 +132,11 @@ class _MyAppState extends State<MyApp> {
           _isLoggedIn = true;
           _isLoading = false;
         });
+
+        // Yalnızca gerçek girişte yığını temizle. Token yenileme
+        // (tokenRefreshed, yaklaşık saatte bir) ve ilk oturum olayında
+        // kullanıcıyı bulunduğu ekrandan ana sayfaya atma.
+        if (data.event != AuthChangeEvent.signedIn) return;
 
         // Login / Verify stack'ini tamamen temizle, HomeScreen'e git
         navigatorKey.currentState?.pushAndRemoveUntil(
@@ -138,7 +146,14 @@ class _MyAppState extends State<MyApp> {
           (route) => false,
         );
       } else {
-        if (!mounted) return;
+        // Oturum yok (ilk açılış ya da çıkış): kayıt istemeden misafir olarak
+        // içeri al. Başarılıysa bu dinleyiciye signedIn olayı gelir.
+        if (_guestSignInRunning) return;
+        _guestSignInRunning = true;
+        final ok = await signInAsGuest();
+        _guestSignInRunning = false;
+        if (ok || !mounted) return;
+        // Anonim giriş kapalı ya da ağ yok: eski davranış, giriş ekranı.
         setState(() {
           _isLoggedIn = false;
           _isLoading = false;
@@ -174,14 +189,59 @@ class _MyAppState extends State<MyApp> {
           primarySwatch: Colors.blue,
           useMaterial3: true,
         ),
-        home: _isLoggedIn
-            ? const AccountGate(child: HomeScreen())
-            : const LoginScreen());
+        // Oturum kontrol edilirken (profil yükleniyor) giriş ekranı değil,
+        // açılış ekranıyla aynı görünen yükleme ekranı gösterilir.
+        home: _isLoading
+            ? const _StartupSplash()
+            : _isLoggedIn
+                ? const AccountGate(child: HomeScreen())
+                : const LoginScreen());
+  }
+}
+
+/// Yerel açılış ekranının (flutter_native_splash: #33A2A5 + uygulama ikonu)
+/// devamı: geçiş fark edilmez, altta küçük bir yükleniyor göstergesi.
+class _StartupSplash extends StatelessWidget {
+  const _StartupSplash();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF33A2A5),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Image.asset(
+              'assets/images/app_icon.png',
+              width: 160,
+              cacheWidth: 480,
+            ),
+            const SizedBox(height: 32),
+            const SizedBox(
+              width: 26,
+              height: 26,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  /// Alt menüdeki Profil sekmesi (ilk sekmesi "Rotalar").
+  static const int profileTab = 4;
+
+  /// Bir sekme ekranından alt menüde [index] sekmesine geçer.
+  static void selectTab(BuildContext context, int index) =>
+      context.findAncestorStateOfType<_HomeScreenState>()?._onItemTapped(index);
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -231,7 +291,9 @@ class _HomeScreenState extends State<HomeScreen> {
               title: _getHeaderTitle(),
             ),
           Expanded(
-            child: _screens[_selectedIndex],
+            child: (_selectedIndex == HomeScreen.profileTab && isGuest)
+                ? const GuestProfileScreen()
+                : _screens[_selectedIndex],
           ),
         ],
       ),

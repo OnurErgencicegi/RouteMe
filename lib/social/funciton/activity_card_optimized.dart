@@ -1,3 +1,4 @@
+import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
@@ -117,6 +118,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   // ─── Like (optimistic UI) ─────────────────────────────────────────────────
 
   Future<void> _toggleLike() async {
+    if (!requireAccount(context)) return;
     if (_likeLock || widget.activity.id == 0) return;
     setState(() => _likeLock = true);
     final prev = _isLiked;
