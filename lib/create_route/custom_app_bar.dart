@@ -318,7 +318,7 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
             child: Container(
               height: 44,
               decoration: BoxDecoration(
-                color: const Color(0xFFF7F5F2),
+                color: const Color(0xFFF4F6F8),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: _border),
               ),

@@ -11,7 +11,7 @@ import 'package:routeappyeni/social/suggested_users_widget.dart';
 // ─── Design Tokens ─────────────────────────────────────────────────────────────
 
 const _teal = Color(0xFF2BAE9A);
-const _bgColor = Color(0xFFF7F5F2);
+const _bgColor = Color(0xFFF4F6F8);
 const _scrollTriggerOffset = 300.0;
 const _pageSize = 20;
 const _maxKeptItems = 100; // AutomaticKeepAlive bellek sınırı

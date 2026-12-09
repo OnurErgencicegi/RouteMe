@@ -25,7 +25,7 @@ import 'sheets/blocked_and_support_sheets.dart';
 
 const _teal = Color(0xFF2BAE9A);
 const _tealDark = Color(0xFF1E8C7E);
-const _bgColor = Color(0xFFF7F5F2);
+const _bgColor = Color(0xFFF4F6F8);
 const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);

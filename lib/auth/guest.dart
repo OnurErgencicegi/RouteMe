@@ -163,7 +163,7 @@ class GuestProfileScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F5F2),
+      backgroundColor: const Color(0xFFF4F6F8),
       body: SafeArea(
         child: Center(
           child: Padding(

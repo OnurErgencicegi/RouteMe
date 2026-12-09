@@ -12,7 +12,7 @@ import 'package:routeappyeni/auth/user_session.dart';
 const _teal = Color(0xFF2BAE9A);
 const _tealPale = Color(0xFFEAF7F5);
 const _tealMid = Color(0xFFC2EDE7);
-const _bgColor = Color(0xFFF7F5F2);
+const _bgColor = Color(0xFFF4F6F8);
 const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);

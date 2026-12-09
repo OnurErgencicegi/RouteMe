@@ -43,11 +43,15 @@ class RoutesPage extends StatefulWidget {
   /// Başlıkta gösterilen kapsam adı ("Şehrim", "Türkiye", şehir adı).
   final String scopeLabel;
 
+  /// "Rota oluştur" çağrısına basılınca: rota oluşturma sekmesini açar.
+  final VoidCallback onCreateRoute;
+
   const RoutesPage({
     super.key,
     required this.routes,
     required this.cityId,
     required this.scopeLabel,
+    required this.onCreateRoute,
   });
 
   @override
@@ -169,35 +173,94 @@ class _RoutesPageState extends State<RoutesPage> {
               ]),
             ),
           Expanded(
-            child: routes.isEmpty && !_loading
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Text(
-                        'Burada henüz rota yok.\nİlk rotayı sen oluştur.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 16, height: 1.4),
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    itemCount: routes.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 14),
-                    itemBuilder: (_, i) => _RouteTile(
-                      route: routes[i],
-                      km: _km(routes[i]),
-                      onTap: () {
-                        final id = routes[i]['id'] as int?;
-                        if (id == null) return;
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => MapScreen(routeId: id)),
-                        );
-                      },
-                    ),
-                  ),
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              // Son öğe her zaman "kendi rotanı oluştur" kartıdır.
+              itemCount: routes.length + (_loading && routes.isEmpty ? 0 : 1),
+              separatorBuilder: (_, __) => const SizedBox(height: 14),
+              itemBuilder: (_, i) {
+                if (i == routes.length) {
+                  return _CreateRouteCard(
+                    count: routes.length,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      widget.onCreateRoute();
+                    },
+                  );
+                }
+                return _RouteTile(
+                  route: routes[i],
+                  km: _km(routes[i]),
+                  onTap: () {
+                    final id = routes[i]['id'] as int?;
+                    if (id == null) return;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => MapScreen(routeId: id)),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Listenin sonunda duran çağrı: hazır rotalar uymadıysa kendi rotanı kur.
+class _CreateRouteCard extends StatelessWidget {
+  final int count;
+  final VoidCallback onTap;
+
+  const _CreateRouteCard({required this.count, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final title = count == 0
+        ? 'Burada henüz rota yok'
+        : (count == 1
+            ? 'Bu rota sana uymadı mı?'
+            : 'Bu rotalar sana uymadı mı?');
+    final body = count == 0
+        ? 'İlk rotayı sen oluştur. Bulunduğun yerden başlayıp en yakın '
+            'yerleri sırayla gezdiren bir rota hazırlayalım.'
+        : 'Kendi rotanı oluştur. Bulunduğun yerden başlayıp en yakın '
+            'yerleri sırayla gezdiren bir rota hazırlayalım.';
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              color: AppColors.ink,
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            body,
+            style: const TextStyle(
+                color: Color(0xFF6E6E6E), fontSize: 14, height: 1.4),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: onTap,
+              icon: const Icon(Icons.add_location_alt_rounded, size: 18),
+              label: const Text('Rota oluştur'),
+            ),
           ),
         ],
       ),
@@ -275,7 +338,7 @@ class _RouteTile extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.lg),
+        borderRadius: BorderRadius.circular(12),
         child: SizedBox(
           height: 190,
           child: Stack(fit: StackFit.expand, children: [

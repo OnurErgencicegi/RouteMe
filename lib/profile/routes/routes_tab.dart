@@ -8,7 +8,7 @@ import '../../map+directions/map/map.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
-const _bgColor = Color(0xFFF7F5F2);
+const _bgColor = Color(0xFFF4F6F8);
 const _cardColor = Color(0xFFFFFFFF);
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFF3EC9B4);

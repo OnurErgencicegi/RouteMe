@@ -19,7 +19,7 @@ class AppColors {
   static const Color inkSoft = Color(0xFF6B6B6B); // ikincil metin
   static const Color inkMuted = Color(0xFF9B9B9B); // yardımcı metin, pasif ikon
 
-  static const Color background = Color(0xFFF7F5F2); // sayfa zemini
+  static const Color background = Color(0xFFF4F6F8); // sayfa zemini
   static const Color surface = Color(0xFFFFFFFF); // kart, sayfa, çubuk
   static const Color border = Color(0xFFEDEBE6);
 

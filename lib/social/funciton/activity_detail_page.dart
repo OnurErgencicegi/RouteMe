@@ -9,7 +9,7 @@ import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
 const _teal = Color(0xFF2BAE9A);
-const _bgColor = Color(0xFFF7F5F2);
+const _bgColor = Color(0xFFF4F6F8);
 const _cardColor = Color(0xFFFFFFFF);
 const _textPrimary = Color(0xFF1C1C1C);
 

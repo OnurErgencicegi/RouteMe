@@ -1,7 +1,9 @@
+import 'dart:ui' show ImageFilter;
 // 📁 lib/main.dart
 import 'package:routeappyeni/widgets/account_gate.dart';
 import 'package:routeappyeni/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/mainpage.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -282,6 +284,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final bool shouldShowHeader = _pagesWithHeader.contains(_selectedIndex);
 
     return Scaffold(
+      // Yalnızca ana sayfada içerik çubuğun arkasına uzanır; diğer ekranların
+      // alt kenarı çubuğun üstünde biter.
+      extendBody: _selectedIndex == 0,
       body: Column(
         children: [
           if (shouldShowHeader)
@@ -299,44 +304,121 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Yüzen, yarı saydam sekme çubuğu. Ana sayfada içerik arkasından akar.
   Widget _buildBottomNavBar() {
-    return Container(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.border)),
+    const items = [
+      (Icons.explore_outlined, Icons.explore, 'Keşfet'),
+      (Icons.people_outline, Icons.people, 'Sosyal'),
+      (Icons.add_location_outlined, Icons.add_location, 'Rota'),
+      (Icons.map_outlined, Icons.map, 'Harita'),
+      (Icons.person_outline, Icons.person, 'Profil'),
+    ];
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.10),
+                blurRadius: 24,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                height: 62,
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.78),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white.withOpacity(0.9)),
+                ),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < items.length; i++)
+                      Expanded(
+                        child: _NavItem(
+                          icon: items[i].$1,
+                          activeIcon: items[i].$2,
+                          label: items[i].$3,
+                          selected: _selectedIndex == i,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            _onItemTapped(i);
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
-      child: BottomNavigationBar(
-        currentIndex: _selectedIndex,
-        onTap: _onItemTapped,
-        selectedFontSize: 11,
-        unselectedFontSize: 11,
-        items: const [
-          BottomNavigationBarItem(
-            icon: Icon(Icons.explore_outlined),
-            activeIcon: Icon(Icons.explore),
-            label: 'Keşfet',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.people_outline),
-            activeIcon: Icon(Icons.people),
-            label: 'Sosyal',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.add_location_outlined),
-            activeIcon: Icon(Icons.add_location),
-            label: 'Rota Oluştur',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.map_outlined),
-            activeIcon: Icon(Icons.map),
-            label: 'Harita',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.person_outline),
-            activeIcon: Icon(Icons.person),
-            label: 'Profil',
-          ),
-        ],
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  final IconData icon;
+  final IconData activeIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _NavItem({
+    required this.icon,
+    required this.activeIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppColors.teal : const Color(0xFF8A8A8A);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              decoration: BoxDecoration(
+                color: selected
+                    ? AppColors.teal.withOpacity(0.14)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Icon(selected ? activeIcon : icon, size: 23, color: color),
+            ),
+            const SizedBox(height: 3),
+            ExcludeSemantics(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

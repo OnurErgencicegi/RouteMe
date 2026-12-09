@@ -1,9 +1,11 @@
 // 📁 lib/mainpage.dart
 
 import 'dart:math';
+import 'dart:ui' show ImageFilter;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/social/custom_header.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,13 +13,13 @@ import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/map/embedded_coords.dart';
 import 'package:routeappyeni/map+directions/map/map.dart';
+import 'package:routeappyeni/main.dart' show HomeScreen;
 import 'package:routeappyeni/routes_page.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
 const _teal = Color(0xFF2BAE9A);
-const _tealDark = Color(0xFF1E8C7E);
 const _tealLight = Color(0xFFEAF7F5);
-const _bg = Color(0xFFF7F5F2);
+const _bg = Color(0xFFF4F6F8);
 const _cardBg = Color(0xFFFFFFFF);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
@@ -33,6 +35,116 @@ const int _minSectionItems = 2;
 /// Türkiye kapsamında "Görülmesi gerekenler" için örnek alınan şehirler:
 /// İstanbul, Antalya, İzmir, Nevşehir, Ankara, Muğla.
 const List<int> _featuredCityIds = [34, 7, 35, 50, 6, 48];
+
+/// Plaka koduna göre il adları (şehir kimliği plaka kodudur).
+const List<String> _plateNames = [
+  'Adana',
+  'Adıyaman',
+  'Afyonkarahisar',
+  'Ağrı',
+  'Amasya',
+  'Ankara',
+  'Antalya',
+  'Artvin',
+  'Aydın',
+  'Balıkesir',
+  'Bilecik',
+  'Bingöl',
+  'Bitlis',
+  'Bolu',
+  'Burdur',
+  'Bursa',
+  'Çanakkale',
+  'Çankırı',
+  'Çorum',
+  'Denizli',
+  'Diyarbakır',
+  'Edirne',
+  'Elazığ',
+  'Erzincan',
+  'Erzurum',
+  'Eskişehir',
+  'Gaziantep',
+  'Giresun',
+  'Gümüşhane',
+  'Hakkâri',
+  'Hatay',
+  'Isparta',
+  'Mersin',
+  'İstanbul',
+  'İzmir',
+  'Kars',
+  'Kastamonu',
+  'Kayseri',
+  'Kırklareli',
+  'Kırşehir',
+  'Kocaeli',
+  'Konya',
+  'Kütahya',
+  'Malatya',
+  'Manisa',
+  'Kahramanmaraş',
+  'Mardin',
+  'Muğla',
+  'Muş',
+  'Nevşehir',
+  'Niğde',
+  'Ordu',
+  'Rize',
+  'Sakarya',
+  'Samsun',
+  'Siirt',
+  'Sinop',
+  'Sivas',
+  'Tekirdağ',
+  'Tokat',
+  'Trabzon',
+  'Tunceli',
+  'Şanlıurfa',
+  'Uşak',
+  'Van',
+  'Yozgat',
+  'Zonguldak',
+  'Aksaray',
+  'Bayburt',
+  'Karaman',
+  'Kırıkkale',
+  'Batman',
+  'Şırnak',
+  'Bartın',
+  'Ardahan',
+  'Iğdır',
+  'Yalova',
+  'Karabük',
+  'Kilis',
+  'Osmaniye',
+  'Düzce',
+];
+
+String? _plateName(int? id) =>
+    (id != null && id >= 1 && id <= _plateNames.length)
+        ? _plateNames[id - 1]
+        : null;
+
+/// Verideki tür kimliklerinden yalnızca adı güvenilir olanlar. Listede
+/// olmayan türde etiket gösterilmez (yanlış etiket, etiketsizlikten kötüdür).
+const Map<int, String> _typeLabels = {
+  1: 'Müze',
+  7: 'Tarihi alan',
+  8: 'Antik kent',
+  9: 'İbadethane',
+  10: 'Meydan',
+  11: 'Park',
+  18: 'Plaj',
+  25: 'Mağara',
+  27: 'Anıt',
+  28: 'Anıt',
+  39: 'Seyir noktası',
+};
+
+String _thousands(int n) => n
+    .toString()
+    .replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]}.');
 
 double _rating(Map<String, dynamic> c) =>
     (c['coord_rating'] as num?)?.toDouble() ?? 0;
@@ -164,6 +276,10 @@ class _MainPageContentState extends State<_MainPageContent> {
   List<Map<String, dynamic>> _leaderboard = [];
   List<Map<String, dynamic>> _mustSee = [];
   bool _mustSeeNearUser = false;
+  int _mustSeeTotal = 0;
+  List<Map<String, dynamic>> _coverPool = [];
+  int _coverIndex = 0;
+  int _placeTotal = 0;
 
   // ── Notification ──────────────────────────────────────────────────────────
   int _unreadCount = 0;
@@ -332,6 +448,33 @@ class _MainPageContentState extends State<_MainPageContent> {
     }
   }
 
+  /// Başlıkta görünen ad: kapsamın gerçek adı.
+  String get _scopeTitle {
+    switch (_scope) {
+      case _Scope.myCity:
+        return _plateName(widget.cityId) ?? 'Şehrim';
+      case _Scope.turkey:
+        return 'Türkiye';
+      case _Scope.otherCity:
+        return _selectedCityName.isNotEmpty ? _selectedCityName : 'Şehir';
+    }
+  }
+
+  /// Başlığın altındaki tek satırlık özet; yalnızca bilinen sayılar yazılır.
+  String get _scopeFacts {
+    if (_scope == _Scope.turkey) {
+      return [
+        '81 il',
+        if (_recentRoutes.isNotEmpty) '${_recentRoutes.length} yeni rota',
+      ].join(' · ');
+    }
+    return [
+      if (_mustSeeTotal > 0) '$_mustSeeTotal görülmesi gereken yer',
+      if (_placeTotal > 0) '${_thousands(_placeTotal)} mekân',
+      if (_recentRoutes.isNotEmpty) '${_recentRoutes.length} rota',
+    ].join(' · ');
+  }
+
   String get _scopeLabel {
     switch (_scope) {
       case _Scope.myCity:
@@ -353,6 +496,11 @@ class _MainPageContentState extends State<_MainPageContent> {
     final seed = DateTime.now().difference(DateTime(2024)).inDays;
     final picked = <Map<String, dynamic>>[];
     var nearUser = false;
+    var mustTotal = 0;
+    // Kapak için: tek şehirde o şehrin tüm işaretli yerleri, Türkiye'de
+    // seçkiye giren yerler.
+    final coverSource = <Map<String, dynamic>>[];
+    var placeTotal = 0;
     Position? userPos;
     if (single && _locationPermissionGranted) {
       try {
@@ -394,6 +542,9 @@ class _MainPageContentState extends State<_MainPageContent> {
             c['must_see'] == true || c['must_see'] == 1;
         final curated = withImage.where(isMust).toList();
         final pool = curated.length >= 3 ? curated : withImage;
+        mustTotal += all.where(isMust).length;
+        if (single) coverSource.addAll(curated);
+        placeTotal += all.length;
 
         // Puan: yarısı mekânın kendi puanı, yarısı yakınlık. Uzaktaki ünlü
         // yer (ör. 30 km ötedeki antik kent) merkezdekilerin arkasına düşer.
@@ -428,6 +579,7 @@ class _MainPageContentState extends State<_MainPageContent> {
         }
       }
       if (!single) {
+        coverSource.addAll(picked);
         // En yüksek puanlılar başta; eşitler her gün farklı sırada.
         picked.shuffle(Random(seed));
         picked.sort((a, b) => _rating(b).compareTo(_rating(a)));
@@ -439,6 +591,11 @@ class _MainPageContentState extends State<_MainPageContent> {
       setState(() {
         _mustSee = picked;
         _mustSeeNearUser = nearUser;
+        _mustSeeTotal = mustTotal;
+        _coverPool = _buildCoverPool(coverSource);
+        // Her açılışta ve yenilemede havuzdan bir fotoğraf seçilir.
+        _coverIndex = Random().nextInt(max(1, _coverPool.length));
+        _placeTotal = placeTotal;
       });
     }
   }
@@ -590,7 +747,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                 delegate: SliverChildListDelegate([
                   if (!_isValidCityId(widget.cityId))
                     _CityDetectingBanner(r: r),
-                  SizedBox(height: r.isTablet ? 24 : 18),
+                  SizedBox(height: r.isTablet ? 30 : 24),
                   if (_mustSee.length >= 3) ...[
                     _SectionHeader(
                       title: 'Görülmesi gerekenler',
@@ -623,6 +780,8 @@ class _MainPageContentState extends State<_MainPageContent> {
                             routes: _recentRoutes,
                             cityId: _activeCityId,
                             scopeLabel: _scopeLabel,
+                            onCreateRoute: () =>
+                                HomeScreen.selectTab(this.context, 2),
                           ),
                         ),
                       ),
@@ -682,7 +841,9 @@ class _MainPageContentState extends State<_MainPageContent> {
                       r: r,
                     ),
                   ],
-                  SizedBox(height: r.isTablet ? 48 : 36),
+                  SizedBox(
+                      height: (r.isTablet ? 48 : 36) +
+                          MediaQuery.paddingOf(context).bottom),
                 ]),
               ),
           ],
@@ -693,162 +854,365 @@ class _MainPageContentState extends State<_MainPageContent> {
 
   // ── AppBar ────────────────────────────────────────────────────────────────
 
-  SliverAppBar _buildAppBar(_R r) {
-    return SliverAppBar(
-      expandedHeight: r.appBarExpandedHeight,
-      floating: true,
-      snap: true,
-      pinned: false,
-      backgroundColor: _teal,
-      elevation: 0,
-      flexibleSpace: FlexibleSpaceBar(
-        background: Container(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              colors: [_teal, _tealDark],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-          child: SafeArea(
-            child: Stack(
-              children: [
-                // ── RouteApp başlık + scope pill'ler ──────────────────
-                Padding(
-                  padding: r.appBarPadding,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      Text(
-                        'Rotala',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: r.fontAppTitle,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: -0.8,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Keşfet · Gez · Paylaş',
-                        style: TextStyle(
-                          color: Colors.white.withOpacity(0.82),
-                          fontSize: r.fontSubtitle,
-                          fontWeight: FontWeight.w400,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                      SizedBox(height: r.isTablet ? 16 : 12),
-                      Row(
-                        children: [
-                          _ScopePill(
-                            label: 'Şehrim',
-                            icon: _myCityEnabled
-                                ? Icons.home_rounded
-                                : Icons.location_off_rounded,
-                            active: _scope == _Scope.myCity,
-                            onTap: () => _onScopeTap(_Scope.myCity),
-                            disabled: !_myCityEnabled,
-                            r: r,
-                          ),
-                          SizedBox(width: r.isTablet ? 10 : 8),
-                          _ScopePill(
-                            label: 'Türkiye',
-                            icon: Icons.public_rounded,
-                            active: _scope == _Scope.turkey,
-                            onTap: () => _onScopeTap(_Scope.turkey),
-                            r: r,
-                          ),
-                          SizedBox(width: r.isTablet ? 10 : 8),
-                          _ScopePill(
-                            label: _scope == _Scope.otherCity &&
-                                    _selectedCityName.isNotEmpty
-                                ? _selectedCityName
-                                : 'Şehir Seç',
-                            icon: Icons.location_city_rounded,
-                            active: _scope == _Scope.otherCity,
-                            onTap: () => _onScopeTap(_Scope.otherCity),
-                            showChevron: true,
-                            r: r,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+  /// Kapak fotoğrafı adayları: yalnızca en üst puan basamağındaki işaretli
+  /// yerler (şehrin simgeleri). En üst basamakta üçten az yer varsa bir alt
+  /// basamak da eklenir. Aynı adlı kayıtlar teke indirilir.
+  List<Map<String, dynamic>> _buildCoverPool(List<Map<String, dynamic>> c) {
+    if (c.isEmpty) return [];
+    final sorted = [...c]..sort((a, b) => _rating(b).compareTo(_rating(a)));
+    final top = _rating(sorted.first);
+    final seen = <String>{};
+    final pool = <Map<String, dynamic>>[];
+    for (final limit in [top, top - 0.5]) {
+      for (final x in sorted) {
+        // Aynı yerin farklı adlı kayıtları aynı fotoğrafı taşır; onlar da
+        // teke iner.
+        if (_rating(x) >= limit &&
+            !seen.contains(_nameKey(x)) &&
+            seen.add((x['imageUrl'] as String?) ?? '')) {
+          seen.add(_nameKey(x));
+          pool.add(x);
+        }
+      }
+      if (pool.length >= 3) break;
+    }
+    return pool;
+  }
 
-                // ── Notification Bell — sağ üst ───────────────────────
-                Positioned(
-                  top: r.isTablet ? 10 : 8,
-                  right: r.hPad,
-                  child: GestureDetector(
-                    onTap: _showNotifications,
+  Map<String, dynamic>? get _coverPlace =>
+      _coverPool.isEmpty ? null : _coverPool[_coverIndex % _coverPool.length];
+
+  SliverAppBar _buildAppBar(_R r) {
+    const toolbar = 48.0;
+    const expanded = 268.0;
+    final cover = _coverPlace;
+    final coverUrl = cover == null
+        ? ''
+        : _thumbUrl(cover['imageUrl'] as String? ?? '', width: 1080);
+    return SliverAppBar(
+      pinned: true,
+      stretch: true,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      automaticallyImplyLeading: false,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      toolbarHeight: toolbar,
+      expandedHeight: expanded,
+      flexibleSpace: LayoutBuilder(
+        builder: (context, cons) {
+          final top = MediaQuery.paddingOf(context).top;
+          // 1 = tam açık, 0 = küçülmüş.
+          final t = ((cons.maxHeight - top - toolbar) / (expanded - toolbar))
+              .clamp(0.0, 1.0);
+          final big = Curves.easeOut.transform(((t - 0.3) / 0.7).clamp(0, 1));
+          final small = 1 - Curves.easeIn.transform((t / 0.4).clamp(0, 1));
+          // Yazılar fotoğraftan önce kaybolur; böylece kaydırırken üst üste
+          // binmezler.
+          final text = Curves.easeOut.transform(((t - 0.6) / 0.4).clamp(0, 1));
+          final chip =
+              Curves.easeOut.transform(((t - 0.82) / 0.18).clamp(0, 1));
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness:
+                  t > 0.4 ? Brightness.light : Brightness.dark,
+              statusBarBrightness: t > 0.4 ? Brightness.dark : Brightness.light,
+            ),
+            child: ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Küçülmüş halin cam zemini
+                  BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: _bg.withOpacity(0.8),
+                        border: Border(
+                          bottom: BorderSide(
+                              color: Colors.black.withOpacity(0.08 * small)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Açık hal: şehrin fotoğrafı, üstünde teal geçiş
+                  Opacity(
+                    opacity: big,
                     child: Stack(
-                      clipBehavior: Clip.none,
+                      fit: StackFit.expand,
                       children: [
-                        // Bell button
-                        Container(
-                          width: r.isTablet ? 44 : 38,
-                          height: r.isTablet ? 44 : 38,
+                        const DecoratedBox(
                           decoration: BoxDecoration(
-                            color: _unreadCount > 0
-                                ? Colors.white.withOpacity(0.25)
-                                : Colors.white.withOpacity(0.15),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.35),
-                              width: 1,
+                            gradient: LinearGradient(
+                              colors: [_teal, Color(0xFF14665C)],
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
                             ),
-                          ),
-                          child: Icon(
-                            _unreadCount > 0
-                                ? Icons.notifications_rounded
-                                : Icons.notifications_outlined,
-                            color: Colors.white,
-                            size: r.isTablet ? 22 : 19,
                           ),
                         ),
-                        // Kırmızı badge
-                        if (_unreadCount > 0)
-                          Positioned(
-                            right: -4,
-                            top: -4,
-                            child: Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE53935),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: _tealDark,
-                                  width: 1.5,
-                                ),
-                              ),
-                              constraints: const BoxConstraints(
-                                minWidth: 18,
-                                minHeight: 18,
-                              ),
-                              child: Text(
-                                _unreadCount > 99
-                                    ? '99+'
-                                    : _unreadCount.toString(),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
+                        if (coverUrl.isNotEmpty)
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 900),
+                            layoutBuilder: (current, previous) => Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                ...previous,
+                                if (current != null) current,
+                              ],
+                            ),
+                            child: CachedNetworkImage(
+                              key: ValueKey(coverUrl),
+                              imageUrl: coverUrl,
+                              fit: BoxFit.cover,
+                              alignment: const Alignment(0, -0.2),
+                              memCacheWidth: 1080,
+                              fadeInDuration: const Duration(milliseconds: 350),
+                              placeholder: (_, __) => const SizedBox.shrink(),
+                              errorWidget: (_, __, ___) =>
+                                  const SizedBox.shrink(),
                             ),
                           ),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Color(0x660B3A34),
+                                Color(0x220B3A34),
+                                Color(0xCC0F5F55),
+                                Color(0xF20E574E),
+                              ],
+                              stops: [0.0, 0.3, 0.72, 1.0],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                ),
-              ],
+                  // Fotoğrafın neresi olduğu: dokununca o yer açılır
+                  if (cover != null && coverUrl.isNotEmpty)
+                    Positioned(
+                      top: top + 8,
+                      left: r.hPad,
+                      right: 80,
+                      child: IgnorePointer(
+                        ignoring: chip < 0.5,
+                        child: Opacity(
+                          opacity: chip,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: _Pressable(
+                              onTap: () => _openCoordOnMap(cover),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.32),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                      color: Colors.white.withOpacity(0.25)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.photo_camera_rounded,
+                                        size: 13, color: Colors.white),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        cover['name'] as String? ?? '',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    const Icon(Icons.chevron_right_rounded,
+                                        size: 15, color: Colors.white),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  // Açık hal: şehir adı, özet satırı, kapsam seçimi
+                  Positioned(
+                    left: r.hPad,
+                    right: r.hPad,
+                    bottom: 18,
+                    child: IgnorePointer(
+                      ignoring: text < 0.5,
+                      child: Opacity(
+                        opacity: text,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _scopeTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 38,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -1.3,
+                                height: 1.05,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              _scopeFacts.isEmpty
+                                  ? 'Keşfet · Gez · Paylaş'
+                                  : _scopeFacts,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withOpacity(0.92),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                Expanded(
+                                    child: _ScopePill(
+                                  label: 'Şehrim',
+                                  icon: _myCityEnabled
+                                      ? Icons.near_me_rounded
+                                      : Icons.location_off_rounded,
+                                  active: _scope == _Scope.myCity,
+                                  onTap: () => _onScopeTap(_Scope.myCity),
+                                  disabled: !_myCityEnabled,
+                                  r: r,
+                                )),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: _ScopePill(
+                                  label: 'Türkiye',
+                                  icon: Icons.public_rounded,
+                                  active: _scope == _Scope.turkey,
+                                  onTap: () => _onScopeTap(_Scope.turkey),
+                                  r: r,
+                                )),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                    child: _ScopePill(
+                                  label: _scope == _Scope.otherCity &&
+                                          _selectedCityName.isNotEmpty
+                                      ? _selectedCityName
+                                      : 'Şehir seç',
+                                  icon: Icons.location_city_rounded,
+                                  active: _scope == _Scope.otherCity,
+                                  onTap: () => _onScopeTap(_Scope.otherCity),
+                                  showChevron: true,
+                                  r: r,
+                                )),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Küçülmüş hal: ortada şehir adı
+                  Positioned(
+                    top: top,
+                    left: 64,
+                    right: 64,
+                    height: toolbar,
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: small,
+                        child: Center(
+                          child: Text(
+                            _scopeTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: _textPrimary,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Bildirimler: her iki halde de sağ üstte
+                  Positioned(
+                    top: top + 5,
+                    right: r.hPad,
+                    child: _Pressable(
+                      onTap: _showNotifications,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: Color.lerp(Colors.white,
+                                  Colors.white.withOpacity(0.22), big),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Color.lerp(const Color(0xFFE6E9EC),
+                                    Colors.white.withOpacity(0.4), big)!,
+                              ),
+                            ),
+                            child: Icon(
+                              _unreadCount > 0
+                                  ? Icons.notifications_rounded
+                                  : Icons.notifications_none_rounded,
+                              color:
+                                  Color.lerp(_textPrimary, Colors.white, big),
+                              size: 20,
+                            ),
+                          ),
+                          if (_unreadCount > 0)
+                            Positioned(
+                              right: -3,
+                              top: -3,
+                              child: Container(
+                                padding: const EdgeInsets.all(3),
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFFE53935),
+                                  shape: BoxShape.circle,
+                                ),
+                                constraints: const BoxConstraints(
+                                    minWidth: 18, minHeight: 18),
+                                child: Text(
+                                  _unreadCount > 99
+                                      ? '99+'
+                                      : _unreadCount.toString(),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -873,9 +1237,9 @@ class _MustSeeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final width = r.isTablet ? 190.0 : 148.0;
+    final width = r.isTablet ? 200.0 : 164.0;
     return SizedBox(
-      height: r.isTablet ? 240 : 196,
+      height: r.isTablet ? 260 : 216,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(horizontal: r.hPad),
@@ -886,10 +1250,11 @@ class _MustSeeRow extends StatelessWidget {
           final visits = visitCounts[c['id']] ?? 0;
           final rating = _rating(c);
           final km = c['_km'] as double?;
-          return GestureDetector(
+          final type = _typeLabels[c['type_id']];
+          return _Pressable(
             onTap: () => onTap(c),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(12),
               child: SizedBox(
                 width: width,
                 child: Stack(fit: StackFit.expand, children: [
@@ -949,6 +1314,18 @@ class _MustSeeRow extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (type != null) ...[
+                          Text(
+                            type.toUpperCase(),
+                            style: TextStyle(
+                              color: Colors.white.withOpacity(0.85),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                        ],
                         Text(
                           c['name'] as String? ?? '',
                           maxLines: 2,
@@ -1025,64 +1402,53 @@ class _ScopePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final effectiveActive = active && !disabled;
-
-    Color fgColor() {
-      if (effectiveActive) return _teal;
-      if (disabled) return Colors.white.withOpacity(0.28);
-      return Colors.white;
-    }
-
-    final hPad = r.isTablet ? 16.0 : 12.0;
-    final vPad = r.isTablet ? 8.0 : 6.0;
-    final iconSize = r.isTablet ? 15.0 : 13.0;
-
-    return GestureDetector(
+    final on = active && !disabled;
+    final fg = on
+        ? const Color(0xFF14665C)
+        : Colors.white.withOpacity(disabled ? 0.45 : 1);
+    return _Pressable(
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
-          color: effectiveActive
+          color: on
               ? Colors.white
-              : disabled
-                  ? Colors.white.withOpacity(0.07)
-                  : Colors.white.withOpacity(0.18),
-          borderRadius: BorderRadius.circular(20),
+              : Colors.white.withOpacity(disabled ? 0.08 : 0.2),
+          borderRadius: BorderRadius.circular(999),
           border: Border.all(
-            color: effectiveActive
-                ? Colors.white
-                : disabled
-                    ? Colors.white.withOpacity(0.14)
-                    : Colors.white.withOpacity(0.35),
-            width: 1,
+            color: on ? Colors.white : Colors.white.withOpacity(0.38),
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: iconSize, color: fgColor()),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: r.fontPill,
-                fontWeight: FontWeight.w700,
-                color: fgColor(),
+        alignment: Alignment.center,
+        // İçerik dar ekranda sığmazsa kırpılmak yerine hafifçe küçülür;
+        // uzun şehir adları belli bir genişlikten sonra üç noktayla biter.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 78),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
               ),
-            ),
-            if (showChevron) ...[
-              const SizedBox(width: 2),
-              Icon(Icons.keyboard_arrow_down_rounded,
-                  size: r.isTablet ? 16 : 14, color: fgColor()),
+              if (showChevron)
+                Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: fg),
             ],
-            if (disabled) ...[
-              const SizedBox(width: 3),
-              Icon(Icons.lock_rounded,
-                  size: r.isTablet ? 12 : 10,
-                  color: Colors.white.withOpacity(0.28)),
-            ],
-          ],
+          ),
         ),
       ),
     );
@@ -1245,6 +1611,47 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
 // Section Header
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Basınca hafifçe küçülen ve dokunuşta titreşim veren sarmalayıcı.
+class _Pressable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+
+  const _Pressable({required this.child, this.onTap});
+
+  @override
+  State<_Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<_Pressable> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (_down != v) setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.onTap == null ? null : (_) => _set(true),
+      onTapCancel: () => _set(false),
+      onTapUp: (_) => _set(false),
+      onTap: widget.onTap == null
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              widget.onTap!();
+            },
+      child: AnimatedScale(
+        scale: _down ? 0.96 : 1,
+        duration: const Duration(milliseconds: 130),
+        curve: Curves.easeOut,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _SectionHeader extends StatelessWidget {
   final String title;
   final IconData icon;
@@ -1269,15 +1676,6 @@ class _SectionHeader extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: r.hPad),
         child: Row(
           children: [
-            Container(
-              padding: EdgeInsets.all(r.isTablet ? 11 : 9),
-              decoration: BoxDecoration(
-                color: _tealLight,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: _teal, size: r.isTablet ? 22 : 18),
-            ),
-            SizedBox(width: r.isTablet ? 14 : 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1285,10 +1683,10 @@ class _SectionHeader extends StatelessWidget {
                   Text(
                     title,
                     style: TextStyle(
-                      fontSize: r.fontSection,
+                      fontSize: r.fontSection + 5,
                       fontWeight: FontWeight.w800,
                       color: _textPrimary,
-                      letterSpacing: -0.3,
+                      letterSpacing: -0.6,
                     ),
                   ),
                   if (subtitle != null) ...[
@@ -1296,7 +1694,7 @@ class _SectionHeader extends StatelessWidget {
                     Text(
                       subtitle!,
                       style: TextStyle(
-                        fontSize: r.fontSectionSub,
+                        fontSize: r.fontSectionSub + 1,
                         color: _textMuted,
                         fontWeight: FontWeight.w400,
                       ),
@@ -1384,12 +1782,12 @@ class _RouteCard extends StatelessWidget {
     final hasImage = coverImage.isNotEmpty;
     final colors = _gradients[index % _gradients.length];
 
-    return GestureDetector(
+    return _Pressable(
       onTap: onTap,
       child: Container(
         width: r.routeCardWidth,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(12),
           boxShadow: [
             BoxShadow(
               color: hasImage
@@ -1401,7 +1799,7 @@ class _RouteCard extends StatelessWidget {
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(12),
           child: Stack(fit: StackFit.expand, children: [
             if (hasImage)
               CachedNetworkImage(
@@ -1554,12 +1952,12 @@ class _HorizontalCoordCard extends StatelessWidget {
     final visitCount = coord['visit_count'] as int? ?? 0;
     final hasImage = imageUrl.isNotEmpty;
 
-    return GestureDetector(
+    return _Pressable(
       onTap: onTap,
       child: Container(
         width: r.coordCardWidth,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(12),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withOpacity(0.14),
@@ -1569,7 +1967,7 @@ class _HorizontalCoordCard extends StatelessWidget {
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(12),
           child: Stack(fit: StackFit.expand, children: [
             if (hasImage)
               CachedNetworkImage(
@@ -1662,7 +2060,7 @@ class _HorizontalCoordCard extends StatelessWidget {
                   color: rank <= 3
                       ? Colors.amber.shade700
                       : Colors.black.withOpacity(0.45),
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (rank <= 3) ...[
@@ -1729,7 +2127,7 @@ class _LeaderboardList extends StatelessWidget {
       margin: EdgeInsets.symmetric(horizontal: r.hPad),
       decoration: BoxDecoration(
         color: _cardBg,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.07),
@@ -1739,7 +2137,7 @@ class _LeaderboardList extends StatelessWidget {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(12),
         child: Column(
           children: [
             for (int i = 0; i < users.length; i++) ...[
