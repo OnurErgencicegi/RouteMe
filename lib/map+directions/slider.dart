@@ -408,7 +408,8 @@ class _SliderWidgetState extends State<SliderWidget> {
               child: Column(
                 children: [
                   _buildHeader(MediaQuery.of(context).size.height),
-                  WikiInfoCard(coordId: widget.coordId),
+                  WikiInfoCard(
+                      coordId: widget.coordId, headerImageUrl: widget.imageUrl),
                   _buildBody(),
                 ],
               ),

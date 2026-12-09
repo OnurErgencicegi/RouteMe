@@ -8,6 +8,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/theme/place_cell.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const _teal = Color(0xFF2BAE9A);
@@ -19,6 +20,16 @@ const _textMuted = Color(0xFF9B9B9B);
 /// Aynı oturumda aynı mekân tekrar açılınca ağa gitmemek için.
 final Map<String, Map<String, dynamic>?> _memo = {};
 
+/// Görselin dosya adı: küçük resim öneki ("330px-") ve kodlama farkları atılır.
+String _fileKey(String url) {
+  if (url.isEmpty) return '';
+  final last = Uri.decodeFull(url.split('?').first.split('/').last);
+  return last
+      .replaceFirst(RegExp(r'^\d+px-'), '')
+      .replaceAll('_', ' ')
+      .toLowerCase();
+}
+
 String _deviceLang() {
   final code = PlatformDispatcher.instance.locale.languageCode.toLowerCase();
   return const {'tr', 'en', 'de', 'ru'}.contains(code) ? code : 'en';
@@ -26,7 +37,12 @@ String _deviceLang() {
 
 class WikiInfoCard extends StatefulWidget {
   final int coordId;
-  const WikiInfoCard({super.key, required this.coordId});
+
+  /// Panelin başlığında zaten görünen görsel; Vikipedi'nin görseli aynı
+  /// dosyaysa hücrede tekrar kullanılmaz, tema zemin gösterilir.
+  final String headerImageUrl;
+  const WikiInfoCard(
+      {super.key, required this.coordId, this.headerImageUrl = ''});
 
   @override
   State<WikiInfoCard> createState() => _WikiInfoCardState();
@@ -87,69 +103,56 @@ class _WikiInfoCardState extends State<WikiInfoCard> {
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
-      child: info == null
-          ? const SizedBox(width: double.infinity)
-          : Material(
-              color: Colors.white,
-              child: InkWell(
-                onTap: _openSheet,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: Color(0xFFEFEDE8)),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        (info['extract'] as String? ?? '').trim(),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          height: 1.42,
-                          color: _textBody,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          const Icon(Icons.menu_book_rounded,
-                              size: 13, color: _textMuted),
-                          const SizedBox(width: 5),
-                          Expanded(
-                            child: Text(
-                              'Kaynak: ${info['source'] ?? 'Wikipedia'} · '
-                              '${info['license'] ?? 'CC BY-SA'}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: _textMuted,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          const Text(
-                            'Devamını oku',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _teal,
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right_rounded,
-                              size: 16, color: _teal),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+      child:
+          info == null ? const SizedBox(width: double.infinity) : _cell(info),
+    );
+  }
+
+  Widget _cell(Map<String, dynamic> info) {
+    final wikiImage = info['image_url'] as String? ?? '';
+    // Başlıktaki görselle aynı dosyaysa alt alta iki kez görünmesin.
+    final sameAsHeader = wikiImage.isNotEmpty &&
+        _fileKey(wikiImage) == _fileKey(widget.headerImageUrl);
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+      child: TealInfoCell(
+        imageUrl: sameAsHeader ? '' : wikiImage,
+        fallbackIcon: Icons.menu_book_rounded,
+        onTap: _openSheet,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TealInfoChip(
+              icon: Icons.menu_book_rounded,
+              label: '${info['source'] ?? 'Wikipedia'}',
+            ),
+            const SizedBox(height: 6),
+            Text(
+              (info['extract'] as String? ?? '').trim(),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: Colors.white.withOpacity(0.95),
               ),
             ),
+            const SizedBox(height: 6),
+            Text(
+              '${info['license'] ?? 'CC BY-SA'} · Devamını oku',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Colors.white.withOpacity(0.78),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

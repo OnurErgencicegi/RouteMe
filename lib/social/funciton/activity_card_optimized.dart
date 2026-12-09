@@ -339,8 +339,11 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         widget.activity.latitude != null &&
         widget.activity.longitude != null;
 
+    final when = _relativeTime(widget.activity.createdAt);
+    final hasPlace = widget.activity.placeName.isNotEmpty;
+
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         // Avatar
         GestureDetector(
@@ -383,98 +386,126 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
                     color: _textPrimary,
                   ),
                 ),
-                if (widget.activity.placeName.isNotEmpty)
-                  Row(
-                    children: [
+                const SizedBox(height: 2),
+                // Mekân ve zaman tek satırda: "Kız Kalesi · 3 gün önce"
+                Row(
+                  children: [
+                    if (hasPlace) ...[
                       const Icon(Icons.location_on, size: 12, color: _teal),
                       const SizedBox(width: 2),
                       Flexible(
                         child: Text(
                           widget.activity.placeName,
-                          style: const TextStyle(fontSize: 12, color: _teal),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, color: _teal),
                         ),
                       ),
                     ],
-                  ),
+                    if (when.isNotEmpty)
+                      Text(
+                        hasPlace ? ' · $when' : when,
+                        maxLines: 1,
+                        style:
+                            const TextStyle(fontSize: 12.5, color: _textMuted),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
         ),
         const SizedBox(width: 8),
 
-        // Trailing: date + place chip + 3 nokta menü
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  widget.activity.createdAt,
-                  style: const TextStyle(fontSize: 11, color: _textMuted),
-                ),
-                ...[
-                  const SizedBox(width: 4),
-                  SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: PopupMenuButton<String>(
-                      padding: EdgeInsets.zero,
-                      iconSize: 18,
-                      icon: Icon(Icons.more_vert,
-                          size: 18, color: Colors.grey[400]),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                      itemBuilder: (_) => _isOwnPost
-                          ? [
-                              PopupMenuItem(
-                                value: 'delete',
-                                child: Row(children: [
-                                  Icon(Icons.delete_rounded,
-                                      size: 16, color: _dangerRed),
-                                  const SizedBox(width: 8),
-                                  Text('Sil',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          color: _dangerRed,
-                                          fontWeight: FontWeight.w600)),
-                                ]),
-                              ),
-                            ]
-                          : [
-                              PopupMenuItem(
-                                value: 'report',
-                                child: Row(children: [
-                                  Icon(Icons.flag_rounded,
-                                      size: 16, color: _dangerRed),
-                                  const SizedBox(width: 8),
-                                  Text('Bildir',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          color: _dangerRed,
-                                          fontWeight: FontWeight.w600)),
-                                ]),
-                              ),
-                            ],
-                      onSelected: (val) {
-                        if (val == 'delete') _handleDeleteActivity();
-                        if (val == 'report') _handleReportActivity();
-                      },
+        // Sağda yan yana: mekân görseli ve menü
+        if (showPlaceChip) ...[
+          _buildPlaceChip(),
+          const SizedBox(width: 2),
+        ],
+        SizedBox(
+          width: 28,
+          height: 28,
+          child: PopupMenuButton<String>(
+            padding: EdgeInsets.zero,
+            iconSize: 18,
+            icon: Icon(Icons.more_vert, size: 18, color: Colors.grey[400]),
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            itemBuilder: (_) => _isOwnPost
+                ? [
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Row(children: [
+                        Icon(Icons.delete_rounded, size: 16, color: _dangerRed),
+                        const SizedBox(width: 8),
+                        Text('Sil',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: _dangerRed,
+                                fontWeight: FontWeight.w600)),
+                      ]),
                     ),
-                  ),
-                ],
-              ],
-            ),
-            if (showPlaceChip) ...[
-              const SizedBox(height: 6),
-              _buildPlaceChip(),
-            ],
-          ],
+                  ]
+                : [
+                    PopupMenuItem(
+                      value: 'report',
+                      child: Row(children: [
+                        Icon(Icons.flag_rounded, size: 16, color: _dangerRed),
+                        const SizedBox(width: 8),
+                        Text('Bildir',
+                            style: TextStyle(
+                                fontSize: 13,
+                                color: _dangerRed,
+                                fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ],
+            onSelected: (val) {
+              if (val == 'delete') _handleDeleteActivity();
+              if (val == 'report') _handleReportActivity();
+            },
+          ),
         ),
       ],
     );
+  }
+
+  /// "04/05/2026 22:42" ya da ISO tarihini "3 gün önce" gibi gösterir.
+  /// Çözülemezse gelen metni olduğu gibi döndürür.
+  static String _relativeTime(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return '';
+    DateTime? t;
+    final m = RegExp(r'^(\d{2})/(\d{2})/(\d{4})(?:\s+(\d{2}):(\d{2}))?')
+        .firstMatch(text);
+    if (m != null) {
+      t = DateTime(int.parse(m[3]!), int.parse(m[2]!), int.parse(m[1]!),
+          int.parse(m[4] ?? '0'), int.parse(m[5] ?? '0'));
+    } else {
+      t = DateTime.tryParse(text)?.toLocal();
+    }
+    if (t == null) return text;
+    final d = DateTime.now().difference(t);
+    if (d.isNegative || d.inMinutes < 1) return 'şimdi';
+    if (d.inMinutes < 60) return '${d.inMinutes} dk önce';
+    if (d.inHours < 24) return '${d.inHours} sa önce';
+    if (d.inDays < 7) return '${d.inDays} gün önce';
+    const months = [
+      'Oca',
+      'Şub',
+      'Mar',
+      'Nis',
+      'May',
+      'Haz',
+      'Tem',
+      'Ağu',
+      'Eyl',
+      'Eki',
+      'Kas',
+      'Ara'
+    ];
+    final sameYear = t.year == DateTime.now().year;
+    return '${t.day} ${months[t.month - 1]}${sameYear ? '' : ' ${t.year}'}';
   }
 
   Widget _buildPlaceChip() {

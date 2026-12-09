@@ -868,10 +868,13 @@ class ProfileScreenState extends State<ProfileScreen>
     if (visits == null) return;
     final all = await computeAll(visits);
     if (!mounted) return;
-    setState(() => _earned = all.where((a) => a.unlocked).toList());
+    // Profilde yalnızca şehir sefirlikleri görünür; diğer başarımlar
+    // kazanıldığı an kutlama ekranında ve başarımlar sayfasında gösterilir.
+    setState(() => _earned =
+        all.where((a) => a.unlocked && a.id.endsWith('_envoy')).toList());
   }
 
-  /// Kazanılan rozetler; dokununca adları ve açıklamalarıyla listelenir.
+  /// Sefiri olunan şehirler; dokununca kazanılan tüm başarımlar listelenir.
   Widget _buildEarnedBadges() {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -889,11 +892,27 @@ class ProfileScreenState extends State<ProfileScreen>
           separatorBuilder: (_, __) => const SizedBox(width: 6),
           itemBuilder: (_, i) => IgnorePointer(
             child: Container(
+              padding: const EdgeInsets.fromLTRB(2, 2, 10, 2),
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 1.5),
+                color: Colors.black.withOpacity(0.32),
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: Colors.white.withOpacity(0.7)),
               ),
-              child: AchievementBadge(achievement: _earned[i], size: 27),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AchievementBadge(achievement: _earned[i], size: 24),
+                  const SizedBox(width: 6),
+                  Text(
+                    _earned[i].title,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

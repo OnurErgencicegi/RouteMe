@@ -1088,7 +1088,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                                     child: _ScopePill(
                                   label: 'Şehrim',
                                   icon: _myCityEnabled
-                                      ? Icons.near_me_rounded
+                                      ? Icons.home_rounded
                                       : Icons.location_off_rounded,
                                   active: _scope == _Scope.myCity,
                                   onTap: () => _onScopeTap(_Scope.myCity),

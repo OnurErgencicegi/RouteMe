@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:timeago/timeago.dart' as timeago;
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/flask_request/notification_model.dart';
@@ -23,9 +24,13 @@ const _red = Color(0xFFE53935);
 class CustomHeader extends StatefulWidget {
   final String title;
 
+  /// Verilirse başlık yerine, dokununca aramayı açan bir arama çubuğu çizilir.
+  final VoidCallback? onSearchTap;
+
   const CustomHeader({
     Key? key,
     this.title = 'RouteApp',
+    this.onSearchTap,
   }) : super(key: key);
 
   @override
@@ -54,37 +59,83 @@ class _CustomHeaderState extends State<CustomHeader> {
 
   @override
   Widget build(BuildContext context) {
+    final search = widget.onSearchTap;
+    // Beyaz zeminde saat ve durum simgeleri koyu çizilsin.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: _buildBar(search),
+    );
+  }
+
+  Widget _buildBar(VoidCallback? search) {
     return Container(
-      decoration: BoxDecoration(
-        color: _cardColor,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.06),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
+      color: _cardColor,
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: EdgeInsets.fromLTRB(14, 8, 14, search != null ? 6 : 10),
           child: Row(
             children: [
-              _buildLogo(),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.title,
-                  style: const TextStyle(
-                    color: _textPrimary,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -0.5,
+              if (search != null) ...[
+                // Solda uygulama ikonu, sağda zil: çubuk ikisinin ortasında durur.
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.asset('assets/images/app_icon.png',
+                      width: 38, height: 38, fit: BoxFit.cover),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: _buildSearchField(search)),
+              ] else ...[
+                _buildLogo(),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    style: const TextStyle(
+                      color: _textPrimary,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.5,
+                    ),
                   ),
                 ),
-              ),
+              ],
+              const SizedBox(width: 10),
               _buildNotificationButton(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Yazı alanı gibi görünür ama dokununca arama sayfasını açar.
+  Widget _buildSearchField(VoidCallback onTap) {
+    return Semantics(
+      button: true,
+      label: 'Ara',
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF1F3F5),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.search_rounded, size: 20, color: Color(0xFF7A7A7A)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Kullanıcı, mekân, rota ara',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14.5, color: Color(0xFF7A7A7A)),
+                ),
+              ),
             ],
           ),
         ),
@@ -119,7 +170,7 @@ class _CustomHeaderState extends State<CustomHeader> {
             height: 38,
             decoration: BoxDecoration(
               color: _unreadCount > 0 ? _tealPale : _bgColor,
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(19),
               border: Border.all(
                 color: _unreadCount > 0 ? _tealMid : _border,
                 width: 1,

@@ -292,6 +292,9 @@ class _HomeScreenState extends State<HomeScreen> {
           if (shouldShowHeader)
             CustomHeader(
               title: _getHeaderTitle(),
+              // Sosyal sekmesinde başlık yerine arama çubuğu durur.
+              onSearchTap:
+                  _selectedIndex == 1 ? () => openSocialSearch(context) : null,
             ),
           Expanded(
             child: (_selectedIndex == HomeScreen.profileTab && isGuest)
