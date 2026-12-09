@@ -1,5 +1,7 @@
 import 'dart:math';
 
+part 'districts_data.dart';
+
 /// Bir ilçe ve merkezinin konumu.
 class District {
   final String name;
@@ -8,10 +10,9 @@ class District {
   const District(this.name, this.lat, this.lon);
 }
 
-/// İl plakasına göre ilçe merkezleri. Mekân verisinde ilçe bilgisi olmadığı
-/// için bir mekân, merkezi en yakın olan ilçeye sayılır; sınıra yakın yerler
-/// komşu ilçeye düşebilir. Listede olmayan illerde ilçe ayrımı gösterilmez.
-const Map<int, List<District>> districtCenters = {
+/// Elle girilmiş ilçe merkezleri (kasaba merkezi). Burada olan il için üretilmiş
+/// liste yerine bu kullanılır.
+const Map<int, List<District>> _handTuned = {
   7: [
     District('Muratpaşa', 36.885, 30.707),
     District('Konyaaltı', 36.868, 30.635),
@@ -35,9 +36,15 @@ const Map<int, List<District>> districtCenters = {
   ],
 };
 
+/// Bir ilin ilçeleri (81 il). Mekân verisinde ilçe bilgisi olmadığı için bir
+/// mekân, merkezi en yakın olan ilçeye sayılır; sınıra yakın yerler komşu
+/// ilçeye düşebilir.
+List<District>? districtsOf(int cityId) =>
+    _handTuned[cityId] ?? _generatedDistricts[cityId];
+
 /// [lat],[lon] noktasına merkezi en yakın ilçe; il listede yoksa null.
 District? nearestDistrict(int cityId, double lat, double lon) {
-  final list = districtCenters[cityId];
+  final list = districtsOf(cityId);
   if (list == null) return null;
   District? best;
   var bestD = double.infinity;

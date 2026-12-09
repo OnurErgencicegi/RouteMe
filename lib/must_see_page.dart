@@ -9,7 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:routeappyeni/create_route/send_request_to_api.dart';
 import 'package:routeappyeni/map+directions/map/map.dart';
 import 'package:routeappyeni/theme/app_theme.dart';
-import 'package:routeappyeni/theme/districts.dart';
 
 class MustSeePage extends StatefulWidget {
   final int cityId;
@@ -40,20 +39,25 @@ class MustSeePage extends StatefulWidget {
 class _MustSeePageState extends State<MustSeePage> {
   String? _busy; // rotası oluşturulmakta olan ilçe
 
-  /// İlçenin merkezinden başlayan 8 duraklı bir rota oluşturup açar.
+  /// İlçedeki yerlerin ortasından başlayan 8 duraklı bir rota oluşturup açar.
+  /// Başlangıç ilçe merkezi değil yerlerin ortanca konumudur: alan merkezi dağda
+  /// kalabilir, gezilecek yerler ise bir arada durur.
   Future<void> _createRoute(String name) async {
     if (_busy != null) return;
-    District? d;
-    for (final e in districtCenters[widget.cityId] ?? const <District>[]) {
-      if (e.name == name) d = e;
+    final places = widget.byDistrict[name] ?? const [];
+    if (places.isEmpty) return;
+    double median(String key) {
+      final v = places.map((p) => (p[key] as num).toDouble()).toList()..sort();
+      return v[v.length ~/ 2];
     }
-    if (d == null) return;
+
+    final lat = median('latitude'), lon = median('longitude');
     setState(() => _busy = name);
     final result = await sendRouteRequestToApi(
       context: context,
       cityId: widget.cityId,
-      latitude: d.lat,
-      longitude: d.lon,
+      latitude: lat,
+      longitude: lon,
       locationCount: 8,
       mustIncludeIds: const [],
       routeName: '$name Rotası',
