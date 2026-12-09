@@ -564,7 +564,16 @@ class ProfileScreenState extends State<ProfileScreen>
 
   Widget _buildAppBarActions() {
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.more_vert, color: Colors.white),
+      icon: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.black.withOpacity(0.28),
+          border: Border.all(color: Colors.white.withOpacity(0.35)),
+        ),
+        child: const Icon(Icons.more_vert, color: Colors.white, size: 20),
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       color: Colors.white,
       elevation: 8,

@@ -113,9 +113,8 @@ class _WikiInfoCardState extends State<WikiInfoCard> {
     // Başlıktaki görselle aynı dosyaysa alt alta iki kez görünmesin.
     final sameAsHeader = wikiImage.isNotEmpty &&
         _fileKey(wikiImage) == _fileKey(widget.headerImageUrl);
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 8),
       child: TealInfoCell(
         imageUrl: sameAsHeader ? '' : wikiImage,
         fallbackIcon: Icons.menu_book_rounded,

@@ -559,6 +559,12 @@ class _RouteCardState extends State<_RouteCard>
   Color get accent =>
       widget.accentOverride ?? _accents[widget.index % _accents.length];
 
+  int get _seed {
+    final v = widget.route['route_id'] ?? widget.route['id'];
+    final id = v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+    return id != 0 ? id : widget.index + 1;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -639,15 +645,14 @@ class _RouteCardState extends State<_RouteCard>
                           border: Border.all(
                               color: accent.withOpacity(0.20), width: 1),
                         ),
-                        child: Center(
-                          child: Text(
-                            (widget.index + 1).toString().padLeft(2, '0'),
-                            style: TextStyle(
-                              color: accent,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -0.5,
-                            ),
+                        // Rotanın küçük çizimi. Gerçek güzergâh değil: şekil
+                        // rota numarasından üretilir (aynı rota hep aynı şekil),
+                        // nokta sayısı durak sayısıdır.
+                        child: CustomPaint(
+                          painter: _RouteGlyphPainter(
+                            seed: _seed,
+                            stops: stops is num ? stops.toInt() : 4,
+                            color: accent,
                           ),
                         ),
                       ),
@@ -867,4 +872,67 @@ class _ArcsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ArcsPainter o) => o.color != color;
+}
+
+// ─── Rota çizimi (numara kutusunun yerine) ────────────────────────────────────
+
+class _RouteGlyphPainter extends CustomPainter {
+  final int seed;
+  final int stops;
+  final Color color;
+  _RouteGlyphPainter(
+      {required this.seed, required this.stops, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = stops.clamp(3, 6);
+    final rnd = math.Random(seed * 7919 + 13);
+    const pad = 11.0;
+    final w = size.width - pad * 2, h = size.height - pad * 2;
+
+    // Noktalar bir eksende eşit ilerler, diğerinde sağa sola savrulur.
+    final vertical = rnd.nextBool();
+    final flip = rnd.nextBool();
+    var side = rnd.nextBool() ? 1.0 : -1.0;
+    final pts = <Offset>[];
+    for (int i = 0; i < n; i++) {
+      final t = i / (n - 1);
+      final cross = 0.5 + side * (0.22 + rnd.nextDouble() * 0.28);
+      side = -side;
+      final a = flip ? 1 - t : t;
+      pts.add(vertical
+          ? Offset(pad + cross * w, pad + a * h)
+          : Offset(pad + a * w, pad + cross * h));
+    }
+
+    // Noktalardan geçen yumuşak eğri (Catmull-Rom).
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (int i = 0; i < n - 1; i++) {
+      final p0 = pts[i == 0 ? 0 : i - 1], p1 = pts[i], p2 = pts[i + 1];
+      final p3 = pts[i + 2 < n ? i + 2 : n - 1];
+      final c1 = p1 + (p2 - p0) / 6, c2 = p2 - (p3 - p1) / 6;
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color.withOpacity(0.55)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeCap = StrokeCap.round,
+    );
+
+    final fill = Paint()..color = color;
+    final white = Paint()..color = Colors.white;
+    for (int i = 1; i < n - 1; i++) {
+      canvas.drawCircle(pts[i], 2.4, fill);
+    }
+    canvas.drawCircle(pts.first, 4.2, fill);
+    canvas.drawCircle(pts.first, 1.8, white);
+    canvas.drawCircle(pts.last, 4.2, fill);
+  }
+
+  @override
+  bool shouldRepaint(_RouteGlyphPainter o) =>
+      o.seed != seed || o.stops != stops || o.color != color;
 }

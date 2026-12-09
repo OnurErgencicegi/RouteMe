@@ -1304,6 +1304,12 @@ class _MapScreenState extends State<MapScreen>
             createdBy: _selectedLocation?['created_by'] as String?, // ← EKLENDİ
             cityId: (_selectedLocation?['city_id'] as int?) ??
                 _activeCityId, // ← EKLENDİ
+            isInRange: () =>
+                _rangeListener?.activeMarkers
+                    .contains(_parseCoordId(_selectedLocation)) ??
+                false,
+            latitude: (_selectedLocation?['latitude'] as num?)?.toDouble(),
+            longitude: (_selectedLocation?['longitude'] as num?)?.toDouble(),
             onClose: () => setState(() {
               _isSliderVisible = false;
               _selectedLocation = null;

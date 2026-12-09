@@ -30,6 +30,10 @@ class ActivityCardOptimized extends StatefulWidget {
   final void Function(ActivityModel activity)? onPlaceTap;
   final VoidCallback? onDeleted;
 
+  /// Mekân panelindeki görünüm: fotoğraf kartı doldurur; isim, açıklama ve
+  /// beğeni/yorum fotoğrafın üstünde durur. Fotoğrafsız paylaşımda etkisizdir.
+  final bool immersive;
+
   const ActivityCardOptimized({
     Key? key,
     required this.activity,
@@ -37,6 +41,7 @@ class ActivityCardOptimized extends StatefulWidget {
     this.onCommentUserTap,
     this.onPlaceTap,
     this.onDeleted,
+    this.immersive = false,
   }) : super(key: key);
 
   @override
@@ -286,6 +291,8 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     final bool hasImage = widget.activity.postImage.isNotEmpty;
     final bool hasCaption = widget.activity.postCaption.isNotEmpty;
 
+    if (widget.immersive && hasImage) return _buildImmersive(hasCaption);
+
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
       elevation: 0,
@@ -423,13 +430,19 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
           _buildPlaceChip(),
           const SizedBox(width: 2),
         ],
-        SizedBox(
+        _buildMenu(Colors.grey[400]!),
+      ],
+    );
+  }
+
+  Widget _buildMenu(Color iconColor) {
+    return SizedBox(
           width: 28,
           height: 28,
           child: PopupMenuButton<String>(
             padding: EdgeInsets.zero,
             iconSize: 18,
-            icon: Icon(Icons.more_vert, size: 18, color: Colors.grey[400]),
+            icon: Icon(Icons.more_vert, size: 18, color: iconColor),
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             itemBuilder: (_) => _isOwnPost
@@ -466,7 +479,172 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
               if (val == 'report') _handleReportActivity();
             },
           ),
+        );
+  }
+
+  // ─── Mekân paneli görünümü ────────────────────────────────────────────────
+
+  Widget _buildImmersive(bool hasCaption) {
+    final a = widget.activity;
+    final when = _relativeTime(a.createdAt);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF102824).withOpacity(0.18),
+                blurRadius: 22,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: AspectRatio(
+              aspectRatio: 4 / 5,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CachedNetworkImage(
+                    imageUrl: a.postImage,
+                    fit: BoxFit.cover,
+                    memCacheHeight: 900,
+                    placeholder: (_, __) => Container(color: _tealPale),
+                    errorWidget: (_, __, ___) => Container(
+                      color: _tealPale,
+                      child: const Icon(Icons.broken_image, color: _teal),
+                    ),
+                  ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x80061C19),
+                          Color(0x00061C19),
+                          Color(0x00061C19),
+                          Color(0xD9061C19),
+                        ],
+                        stops: [0.0, 0.26, 0.55, 1.0],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 12,
+                    left: 14,
+                    right: 8,
+                    child: Row(
+                      children: [
+                        GestureDetector(
+                          onTap: widget.onUserTap,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _tealPale,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                            child: ClipOval(
+                              child: a.pfpImageUrl.isNotEmpty
+                                  ? CachedNetworkImage(
+                                      imageUrl: a.pfpImageUrl,
+                                      fit: BoxFit.cover,
+                                      memCacheHeight: 100,
+                                      errorWidget: (_, __, ___) => const Icon(
+                                          Icons.person,
+                                          color: _textMuted),
+                                    )
+                                  : const Icon(Icons.person, color: _textMuted),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: widget.onUserTap,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  a.nickName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                if (when.isNotEmpty)
+                                  Text(
+                                    when,
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.8),
+                                      fontSize: 11.5,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        _buildMenu(Colors.white),
+                      ],
+                    ),
+                  ),
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 8,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (hasCaption)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4, bottom: 4),
+                            child: Text(
+                              a.postCaption,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                height: 1.4,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        Row(
+                          children: [
+                            _buildLikeButton(idle: Colors.white),
+                            const SizedBox(width: 14),
+                            _buildCommentButton(idle: Colors.white),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
+        if (_commentsExpanded)
+          Container(
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _cardColor,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: _border),
+            ),
+            child: _buildCommentsSection(),
+          ),
       ],
     );
   }
@@ -566,7 +744,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     );
   }
 
-  Widget _buildLikeButton() {
+  Widget _buildLikeButton({Color idle = _textMuted}) {
     return TapBurst(
       icon: Icons.favorite,
       color: _likeColor,
@@ -580,14 +758,14 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
             children: [
               Icon(
                 _isLiked ? Icons.favorite : Icons.favorite_border,
-                color: _isLiked ? _likeColor : _textMuted,
+                color: _isLiked ? _likeColor : idle,
                 size: 22,
               ),
               const SizedBox(width: 6),
               Text(
                 '$_likesCount',
                 style: TextStyle(
-                  color: _isLiked ? _likeColor : _textMuted,
+                  color: _isLiked ? _likeColor : idle,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -598,7 +776,7 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     );
   }
 
-  Widget _buildCommentButton() {
+  Widget _buildCommentButton({Color idle = _textMuted}) {
     return InkWell(
       onTap: _toggleComments,
       borderRadius: BorderRadius.circular(8),
@@ -610,14 +788,14 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
               _commentsExpanded
                   ? Icons.chat_bubble_rounded
                   : Icons.chat_bubble_outline_rounded,
-              color: _commentsExpanded ? _teal : _textMuted,
+              color: _commentsExpanded ? _teal : idle,
               size: 22,
             ),
             const SizedBox(width: 6),
             Text(
               '$_commentCount',
               style: TextStyle(
-                color: _commentsExpanded ? _teal : _textMuted,
+                color: _commentsExpanded ? _teal : idle,
                 fontWeight: FontWeight.w600,
               ),
             ),

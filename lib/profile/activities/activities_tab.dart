@@ -14,6 +14,7 @@ import 'package:routeappyeni/map+directions/map/micro_marker_painter.dart';
 import 'package:routeappyeni/map+directions/map/importance_scorer.dart';
 import 'package:routeappyeni/map+directions/slider.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
+import 'package:routeappyeni/profile/activities/visited_journal.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
@@ -91,7 +92,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   bool _isSliderOpen = false;
 
   // ── Root-overlay entry — tab bar'ın üstünde görünür ──────────────────────
-  OverlayEntry? _sliderOverlayEntry;
+  // Panel kök gezginde ayrı bir sayfa olarak açılır; böylece içinden açılan
+  // pencereler (Vikipedi, profil, menü) panelin üstünde kalır ve geri tuşu
+  // paneli kapatır.
+  Route<void>? _sliderRoute;
+  NavigatorState? _sliderNav;
 
   late String _checkinVisibility;
   late String _wishlistVisibility;
@@ -104,14 +109,61 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
   // ── Outer scroll ──────────────────────────────────────────────────────────
 
-  void _syncOuterScroll(double pos) {
+  // Panel açılmaya başlayınca profil sayfası (kapak) bir kez, kendi
+  // animasyonuyla yukarı kayar. Eskiden panelin her karesinde sayfa yeniden
+  // konumlandırılıyordu; sürüklerken takılmanın kaynağı buydu.
+  bool _outerRaised = false;
+  bool _refitOnClose = false;
+
+  // Panel açıkken telefonun geri tuşu uygulamadan çıkmaz, paneli kapatır.
+  final ValueNotifier<bool> _panelUp = ValueNotifier<bool>(false);
+
+  void _onPanelSlide(double pos) {
+    _panelUp.value = pos > 0.03;
+    if (pos > 0.03 && !_outerRaised) {
+      _outerRaised = true;
+      _scrollOuterToMax();
+    }
+  }
+
+  void _onPanelClosed() {
+    _panelUp.value = false;
+    if (!_outerRaised) return;
+    _outerRaised = false;
+    // Mekân paneli açıkken sayfa yukarıda kalır; onu _closeSlider indirir.
+    if (_isSliderOpen) {
+      _refitOnClose = false;
+      return;
+    }
+    _scrollOuterToZero();
+    if (_refitOnClose) {
+      _refitOnClose = false;
+      // Kapak yerine indikten sonra (300 ms) alan gerçek boyuna döner.
+      Future.delayed(const Duration(milliseconds: 380), () {
+        if (mounted && !_outerRaised && !_isSliderOpen) {
+          _fitBoundsForActiveTab();
+        }
+      });
+    }
+  }
+
+  void _openPanel() {
+    if (_panelController.isAttached) _panelController.open();
+  }
+
+  /// Panelin tam açıkken kaplayabileceği yükseklik: kapak tamamen toplandığında
+  /// bu sekmeye kalan alan. Kapak toplandıkça sekmenin alanı aynı miktarda
+  /// büyüdüğü için "şu anki alan + kapağın kalan kayma payı" sabittir.
+  double _fullPanelHeight(double areaHeight) {
+    double h = areaHeight;
     final ctrl = widget.outerScrollController;
-    if (ctrl == null || !ctrl.hasClients) return;
-    try {
-      final max = ctrl.position.maxScrollExtent;
-      if (max <= 0) return;
-      ctrl.jumpTo(pos * max);
-    } catch (_) {}
+    if (ctrl != null && ctrl.hasClients && ctrl.position.hasContentDimensions) {
+      h += math.max(0.0, ctrl.position.maxScrollExtent - ctrl.offset);
+    }
+    // Kapak toplanınca sabit kalan yeşil çubuk (durum çubuğu + araç çubuğu)
+    // bu sekmenin en üstünü örter; panel onun altında bitmeli.
+    h -= kToolbarHeight + MediaQuery.viewPaddingOf(context).top;
+    return math.max(_collapsedHeight + 1, h);
   }
 
   void _scrollOuterToMax() {
@@ -150,6 +202,13 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     _groupActivities();
     _initVisitedMarkers();
 
+    // Kapalı şeritte "Burada olsam" sayısı görünsün diye liste baştan yüklenir.
+    if (widget.isOwnProfile) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_wishlistLoaded) _loadWishlist();
+      });
+    }
+
     if (widget.pendingOpenActivity != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openSliderForActivity(widget.pendingOpenActivity!);
@@ -179,6 +238,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   @override
   void dispose() {
     _removeSliderOverlay();
+    _panelUp.dispose();
     _panelListScrollController.dispose();
     _tabController
       ..removeListener(_onTabChanged)
@@ -406,7 +466,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     );
   }
 
-  // ── ROOT Overlay — tab bar dahil her şeyin üstünde görünür ───────────────
+  // ── Mekân paneli — kök gezginde, tab bar dahil her şeyin üstünde ─────────
 
   void _showSliderOverlay() {
     _removeSliderOverlay();
@@ -424,27 +484,58 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
     if (sliderCoordId <= 0) return;
 
-    _sliderOverlayEntry = OverlayEntry(
-      builder: (ctx) => SliderWidget(
-        isOpen: true,
-        coordId: sliderCoordId,
-        title: sliderTitle,
-        imageUrl: sliderImageUrl,
-        createdBy: sliderCreatedBy,
-        cityId: sliderCityId,
-        onClose: _closeSlider,
+    final nav = Navigator.of(context, rootNavigator: true);
+    final route = PageRouteBuilder<void>(
+      opaque: false,
+      transitionDuration: const Duration(milliseconds: 260),
+      reverseTransitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (_, __, ___) => Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Stack(
+          children: [
+            SliderWidget(
+              isOpen: true,
+              coordId: sliderCoordId,
+              title: sliderTitle,
+              imageUrl: sliderImageUrl,
+              createdBy: sliderCreatedBy,
+              cityId: sliderCityId,
+              onClose: _closeSlider,
+            ),
+          ],
+        ),
+      ),
+      transitionsBuilder: (_, anim, __, child) => SlideTransition(
+        position: Tween(begin: const Offset(1, 0), end: Offset.zero)
+            .animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+        child: child,
       ),
     );
-
-    // ✅ rootOverlay: true → root Navigator overlay'ine gider.
-    //    SliverPersistentHeader (teal tab bar) dahil her şeyin üstünde boyar.
-    Overlay.of(context, rootOverlay: true).insert(_sliderOverlayEntry!);
+    _sliderRoute = route;
+    _sliderNav = nav;
+    nav.push(route).whenComplete(() {
+      // Geri tuşuyla kapandıysa seçimi de temizle.
+      if (_sliderRoute != route) return;
+      _sliderRoute = null;
+      _sliderNav = null;
+      if (mounted) {
+        setState(() {
+          _isSliderOpen = false;
+          _selectedActivity = null;
+          _selectedWishlistItem = null;
+        });
+      }
+    });
   }
 
   void _removeSliderOverlay() {
-    _sliderOverlayEntry?.remove();
-    _sliderOverlayEntry?.dispose();
-    _sliderOverlayEntry = null;
+    final route = _sliderRoute;
+    final nav = _sliderNav;
+    _sliderRoute = null;
+    _sliderNav = null;
+    if (route != null && nav != null && nav.mounted && route.isActive) {
+      nav.removeRoute(route);
+    }
   }
 
   // ── Markers ───────────────────────────────────────────────────────────────
@@ -602,6 +693,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   /// Tüm pinler görünen alana tam sığacak şekilde yakınlaştırır.
   void _fitToPoints(List<LatLng> points) {
     if (!mounted) return;
+    // Panel açıkken görünen alan ölçüsü geçici olarak büyüktür; o sırada
+    // yapılan ortalama, panel kapanınca yeniden yapılır.
+    if (_outerRaised) _refitOnClose = true;
     final fit = _cameraFitFor(points);
     if (fit == null) return;
     try {
@@ -614,7 +708,8 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   /// Harita açılırken kullanılacak kamera: etkin sekmenin pinleri,
   /// pin yoksa Türkiye. Böylece ilk karede yanlış yer (ör. Ukrayna) görünmez.
   CameraFit? _initialFit() {
-    final pts = _tabController.index == 0 ? _visitedPoints() : _wishlistPoints();
+    final pts =
+        _tabController.index == 0 ? _visitedPoints() : _wishlistPoints();
     return _cameraFitFor(pts.isNotEmpty ? pts : _turkeyBounds);
   }
 
@@ -685,75 +780,96 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     // ✅ Artık lokal Overlay wrapper YOK.
     //    Slider doğrudan root overlay'e gidiyor (_showSliderOverlay içinde
     //    Overlay.of(context, rootOverlay: true) kullanılıyor).
-    return _buildContent(context);
+    return ValueListenableBuilder<bool>(
+      valueListenable: _panelUp,
+      child: _buildContent(context),
+      builder: (_, up, child) => PopScope(
+        canPop: !up,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _panelController.isAttached) _panelController.close();
+        },
+        child: child!,
+      ),
+    );
   }
 
   Widget _buildContent(BuildContext context) {
-    final screenHeight = MediaQuery.of(context).size.height;
-    final panelMaxHeight = screenHeight - kToolbarHeight;
-
     return Scaffold(
       backgroundColor: _bgColor,
       body: LayoutBuilder(builder: (context, constraints) {
         _areaHeight = constraints.maxHeight;
+        final panelMaxHeight = _fullPanelHeight(constraints.maxHeight);
         return SlidingUpPanel(
-        controller: _panelController,
-        minHeight: _collapsedHeight,
-        maxHeight: panelMaxHeight,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        parallaxEnabled: true,
-        parallaxOffset: 0.25,
-        color: _cardColor,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.08),
-            blurRadius: 24,
-            offset: const Offset(0, -6),
-          ),
-        ],
-        onPanelSlide: _syncOuterScroll,
-        body: FlutterMap(
-          mapController: _mapController,
-          options: MapOptions(
-            initialCenter: const LatLng(39.0, 35.0),
-            initialZoom: 5,
-            initialCameraFit: _initialFit(),
-            backgroundColor: kMapBackgroundColor,
-          ),
-          children: [
-            const RouteMeTileLayer(),
-            const CurrentLocationLayer(),
-            if (_activeMarkers.isNotEmpty) MarkerLayer(markers: _activeMarkers),
+          controller: _panelController,
+          minHeight: _collapsedHeight,
+          maxHeight: panelMaxHeight,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          parallaxEnabled: true,
+          parallaxOffset: 0.25,
+          color: _cardColor,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 24,
+              offset: const Offset(0, -6),
+            ),
           ],
-        ),
-        collapsed: _collapsedHeader(),
-        panel: _panelContent(),
+          onPanelSlide: _onPanelSlide,
+          onPanelClosed: _onPanelClosed,
+          body: FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: const LatLng(39.0, 35.0),
+              initialZoom: 5,
+              initialCameraFit: _initialFit(),
+              backgroundColor: kMapBackgroundColor,
+            ),
+            children: [
+              const RouteMeTileLayer(),
+              const CurrentLocationLayer(),
+              if (_activeMarkers.isNotEmpty)
+                MarkerLayer(markers: _activeMarkers),
+            ],
+          ),
+          collapsed: _collapsedHeader(),
+          panel: _panelContent(),
         );
       }),
     );
   }
 
   Widget _collapsedHeader() {
-    return Container(
-      height: _collapsedHeight,
-      decoration: const BoxDecoration(
-        color: _cardColor,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Column(
-        children: [
-          const SizedBox(height: 10),
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: _border,
-              borderRadius: BorderRadius.circular(2),
+    // Şeride dokununca panel kendiliğinden tam açılır.
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _openPanel,
+      child: Container(
+        height: _collapsedHeight,
+        decoration: const BoxDecoration(
+          color: _cardColor,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Column(
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: _border,
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          _MiniTabBar(controller: _tabController),
-        ],
+            const SizedBox(height: 8),
+            _MiniTabBar(
+              controller: _tabController,
+              onOpen: _openPanel,
+              isOwnProfile: widget.isOwnProfile,
+              visitedCount: widget.activities.length,
+              wishlistCount: _wishlistLoaded ? _wishlistItems.length : null,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -800,14 +916,22 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        headerTitle,
-                        style: const TextStyle(
-                          fontSize: 30,
-                          fontWeight: FontWeight.w900,
-                          color: _textPrimary,
-                          letterSpacing: -1.0,
-                          height: 1.0,
+                      AnimatedBuilder(
+                        animation: _tabController,
+                        builder: (_, __) => Text(
+                          // Kendi profilinde başlık seçili sekmenin adıdır.
+                          widget.isOwnProfile
+                              ? (_tabController.index == 0
+                                  ? 'Buradaydım'
+                                  : 'Burada olsam')
+                              : headerTitle,
+                          style: const TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w900,
+                            color: _textPrimary,
+                            letterSpacing: -1.0,
+                            height: 1.0,
+                          ),
                         ),
                       ),
                     ],
@@ -847,6 +971,24 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                     ),
                   );
                 },
+              ),
+              const SizedBox(width: 12),
+              // Paneli kapatır; aşağı çekmeyi bilmeyen de haritaya dönebilsin.
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (_panelController.isAttached) _panelController.close();
+                },
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: const BoxDecoration(
+                    color: _bgColor,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.keyboard_arrow_down_rounded,
+                      size: 24, color: _textPrimary),
+                ),
               ),
             ],
           ),
@@ -932,13 +1074,55 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         color: _teal,
       );
     }
-    return ListView(
+    return VisitedJournal(
       controller: _panelListScrollController,
-      physics: const ClampingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-      children: _buildCountryGroups(),
+      activities: _deletedIds.isEmpty
+          ? widget.activities
+          : widget.activities
+              .where((a) => !_deletedIds.contains(a.id))
+              .toList(),
+      cityNameOf: (id) => _cityIdToNameMap[id ?? 0] ?? '',
+      onPlaceTap: (a) {
+        _panelController.close();
+        if (a.latitude != null && a.longitude != null) {
+          _mapController.move(LatLng(a.latitude!, a.longitude!), 16);
+        }
+        _openSliderForActivity(a);
+      },
+      onPlaceDelete: widget.isOwnProfile ? _deleteVisited : null,
     );
   }
+
+  final Set<int> _deletedIds = {};
+
+  Future<void> _deleteVisited(ActivityModel a) async {
+    try {
+      final ok = await ApiProvider().deleteActivity(activityId: a.id);
+      if (!ok || !mounted) return;
+      setState(() {
+        _deletedIds.add(a.id);
+        for (final cities in _groupedActivities.values) {
+          for (final list in cities.values) {
+            list.remove(a);
+          }
+        }
+        _groupedActivities.removeWhere((_, cities) {
+          cities.removeWhere((_, list) => list.isEmpty);
+          return cities.isEmpty;
+        });
+      });
+      await _rebuildVisitedMarkers();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Silinemedi: $e')),
+        );
+      }
+    }
+  }
+
+  // Eski görünüm (ülke → şehir kutuları); şimdilik kodda duruyor.
+  // ignore: unused_element
 
   List<Widget> _buildCountryGroups() {
     final entries = _groupedActivities.entries.toList();
@@ -1047,7 +1231,17 @@ class _ActivitiesTabState extends State<ActivitiesTab>
 
 class _MiniTabBar extends StatelessWidget {
   final TabController controller;
-  const _MiniTabBar({required this.controller});
+  final VoidCallback onOpen;
+  final bool isOwnProfile;
+  final int visitedCount;
+  final int? wishlistCount; // yüklenmeden önce bilinmez
+  const _MiniTabBar({
+    required this.controller,
+    required this.onOpen,
+    required this.isOwnProfile,
+    required this.visitedCount,
+    required this.wishlistCount,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -1058,19 +1252,43 @@ class _MiniTabBar extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             _MiniTab(
-              label: 'Visited',
+              label: isOwnProfile ? 'Buradaydım' : 'Visited',
+              count: visitedCount,
               icon: Icons.place_rounded,
               selected: controller.index == 0,
               color: _teal,
-              onTap: () => controller.animateTo(0),
+              onTap: () {
+                controller.animateTo(0);
+                onOpen();
+              },
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 6),
             _MiniTab(
-              label: 'Wishlist',
+              label: isOwnProfile ? 'Burada olsam' : 'Wishlist',
+              count: wishlistCount,
               icon: Icons.favorite_rounded,
               selected: controller.index == 1,
               color: _wishlistRed,
-              onTap: () => controller.animateTo(1),
+              onTap: () {
+                controller.animateTo(1);
+                onOpen();
+              },
+            ),
+            const SizedBox(width: 6),
+            // Şeridin açıldığını gösteren ok; dokununca panel açılır.
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onOpen,
+              child: Container(
+                width: 28,
+                height: 28,
+                decoration: const BoxDecoration(
+                  color: _bgColor,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.keyboard_arrow_up_rounded,
+                    size: 20, color: _textMuted),
+              ),
             ),
           ],
         );
@@ -1085,8 +1303,10 @@ class _MiniTab extends StatelessWidget {
   final bool selected;
   final Color color;
   final VoidCallback onTap;
+  final int? count;
 
   const _MiniTab({
+    this.count,
     required this.label,
     required this.icon,
     required this.selected,
@@ -1100,7 +1320,7 @@ class _MiniTab extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: selected ? color.withOpacity(0.12) : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
@@ -1122,6 +1342,24 @@ class _MiniTab extends StatelessWidget {
                 color: selected ? color : _textMuted,
               ),
             ),
+            if (count != null) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected ? color : _border,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: selected ? Colors.white : _textMuted,
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -1166,12 +1404,12 @@ class _FullTabBar extends StatelessWidget {
             labelPadding: EdgeInsets.zero,
             tabs: [
               _TabItem(
-                label: isOwnProfile ? 'Places I Visited' : 'Visited Places',
+                label: isOwnProfile ? 'Buradaydım' : 'Visited Places',
                 icon: Icons.place_rounded,
                 isSelected: controller.index == 0,
               ),
               _TabItem(
-                label: isOwnProfile ? 'I Want to Visit' : 'Want to Visit',
+                label: isOwnProfile ? 'Burada olsam' : 'Want to Visit',
                 icon: Icons.favorite_rounded,
                 isSelected: controller.index == 1,
               ),

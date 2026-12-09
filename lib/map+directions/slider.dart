@@ -1,9 +1,13 @@
 // 📁 lib/map+directions/slider.dart
 
+import 'dart:async';
+
+import 'package:geolocator/geolocator.dart';
+import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 import 'package:routeappyeni/map+directions/wiki_info_card.dart';
+import 'package:routeappyeni/widgets/heart_rise.dart';
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
-import 'package:routeappyeni/widgets/tap_burst.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
@@ -31,10 +35,6 @@ const _wishlistRed = Color(0xFFFF4757);
 const _indigo = Color(0xFF5C6BC0);
 const _indigoPale = Color(0xFFE8EAF6);
 
-// ─── Sort Type ────────────────────────────────────────────────────────────────
-
-enum _SortType { newest, oldest, mostLiked }
-
 // ─────────────────────────────────────────────────────────────────────────────
 
 class SliderWidget extends StatefulWidget {
@@ -54,6 +54,14 @@ class SliderWidget extends StatefulWidget {
   /// Koordinatın ait olduğu şehir ID'si — sil sonrası cache temizliği için.
   final int cityId;
 
+  /// Kullanıcı şu an bu mekânın menzilinde mi? Harita kendi menzil
+  /// dinleyicisinden cevaplar; verilmezse "uzakta" sayılır.
+  final bool Function()? isInRange;
+
+  /// Mekânın konumu — "2,0 km uzakta" etiketi için.
+  final double? latitude;
+  final double? longitude;
+
   const SliderWidget({
     Key? key,
     required this.isOpen,
@@ -65,6 +73,9 @@ class SliderWidget extends StatefulWidget {
     this.initialIsWishlisted,
     this.createdBy,
     this.cityId = 34,
+    this.isInRange,
+    this.latitude,
+    this.longitude,
   }) : super(key: key);
 
   @override
@@ -84,8 +95,15 @@ class _SliderWidgetState extends State<SliderWidget> {
   static const int _pageSize = 20;
   int _loadGeneration = 0;
 
-  // ── Sort ───────────────────────────────────────────────────────────────────
-  _SortType _sortType = _SortType.newest;
+  // ── Mekânda mı? ────────────────────────────────────────────────────────────
+  Timer? _presenceTimer;
+  bool _inRange = false;
+  double? _distanceM;
+
+  // Kaydırınca kapağın yerine geçen ince başlığın görünürlüğü (0–1).
+  final ValueNotifier<double> _barOpacity = ValueNotifier(0);
+  final GlobalKey _wikiKey = GlobalKey();
+  final GlobalKey _wishKey = GlobalKey();
 
   // ── Image ──────────────────────────────────────────────────────────────────
   String? _resolvedImageUrl;
@@ -107,35 +125,20 @@ class _SliderWidgetState extends State<SliderWidget> {
     return currentUid == widget.createdBy;
   }
 
-  // ── Computed sorted list ───────────────────────────────────────────────────
-  List<ActivityModel> get _sortedActivities {
-    final list = List<ActivityModel>.from(_activities);
-    switch (_sortType) {
-      case _SortType.mostLiked:
-        list.sort((a, b) => b.likesCount.compareTo(a.likesCount));
-        break;
-      case _SortType.oldest:
-        list.sort((a, b) {
-          final da = DateTime.tryParse(a.createdAt) ?? DateTime(0);
-          final db = DateTime.tryParse(b.createdAt) ?? DateTime(0);
-          return da.compareTo(db);
-        });
-        break;
-      case _SortType.newest:
-        list.sort((a, b) {
-          final da = DateTime.tryParse(a.createdAt) ?? DateTime(0);
-          final db = DateTime.tryParse(b.createdAt) ?? DateTime(0);
-          return db.compareTo(da);
-        });
-        break;
-    }
-    return list;
-  }
-
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    _readPresence();
+    _presenceTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted) return;
+      final wasIn = _inRange;
+      final wasD = _distanceM;
+      _readPresence();
+      final moved = (wasD == null) != (_distanceM == null) ||
+          (wasD != null && (wasD - _distanceM!).abs() > 15);
+      if (wasIn != _inRange || moved) setState(() {});
+    });
     if (widget.isOpen) {
       _loadImage();
       _loadInitialData();
@@ -151,6 +154,8 @@ class _SliderWidgetState extends State<SliderWidget> {
     final justOpened = widget.isOpen && !oldWidget.isOpen;
 
     if (justOpened || coordChanged) {
+      _readPresence();
+      _barOpacity.value = 0;
       if (coordChanged) {
         setState(() {
           _resolvedImageUrl = null;
@@ -159,7 +164,6 @@ class _SliderWidgetState extends State<SliderWidget> {
           _coordInfo = null;
           _loadingCoordInfo = false;
           _hasError = false;
-          _sortType = _SortType.newest;
           _isLoading = false;
           _activities.clear();
         });
@@ -176,8 +180,31 @@ class _SliderWidgetState extends State<SliderWidget> {
 
   @override
   void dispose() {
+    _presenceTimer?.cancel();
+    _barOpacity.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _readPresence() {
+    _inRange = widget.isInRange?.call() ?? false;
+    final pos = CurrentLocationLayer.lastPosition;
+    final lat = widget.latitude, lng = widget.longitude;
+    _distanceM = (pos != null && lat != null && lng != null)
+        ? Geolocator.distanceBetween(pos.latitude, pos.longitude, lat, lng)
+        : null;
+  }
+
+  String? get _presenceLabel {
+    if (_inRange) return 'BURADASIN';
+    final d = _distanceM;
+    if (d == null) return null;
+    if (d < 1000) return '${(d / 10).round() * 10} M UZAKTA';
+    final km = d / 1000;
+    final text = km < 100
+        ? km.toStringAsFixed(1).replaceAll('.', ',')
+        : km.round().toString();
+    return '$text KM UZAKTA';
   }
 
   // ── Coord Status + Info ────────────────────────────────────────────────────
@@ -224,11 +251,23 @@ class _SliderWidgetState extends State<SliderWidget> {
   Future<void> _toggleWishlist() async {
     if (!requireAccount(context)) return;
     if (_isWishlistLoading || widget.coordId <= 0) return;
-    setState(() => _isWishlistLoading = true);
+    final before = _isWishlisted;
+    if (!before) {
+      final box = _wishKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        showHeartRise(context,
+            from: box.localToGlobal(Offset.zero) & box.size);
+      }
+    }
+    // Tuş hemen değişir; sunucu aksini söylerse geri alınır.
+    setState(() {
+      _isWishlisted = !before;
+      _isWishlistLoading = true;
+    });
     final result = await _apiProvider.toggleWishlist(widget.coordId);
     if (mounted) {
       setState(() {
-        if (result != null) _isWishlisted = result;
+        _isWishlisted = result ?? before;
         _isWishlistLoading = false;
       });
     }
@@ -297,10 +336,15 @@ class _SliderWidgetState extends State<SliderWidget> {
 
       if (!mounted || generation != _loadGeneration) return;
 
+      // En beğenilen en üstte. Sıralama yalnızca yüklenen ilk sayfa içindedir;
+      // sonraki sayfalar sunucunun verdiği sırayla alta eklenir.
+      final sorted = List<ActivityModel>.from(data)
+        ..sort((a, b) => b.likesCount.compareTo(a.likesCount));
+
       setState(() {
         _activities
           ..clear()
-          ..addAll(data);
+          ..addAll(sorted);
         _currentPage = 1;
         _hasMore = data.length >= _pageSize;
         _isLoading = false;
@@ -320,7 +364,6 @@ class _SliderWidgetState extends State<SliderWidget> {
   Future<void> _loadMoreData() async {
     if (_isLoadingMore || !_hasMore || _isLoading) return;
     if (widget.coordId <= 0) return;
-    if (_sortType == _SortType.mostLiked) return;
     setState(() => _isLoadingMore = true);
     try {
       final data = await _apiProvider.fetchActivitiesByLocation(
@@ -343,6 +386,9 @@ class _SliderWidgetState extends State<SliderWidget> {
   }
 
   void _onScroll() {
+    final sh = MediaQuery.sizeOf(context).height;
+    final px = _scrollController.position.pixels;
+    _barOpacity.value = ((px - (sh * _heroFraction - 96)) / 48).clamp(0.0, 1.0);
     if (_scrollController.position.pixels >=
         _scrollController.position.maxScrollExtent - 200) {
       _loadMoreData();
@@ -372,48 +418,41 @@ class _SliderWidgetState extends State<SliderWidget> {
 
   // ─── Build ──────────────────────────────────────────────────────────────────
 
+  static const double _heroFraction = 0.34;
+  static const double _ctaHeight = 54;
+
   @override
   Widget build(BuildContext context) {
     final sw = MediaQuery.of(context).size.width;
+    final sh = MediaQuery.of(context).size.height;
+    final wiki = WikiInfoCard(
+        key: _wikiKey, coordId: widget.coordId, headerImageUrl: widget.imageUrl);
 
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 320),
       curve: Curves.easeInOutCubic,
       top: 0,
       bottom: 0,
-      left: widget.isOpen ? sw * 0.14 : sw,
+      left: widget.isOpen ? 0 : sw,
       child: SizedBox(
-        width: sw * 0.86,
+        width: sw,
         child: Material(
           color: Colors.transparent,
           child: Container(
-            decoration: BoxDecoration(
-              color: _bgColor,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(28),
-                bottomLeft: Radius.circular(28),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.18),
-                  blurRadius: 32,
-                  offset: const Offset(-6, 0),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(28),
-                bottomLeft: Radius.circular(28),
-              ),
-              child: Column(
-                children: [
-                  _buildHeader(MediaQuery.of(context).size.height),
-                  WikiInfoCard(
-                      coordId: widget.coordId, headerImageUrl: widget.imageUrl),
-                  _buildBody(),
-                ],
-              ),
+            // Panel ekranı kaplar: kenarda yuvarlak köşe ya da gölge yok.
+            color: _bgColor,
+            child: ClipRect(
+              // Paylaşım varsa her şey birlikte kayar ve kapak ince bir
+              // başlığa döner; yoksa (yükleniyor / hata / boş) kapak sabittir.
+              child: _activities.isEmpty
+                  ? Column(
+                      children: [
+                        _buildHeader(sh),
+                        wiki,
+                        _buildBody(),
+                      ],
+                    )
+                  : _buildScrollingBody(sh, wiki),
             ),
           ),
         ),
@@ -421,29 +460,196 @@ class _SliderWidgetState extends State<SliderWidget> {
     );
   }
 
+  Widget _buildScrollingBody(double sh, Widget wiki) {
+    final hasInfo = _coordStatus?.hasApprovedInfo == true;
+    return Stack(
+      children: [
+        RefreshIndicator(
+          onRefresh: _loadInitialData,
+          color: _teal,
+          child: CustomScrollView(
+            controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: _buildHeader(sh)),
+              SliverToBoxAdapter(child: wiki),
+              if (hasInfo)
+                SliverToBoxAdapter(
+                  child: _CoordInfoListBanner(
+                    coordInfo: _coordInfo,
+                    isLoading: _loadingCoordInfo,
+                    photoCount: (_coordInfo?['photos'] as List?)?.length ?? 0,
+                    onTap: _openCoordDetail,
+                  ),
+                ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (_, index) {
+                      final activity = _activities[index];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: ActivityCardOptimized(
+                          key: ValueKey(activity.id),
+                          immersive: true,
+                          activity: activity,
+                          onUserTap: () {
+                            if (activity.nickName.isNotEmpty &&
+                                activity.nickName != 'Unknown') {
+                              _navigateToUserProfile(activity.nickName);
+                            }
+                          },
+                          onCommentUserTap: (nickName) {
+                            if (nickName.isNotEmpty && nickName != 'Unknown') {
+                              _navigateToUserProfile(nickName);
+                            }
+                          },
+                          onDeleted: () {
+                            setState(() => _activities.remove(activity));
+                          },
+                        ),
+                      );
+                    },
+                    childCount: _activities.length,
+                  ),
+                ),
+              ),
+              if (_isLoadingMore)
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child:
+                        Center(child: CircularProgressIndicator(color: _teal)),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child:
+                    SizedBox(height: 12 + MediaQuery.paddingOf(context).bottom),
+              ),
+            ],
+          ),
+        ),
+        _buildCompactBar(),
+      ],
+    );
+  }
+
+  // Kaydırınca kapağın yerini alan ince başlık.
+  Widget _buildCompactBar() {
+    final top = MediaQuery.paddingOf(context).top;
+    return ValueListenableBuilder<double>(
+      valueListenable: _barOpacity,
+      builder: (_, o, child) => IgnorePointer(
+        ignoring: o < 0.6,
+        child: Opacity(opacity: o, child: child),
+      ),
+      child: Container(
+        padding: EdgeInsets.fromLTRB(12, top + 8, 16, 10),
+        decoration: BoxDecoration(
+          color: _bgColor,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            GestureDetector(
+              onTap: widget.onClose,
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.10),
+                      blurRadius: 10,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                child: const Icon(Icons.arrow_back_rounded,
+                    color: _textPrimary, size: 20),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: _textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              _countLabel,
+              style: const TextStyle(color: _textMuted, fontSize: 12.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String get _countLabel =>
+      '${_activities.length}${_hasMore ? '+' : ''} paylaşım';
+
   // ─── Header ────────────────────────────────────────────────────────────────
 
   Widget _buildHeader(double sh) {
+    final heroH = sh * _heroFraction;
+    final label = _presenceLabel;
+    const overlap = _ctaHeight / 2;
     return SizedBox(
-      height: sh * 0.32,
+      height: heroH + overlap,
       child: Stack(
-        fit: StackFit.expand,
         children: [
-          _buildHeroImage(),
-
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.black.withOpacity(0.55),
-                  Colors.transparent,
-                  Colors.black.withOpacity(0.65),
-                ],
-                stops: const [0.0, 0.45, 1.0],
-              ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: heroH,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _buildHeroImage(),
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withOpacity(0.50),
+                        Colors.transparent,
+                        const Color(0xFF061C19).withOpacity(0.86),
+                      ],
+                      stops: const [0.0, 0.38, 1.0],
+                    ),
+                  ),
+                ),
+              ],
             ),
+          ),
+
+          // Tuşların alt yarısının oturduğu gövde şeridi (düz kenar).
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: _ctaHeight / 2,
+            child: const ColoredBox(color: _bgColor),
           ),
 
           // ── Top bar ────────────────────────────────────────────────────────
@@ -452,6 +658,7 @@ class _SliderWidgetState extends State<SliderWidget> {
             left: 0,
             right: 0,
             child: SafeArea(
+              bottom: false,
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -461,11 +668,13 @@ class _SliderWidgetState extends State<SliderWidget> {
                     GestureDetector(
                       onTap: widget.onClose,
                       child: Container(
-                        width: 38,
-                        height: 38,
+                        width: 40,
+                        height: 40,
                         decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.38),
-                          borderRadius: BorderRadius.circular(12),
+                          color: Colors.white.withOpacity(0.20),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color: Colors.white.withOpacity(0.35)),
                         ),
                         child: const Icon(Icons.arrow_back_rounded,
                             color: Colors.white, size: 20),
@@ -478,66 +687,143 @@ class _SliderWidgetState extends State<SliderWidget> {
             ),
           ),
 
-          // ── Başlık + rozetler (alt) ────────────────────────────────────────
+          // ── Etiket + isim + sayı ───────────────────────────────────────────
           Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    widget.title,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.6,
-                      height: 1.1,
-                      shadows: [
-                        Shadow(
-                          offset: Offset(0, 2),
-                          blurRadius: 6,
-                          color: Colors.black54,
-                        )
-                      ],
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  const SizedBox(height: 10),
-                  // Wrap: dar ekranda (360 dp) üç hap tek satıra sığmayınca
-                  // taşmak yerine alt satıra geçer.
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (!_isLoading && _activities.isNotEmpty)
-                        _HeaderBadge(
-                          icon: Icons.photo_camera_rounded,
-                          label: '${_activities.length} paylaşım',
-                        ),
-                      if (widget.onShareActivity != null)
-                        _ShareButton(
-                          onTap: () async => await widget.onShareActivity!(),
-                        ),
-                      _WishlistButton(
-                        isWishlisted: _isWishlisted,
-                        isLoading: _isWishlistLoading,
-                        onTap: _toggleWishlist,
-                      ),
+            left: 20,
+            right: 20,
+            bottom: _ctaHeight + 14,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (label != null) ...[
+                  _PresenceChip(label: label, here: _inRange),
+                  const SizedBox(height: 8),
+                ],
+                Text(
+                  widget.title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -1.0,
+                    height: 1.05,
+                    shadows: [
+                      Shadow(
+                        offset: Offset(0, 2),
+                        blurRadius: 8,
+                        color: Colors.black45,
+                      )
                     ],
                   ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (!_isLoading && _activities.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _countLabel,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.80),
+                      fontSize: 13,
+                    ),
+                  ),
                 ],
-              ),
+              ],
             ),
+          ),
+
+          // ── Tuşlar ─────────────────────────────────────────────────────────
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 0,
+            height: _ctaHeight,
+            child: _buildCta(),
           ),
         ],
       ),
+    );
+  }
+
+  // Mekândaysan büyük tuş "Fotoğraf paylaş", yanında küçük kalp.
+  // Uzaktaysan tersi: büyük tuş "Keşke orada olsam", yanında sönük kamera.
+  Widget _buildCta() {
+    final canShare = widget.onShareActivity != null;
+    final wished = _isWishlisted;
+
+    if (canShare && _inRange) {
+      return Row(
+        children: [
+          Expanded(
+            child: _BigButton(
+              icon: Icons.photo_camera_outlined,
+              label: 'Fotoğraf paylaş',
+              gradient: const [
+                Color(0xFF34D1B6),
+                Color(0xFF1E9C8A),
+                Color(0xFF157567),
+              ],
+              foreground: Colors.white,
+              glow: const Color(0xFF1E9C8A),
+              onTap: () => widget.onShareActivity!(),
+            ),
+          ),
+          const SizedBox(width: 10),
+          _SquareButton(
+            key: _wishKey,
+            icon: wished
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            color: _wishlistRed,
+            onTap: _isWishlistLoading ? null : _toggleWishlist,
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(
+          child: _BigButton(
+            key: _wishKey,
+            icon: wished
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            label: 'Keşke orada olsam',
+            gradient: wished
+                ? const [
+                    Color(0xFFFF7A8F),
+                    Color(0xFFFF4D6A),
+                    Color(0xFFE8315A),
+                  ]
+                : const [Colors.white, Colors.white, Colors.white],
+            foreground: wished ? Colors.white : _textPrimary,
+            iconColor: wished ? Colors.white : _wishlistRed,
+            glow: wished ? const Color(0xFFFF4D6A) : Colors.black,
+            glowOpacity: wished ? 0.45 : 0.14,
+            onTap: _isWishlistLoading ? null : _toggleWishlist,
+          ),
+        ),
+        // Küçük kamera uzaktayken hep durur ve neden basılamadığını söyler.
+        // Mekândayken buradan paylaşılamıyorsa (rota modu) hiç gösterilmez.
+        if (!_inRange) ...[
+          const SizedBox(width: 10),
+          _SquareButton(
+            icon: Icons.photo_camera_outlined,
+            color: const Color(0xFFA9B3AF),
+            onTap: () {
+              ScaffoldMessenger.maybeOf(context)
+                ?..hideCurrentSnackBar()
+                ..showSnackBar(const SnackBar(
+                  behavior: SnackBarBehavior.floating,
+                  duration: Duration(seconds: 2),
+                  content: Text('Fotoğraf paylaşmak için mekânda olmalısın'),
+                ));
+            },
+          ),
+        ],
+      ],
     );
   }
 
@@ -613,170 +899,8 @@ class _SliderWidgetState extends State<SliderWidget> {
       return Expanded(child: _buildEmptyState());
     }
 
-    final sorted = _sortedActivities;
-    final showFilter = _activities.length >= 3;
-    final hasInfo = _coordStatus?.hasApprovedInfo == true;
-    int bannerOffset = hasInfo ? 1 : 0;
-
-    return Expanded(
-      child: Column(
-        children: [
-          if (showFilter) _buildFilterBar(),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _loadInitialData,
-              color: _teal,
-              child: ListView.builder(
-                controller: _scrollController,
-                padding: EdgeInsets.only(
-                  top: hasInfo ? 0 : 12,
-                  bottom: 12 + MediaQuery.paddingOf(context).bottom,
-                ),
-                itemCount: sorted.length +
-                    bannerOffset +
-                    (_hasMore && _sortType == _SortType.newest ? 1 : 0),
-                itemBuilder: (_, index) {
-                  if (hasInfo && index == 0) {
-                    return _CoordInfoListBanner(
-                      coordInfo: _coordInfo,
-                      isLoading: _loadingCoordInfo,
-                      photoCount: (_coordInfo?['photos'] as List?)?.length ?? 0,
-                      onTap: _openCoordDetail,
-                    );
-                  }
-
-                  final actIndex = index - bannerOffset;
-
-                  if (actIndex == sorted.length) {
-                    return _isLoadingMore
-                        ? const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            child: Center(
-                                child: CircularProgressIndicator(color: _teal)),
-                          )
-                        : const SizedBox.shrink();
-                  }
-
-                  final activity = sorted[actIndex];
-                  return Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    // YENİ
-                    child: ActivityCardOptimized(
-                      activity: activity,
-                      onUserTap: () {
-                        if (activity.nickName.isNotEmpty &&
-                            activity.nickName != 'Unknown') {
-                          _navigateToUserProfile(activity.nickName);
-                        }
-                      },
-                      onCommentUserTap: (nickName) {
-                        if (nickName.isNotEmpty && nickName != 'Unknown') {
-                          _navigateToUserProfile(nickName);
-                        }
-                      },
-                      onDeleted: () {
-                        // ← YENİ
-                        setState(() => _activities.remove(activity));
-                      },
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ─── Filter Bar ────────────────────────────────────────────────────────────
-
-  void _applySortType(_SortType type) {
-    if (_sortType == type) return;
-    setState(() => _sortType = type);
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
-      );
-    }
-  }
-
-  Widget _buildFilterBar() {
-    return Container(
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        color: _bgColor,
-        border: Border(bottom: BorderSide(color: _border, width: 1)),
-      ),
-      child: Row(
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(left: 12),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.sort_rounded, size: 14, color: _textMuted),
-                SizedBox(width: 5),
-                Text(
-                  'Sırala',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: _textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  _SortChip(
-                    label: 'En Yeni',
-                    icon: Icons.arrow_downward_rounded,
-                    isActive: _sortType == _SortType.newest,
-                    onTap: () => _applySortType(_SortType.newest),
-                  ),
-                  const SizedBox(width: 6),
-                  _SortChip(
-                    label: 'Geçmişten Bugüne',
-                    icon: Icons.arrow_upward_rounded,
-                    isActive: _sortType == _SortType.oldest,
-                    onTap: () => _applySortType(_SortType.oldest),
-                  ),
-                  const SizedBox(width: 6),
-                  _SortChip(
-                    label: 'En Çok Beğeni',
-                    icon: Icons.favorite_rounded,
-                    isActive: _sortType == _SortType.mostLiked,
-                    onTap: () => _applySortType(_SortType.mostLiked),
-                  ),
-                  const SizedBox(width: 4),
-                ],
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Text(
-              '${_activities.length} paylaşım',
-              style: const TextStyle(
-                fontSize: 11,
-                color: _textMuted,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+    // Paylaşım varsa liste _buildScrollingBody içinde çizilir.
+    return const SizedBox.shrink();
   }
 
   // ── Error State ────────────────────────────────────────────────────────────
@@ -1232,68 +1356,6 @@ class _CoordInfoListBanner extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// _SortChip
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _SortChip extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool isActive;
-  final VoidCallback onTap;
-
-  const _SortChip({
-    required this.label,
-    required this.icon,
-    required this.isActive,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeInOut,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: isActive ? _teal : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isActive ? _teal : _border,
-            width: 1.2,
-          ),
-          boxShadow: isActive
-              ? [
-                  BoxShadow(
-                    color: _teal.withOpacity(0.25),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  )
-                ]
-              : [],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 12, color: isActive ? Colors.white : _textMuted),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: isActive ? Colors.white : _textMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Shimmer
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1350,32 +1412,47 @@ class _ShimmerBoxState extends State<_ShimmerBox>
   }
 }
 
-// ─── Header Badge ─────────────────────────────────────────────────────────────
+// ─── Mekânda mısın etiketi ────────────────────────────────────────────────────
 
-class _HeaderBadge extends StatelessWidget {
-  final IconData icon;
+class _PresenceChip extends StatelessWidget {
   final String label;
-  const _HeaderBadge({required this.icon, required this.label});
+  final bool here;
+  const _PresenceChip({required this.label, required this.here});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.90),
-        borderRadius: BorderRadius.circular(20),
+        color: here
+            ? const Color(0xFF0B3530).withOpacity(0.85)
+            : const Color(0xFF061C19).withOpacity(0.55),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: here
+              ? const Color(0xFF3EE0C5).withOpacity(0.55)
+              : Colors.white.withOpacity(0.25),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 13, color: _teal),
-          const SizedBox(width: 5),
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: here ? const Color(0xFF3EE0C5) : Colors.white70,
+            ),
+          ),
+          const SizedBox(width: 7),
           Text(
             label,
-            style: const TextStyle(
-              color: _teal,
+            style: TextStyle(
+              color: here ? const Color(0xFF9FF0E2) : Colors.white,
+              fontSize: 11.5,
               fontWeight: FontWeight.w700,
-              fontSize: 12,
+              letterSpacing: 1.3,
             ),
           ),
         ],
@@ -1384,116 +1461,143 @@ class _HeaderBadge extends StatelessWidget {
   }
 }
 
-// ─── Share Button ─────────────────────────────────────────────────────────────
+// ─── Kapağın altındaki tuşlar ─────────────────────────────────────────────────
 
-class _ShareButton extends StatelessWidget {
-  final VoidCallback onTap;
-  const _ShareButton({required this.onTap});
+class _Pressable extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const _Pressable({required this.child, required this.onTap});
+
+  @override
+  State<_Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<_Pressable> {
+  bool _down = false;
+
+  void _set(bool v) {
+    if (_down != v) setState(() => _down = v);
+  }
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _set(true),
+      onTapUp: (_) => _set(false),
+      onTapCancel: () => _set(false),
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _down ? 0.95 : 1.0,
+        duration: Duration(milliseconds: _down ? 70 : 260),
+        curve: _down ? Curves.easeOut : Curves.easeOutBack,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _BigButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final List<Color> gradient;
+  final Color foreground;
+  final Color? iconColor;
+  final Color glow;
+  final double glowOpacity;
+  final VoidCallback? onTap;
+
+  const _BigButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.gradient,
+    required this.foreground,
+    required this.glow,
+    this.iconColor,
+    this.glowOpacity = 0.45,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _Pressable(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
         decoration: BoxDecoration(
-          color: _teal,
-          borderRadius: BorderRadius.circular(20),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: gradient,
+            stops: const [0.0, 0.6, 1.0],
+          ),
+          borderRadius: BorderRadius.circular(18),
           boxShadow: [
             BoxShadow(
-              color: _teal.withOpacity(0.40),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
+              color: glow.withOpacity(glowOpacity),
+              blurRadius: 22,
+              offset: const Offset(0, 10),
             ),
           ],
         ),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.add_a_photo_rounded, size: 13, color: Colors.white),
-            SizedBox(width: 6),
-            Text(
-              'Paylaşım Yap',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 22, color: iconColor ?? foreground),
+              const SizedBox(width: 10),
+              Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-// ─── Wishlist Button ───────────────────────────────────────────────────────────
+class _SquareButton extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final VoidCallback? onTap;
 
-class _WishlistButton extends StatelessWidget {
-  final bool isWishlisted;
-  final bool isLoading;
-  final VoidCallback onTap;
-
-  const _WishlistButton({
-    required this.isWishlisted,
-    required this.isLoading,
+  const _SquareButton({
+    super.key,
+    required this.icon,
+    required this.color,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return TapBurst(
-      icon: Icons.favorite_rounded,
-      color: _wishlistRed,
-      enabled: !isWishlisted && !isLoading,
-      child: GestureDetector(
-        onTap: isLoading ? null : onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-          decoration: BoxDecoration(
-            color: isWishlisted ? _wishlistRed : Colors.white.withOpacity(0.90),
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: (isWishlisted ? _wishlistRed : Colors.black)
-                    .withOpacity(0.22),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
-          child: isLoading
-              ? SizedBox(
-                  width: 13,
-                  height: 13,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: isWishlisted ? Colors.white : _teal,
-                  ),
-                )
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isWishlisted
-                          ? Icons.favorite_rounded
-                          : Icons.favorite_border_rounded,
-                      size: 13,
-                      color: isWishlisted ? Colors.white : _teal,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      isWishlisted ? 'Listede' : 'Listeye Ekle',
-                      style: TextStyle(
-                        color: isWishlisted ? Colors.white : _teal,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
+    return _Pressable(
+      onTap: onTap,
+      child: Container(
+        width: 54,
+        height: 54,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.14),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
+        child: Icon(icon, size: 23, color: color),
       ),
     );
   }
@@ -1539,16 +1643,6 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
 
   static const List<_ActionCardData> _cardsNoInfo = [
     _ActionCardData(
-      gradient: [Color(0xFF5C6BC0), Color(0xFF3F51B5)],
-      icon: Icons.edit_note_rounded,
-      badge: '✍️ İlk bilgi',
-      title: 'Bu yeri anlat,\nadın kalsın',
-      subtitle:
-          'Tarihini, özelliğini, ipucunu yaz. Onaylandıktan sonra adın burada kalıcı olarak görünür.',
-      cta: 'Bilgi Ekle',
-      ctaType: _CtaType.info,
-    ),
-    _ActionCardData(
       gradient: [Color(0xFF2BAE9A), Color(0xFF1A8A78)],
       icon: Icons.add_a_photo_rounded,
       badge: '📸 İlk fotoğraf',
@@ -1558,28 +1652,9 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
       cta: 'Fotoğraf Ekle',
       ctaType: _CtaType.photo,
     ),
-    _ActionCardData(
-      gradient: [Color(0xFFE8532A), Color(0xFFC0392B)],
-      icon: Icons.explore_rounded,
-      badge: '🗺️ İlk aktivite',
-      title: 'Buradaysın —\nbunu kanıtla',
-      subtitle:
-          'Arkadaşların bu mekâna geldiğinde senin paylaşımını görecek. Kalabalık gelmeden önce yerini al.',
-      cta: 'Aktivite Paylaş',
-      ctaType: _CtaType.activity,
-    ),
   ];
 
   static const List<_ActionCardData> _cardsHasInfo = [
-    _ActionCardData(
-      gradient: [Color(0xFFE8532A), Color(0xFFC0392B)],
-      icon: Icons.explore_rounded,
-      badge: '🗺️ İlk aktivite',
-      title: 'Buradaysın —\nbunu kanıtla',
-      subtitle: 'Arkadaşların bu mekâna geldiğinde senin paylaşımını görecek.',
-      cta: 'Aktivite Paylaş',
-      ctaType: _CtaType.activity,
-    ),
     _ActionCardData(
       gradient: [Color(0xFF2BAE9A), Color(0xFF1A8A78)],
       icon: Icons.add_a_photo_rounded,
