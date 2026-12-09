@@ -15,7 +15,7 @@ class StartupSplash extends StatefulWidget {
   const StartupSplash({super.key});
 
   /// Animasyonun bir kez tamamlanması için gereken süre.
-  static const Duration introDuration = Duration(milliseconds: 1900);
+  static const Duration introDuration = Duration(milliseconds: 2200);
 
   @override
   State<StartupSplash> createState() => _StartupSplashState();
@@ -72,21 +72,24 @@ class _StartupSplashState extends State<StartupSplash>
       ),
       child: Scaffold(
         backgroundColor: Colors.white,
-        body: Transform.translate(
-          offset: Offset(0, shift),
-          child: AnimatedBuilder(
-            animation: Listenable.merge([_intro, _travel]),
-            builder: (context, _) {
-              final logoOut = _span(0.0, 0.16, Curves.easeIn);
-              final word = _span(0.55, 0.95, Curves.easeOutCubic);
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (logoOut < 1)
-                    Opacity(
-                      opacity: 1 - logoOut,
+        body: Center(
+          child: Transform.translate(
+            offset: Offset(0, shift),
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_intro, _travel]),
+              builder: (context, _) {
+                final lift = _span(0.12, 0.34, Curves.easeInOutCubic);
+                final word = _span(0.60, 0.95, Curves.easeOutCubic);
+                return Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    // Logo ortadan başlar (yerel açılış ekranıyla aynı yer),
+                    // küçülerek yukarı çekilir ve orada kalır.
+                    Transform.translate(
+                      offset: Offset(0, -190 * lift),
                       child: Transform.scale(
-                        scale: 1 - 0.12 * logoOut,
+                        scale: 1 - 0.36 * lift,
                         child: Image.asset(
                           'assets/images/splash_logo.png',
                           width: _logoSize,
@@ -94,25 +97,26 @@ class _StartupSplashState extends State<StartupSplash>
                         ),
                       ),
                     ),
-                  Transform.scale(
-                    scale: 1.25,
-                    child: SizedBox(
-                      width: 240,
-                      height: 150,
-                      child: CustomPaint(
-                        painter: _RoutePainter(
-                          draw: _span(0.14, 0.80, Curves.easeInOutCubic),
-                          travel: _intro.isCompleted ? _travel.value : null,
+                    Transform.translate(
+                      offset: const Offset(0, 22),
+                      child: Transform.scale(
+                        scale: 1.15,
+                        child: SizedBox(
+                          width: 240,
+                          height: 150,
+                          child: CustomPaint(
+                            painter: _RoutePainter(
+                              draw: _span(0.28, 0.86, Curves.easeInOutCubic),
+                              travel: _intro.isCompleted ? _travel.value : null,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Align(
-                    alignment: const Alignment(0, 0.34),
-                    child: Opacity(
-                      opacity: word,
-                      child: Transform.translate(
-                        offset: Offset(0, 10 * (1 - word)),
+                    Transform.translate(
+                      offset: Offset(0, 152 + 10 * (1 - word)),
+                      child: Opacity(
+                        opacity: word,
                         child: const Text(
                           'Rotala',
                           style: TextStyle(
@@ -125,10 +129,10 @@ class _StartupSplashState extends State<StartupSplash>
                         ),
                       ),
                     ),
-                  ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -145,13 +149,29 @@ class _RoutePainter extends CustomPainter {
 
   _RoutePainter({required this.draw, required this.travel});
 
-  // Duraklar 240x150'lik alanda; pinlerin ucu bu noktalara değer.
-  static const _stops = [Offset(26, 118), Offset(120, 62), Offset(214, 108)];
-
+  // 240x150'lik alanda, kendi üstünden bir kez dönen (ilmekli) rota.
   static Path _route() => Path()
-    ..moveTo(_stops[0].dx, _stops[0].dy)
-    ..cubicTo(74, 122, 58, 60, _stops[1].dx, _stops[1].dy)
-    ..cubicTo(176, 64, 158, 124, _stops[2].dx, _stops[2].dy);
+    ..moveTo(26, 25)
+    ..cubicTo(12, 40, 10, 70, 34, 76)
+    ..cubicTo(60, 82, 80, 96, 104, 91)
+    ..cubicTo(135, 86, 172, 70, 176, 40)
+    ..cubicTo(178, 14, 150, 2, 132, 18)
+    ..cubicTo(112, 36, 104, 60, 104, 91)
+    ..cubicTo(104, 125, 108, 137, 140, 138)
+    ..cubicTo(180, 139, 210, 125, 224, 74);
+
+  /// İlmeğin tepe noktasının rota boyundaki yeri (0→1): 2 numaralı pin.
+  static double _loopTop(ui.PathMetric m) {
+    var best = 0.5, minY = double.infinity;
+    for (var i = 30; i <= 70; i++) {
+      final y = m.getTangentForOffset(m.length * i / 100)!.position.dy;
+      if (y < minY) {
+        minY = y;
+        best = i / 100;
+      }
+    }
+    return best;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -185,13 +205,13 @@ class _RoutePainter extends CustomPainter {
     }
 
     // Pinler: çizgi durağa ulaşınca yaylanarak belirir.
-    const at = [0.0, 0.5, 1.0];
-    for (var i = 0; i < _stops.length; i++) {
+    final at = [0.0, _loopTop(metric), 1.0];
+    for (var i = 0; i < at.length; i++) {
       final start = (at[i] - 0.10).clamp(0.0, 1.0);
       final local = ((draw - start) / 0.22).clamp(0.0, 1.0);
       if (local <= 0) continue;
-      _pin(canvas, _stops[i], '${i + 1}', Curves.easeOutBack.transform(local),
-          local);
+      final tip = metric.getTangentForOffset(length * at[i])!.position;
+      _pin(canvas, tip, '${i + 1}', Curves.easeOutBack.transform(local), local);
     }
   }
 

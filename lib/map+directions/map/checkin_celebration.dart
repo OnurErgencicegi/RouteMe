@@ -13,9 +13,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:routeappyeni/achievements/achievements.dart';
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
-import 'package:routeappyeni/map+directions/map/embedded_coords.dart';
 import 'package:routeappyeni/map+directions/map/fetch_coords.dart'
-    show fetchVisitedIds;
+    show loadCityCoords, fetchVisitedIds;
 import 'package:routeappyeni/map+directions/map/map.dart';
 import 'package:routeappyeni/theme/app_theme.dart';
 
@@ -247,7 +246,7 @@ class _CheckinCelebrationPageState extends State<CheckinCelebrationPage> {
       return;
     }
     try {
-      final all = await EmbeddedCoords.load(cityId);
+      final all = await loadCityCoords(cityId);
       final must = all
           .where((c) =>
               c['must_see'] == true &&

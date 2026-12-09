@@ -323,7 +323,7 @@ Future<List<Map<String, dynamic>>> _fetchAllPages({
 // ARKA PLAN COUNT CHECK
 // ─────────────────────────────────────────────
 
-Future<void> _backgroundVersionCheck({
+Future<bool> _backgroundVersionCheck({
   required int cityId,
   required Future<String> Function() getToken,
 }) async {
@@ -335,9 +335,9 @@ Future<void> _backgroundVersionCheck({
       'Authorization': 'Bearer $token'
     }).timeout(const Duration(seconds: 10));
 
-    if (resp.statusCode != 200) return;
+    if (resp.statusCode != 200) return false;
     final serverCount = (jsonDecode(resp.body)['count'] as num?)?.toInt() ?? 0;
-    if (serverCount <= 0) return;
+    if (serverCount <= 0) return false;
 
     final hiveCoords = await _loadFromHive(cityId);
     final localCount = (hiveCoords != null && hiveCoords.isNotEmpty)
@@ -346,14 +346,15 @@ Future<void> _backgroundVersionCheck({
 
     if (serverCount == localCount) {
       debugPrint('✅ Count eşleşiyor: city=$cityId ($serverCount)');
-      return;
+      return false;
     }
 
     debugPrint('🔄 Count mismatch: city=$cityId '
         'local=$localCount, server=$serverCount → güncelleniyor');
 
-    final selected = await getSelectedCategoryIds();
-    if (selected.isEmpty) return;
+    // Seçili kategoriler değil, hepsi indirilir: süzme çizim sırasında yapılır
+    // ve ana sayfa da aynı kaydı okur.
+    final selected = categories.map((c) => c.id).toList();
 
     final allCoords = await _fetchAllPages(
       token: token,
@@ -365,10 +366,39 @@ Future<void> _backgroundVersionCheck({
       await _saveToHive(cityId, allCoords, _buildCategoryKey(selected));
       EmbeddedCoords.evict(cityId);
       debugPrint('✅ Hive güncellendi: city=$cityId, ${allCoords.length} coord');
+      return true;
     }
   } catch (e) {
     debugPrint('⚠️ backgroundVersionCheck: $e');
   }
+  return false;
+}
+
+// ─────────────────────────────────────────────
+// ORTAK KAYNAK — harita dışındaki ekranlar için
+// ─────────────────────────────────────────────
+
+/// Şehrin resmî mekânları: sunucudan indirilmiş güncel kopya varsa o, yoksa
+/// uygulamayla gelen dosya. Ağ gerektirmez.
+Future<List<Map<String, dynamic>>> loadCityCoords(int cityId) async {
+  final hive = await _loadFromHive(cityId);
+  if (hive != null && hive.isNotEmpty) return hive;
+  return EmbeddedCoords.load(cityId);
+}
+
+final Map<int, DateTime> _lastSync = {};
+
+/// Sunucudaki mekân sayısı yereldekinden farklıysa şehrin verisini indirir.
+/// Veri değiştiyse true döner. Aynı şehir 10 dakikada bir kez denetlenir.
+Future<bool> syncCityCoords(int cityId) async {
+  final last = _lastSync[cityId];
+  if (last != null &&
+      DateTime.now().difference(last) < const Duration(minutes: 10)) {
+    return false;
+  }
+  _lastSync[cityId] = DateTime.now();
+  return _backgroundVersionCheck(
+      cityId: cityId, getToken: apiProvider.getToken);
 }
 
 // ─────────────────────────────────────────────

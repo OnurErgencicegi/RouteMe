@@ -11,10 +11,13 @@ import 'package:routeappyeni/social/custom_header.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
-import 'package:routeappyeni/map+directions/map/embedded_coords.dart';
+import 'package:routeappyeni/map+directions/map/fetch_coords.dart'
+    show loadCityCoords, syncCityCoords;
 import 'package:routeappyeni/map+directions/map/map.dart';
 import 'package:routeappyeni/main.dart' show HomeScreen;
 import 'package:routeappyeni/routes_page.dart';
+import 'package:routeappyeni/must_see_page.dart';
+import 'package:routeappyeni/theme/districts.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
 const _teal = Color(0xFF2BAE9A);
@@ -277,6 +280,9 @@ class _MainPageContentState extends State<_MainPageContent> {
   List<Map<String, dynamic>> _mustSee = [];
   bool _mustSeeNearUser = false;
   int _mustSeeTotal = 0;
+
+  /// İlçe adı → o ilçedeki fotoğraflı görülmesi gereken yerler (çoktan aza).
+  Map<String, List<Map<String, dynamic>>> _districtMustSee = {};
   List<Map<String, dynamic>> _coverPool = [];
   int _coverIndex = 0;
   int _placeTotal = 0;
@@ -488,9 +494,17 @@ class _MainPageContentState extends State<_MainPageContent> {
 
   /// Uygulamayla gelen veriden görseli olan "görülmesi gereken" yerleri seçer.
   /// Sıra her gün değişir; ağ gerektirmez.
-  Future<void> _loadMustSee() async {
+  Future<void> _loadMustSee({bool sync = true}) async {
     final cityId = _activeCityId;
     final single = _isValidCityId(cityId);
+    // Sunucuya yeni mekân eklendiyse indir ve listeyi bir kez daha kur.
+    if (sync && single) {
+      syncCityCoords(cityId!).then((changed) {
+        if (changed && mounted && _activeCityId == cityId) {
+          _loadMustSee(sync: false);
+        }
+      });
+    }
     final ids = single ? [cityId!] : _featuredCityIds;
     final perCity = single ? 12 : 3;
     final seed = DateTime.now().difference(DateTime(2024)).inDays;
@@ -500,6 +514,7 @@ class _MainPageContentState extends State<_MainPageContent> {
     // Kapak için: tek şehirde o şehrin tüm işaretli yerleri, Türkiye'de
     // seçkiye giren yerler.
     final coverSource = <Map<String, dynamic>>[];
+    final byDistrict = <String, List<Map<String, dynamic>>>{};
     var placeTotal = 0;
     Position? userPos;
     if (single && _locationPermissionGranted) {
@@ -509,7 +524,7 @@ class _MainPageContentState extends State<_MainPageContent> {
     }
     try {
       for (final id in ids) {
-        final all = await EmbeddedCoords.load(id);
+        final all = await loadCityCoords(id);
         final withImage = all.where((c) {
           final img = (c['imageUrl'] as String?) ?? '';
           return img.isNotEmpty &&
@@ -543,7 +558,16 @@ class _MainPageContentState extends State<_MainPageContent> {
         final curated = withImage.where(isMust).toList();
         final pool = curated.length >= 3 ? curated : withImage;
         mustTotal += all.where(isMust).length;
-        if (single) coverSource.addAll(curated);
+        if (single) {
+          coverSource.addAll(curated);
+          final names = <String>{};
+          for (final c in curated) {
+            if (!names.add(_nameKey(c))) continue;
+            final d = nearestDistrict(id, (c['latitude'] as num).toDouble(),
+                (c['longitude'] as num).toDouble());
+            if (d != null) byDistrict.putIfAbsent(d.name, () => []).add(c);
+          }
+        }
         placeTotal += all.length;
 
         // Puan: yarısı mekânın kendi puanı, yarısı yakınlık. Uzaktaki ünlü
@@ -590,6 +614,9 @@ class _MainPageContentState extends State<_MainPageContent> {
     if (mounted && _activeCityId == cityId) {
       setState(() {
         _mustSee = picked;
+        final entries = byDistrict.entries.toList()
+          ..sort((a, b) => b.value.length.compareTo(a.value.length));
+        _districtMustSee = {for (final e in entries) e.key: e.value};
         _mustSeeNearUser = nearUser;
         _mustSeeTotal = mustTotal;
         _coverPool = _buildCoverPool(coverSource);
@@ -715,6 +742,24 @@ class _MainPageContentState extends State<_MainPageContent> {
     );
   }
 
+  /// Görülmesi gerekenlerin ilçelere ayrılmış tam listesini açar.
+  void _openMustSeePage() {
+    final cityId = _activeCityId;
+    if (cityId == null || _districtMustSee.isEmpty) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => MustSeePage(
+          cityId: cityId,
+          cityName: _scopeTitle,
+          byDistrict: _districtMustSee,
+          onOpenPlace: _openCoordOnMap,
+          thumb: _thumbUrl,
+        ),
+      ),
+    );
+  }
+
   void _openUserProfile(String nickName) {
     if (nickName.isEmpty) return;
     Navigator.push(
@@ -752,6 +797,8 @@ class _MainPageContentState extends State<_MainPageContent> {
                     _SectionHeader(
                       title: 'Görülmesi gerekenler',
                       icon: Icons.star_rounded,
+                      // İlçe verisi olan şehirde başlık tam listeyi açar.
+                      onTap: _districtMustSee.isEmpty ? null : _openMustSeePage,
                       subtitle: _mustSeeNearUser
                           ? 'Sana yakın, en yüksek puanlı yerler'
                           : (_scope == _Scope.turkey
@@ -1229,6 +1276,7 @@ class _MustSeeRow extends StatelessWidget {
   final _R r;
 
   const _MustSeeRow({
+    super.key,
     required this.coords,
     required this.visitCounts,
     required this.onTap,
@@ -1703,10 +1751,27 @@ class _SectionHeader extends StatelessWidget {
                 ],
               ),
             ),
-            // Ok yalnızca dokununca bir yere gidiyorsa görünür.
+            // Yalnızca dokununca bir yere gidiyorsa görünür: "Tümü ›"
             if (onTap != null)
-              Icon(Icons.chevron_right_rounded,
-                  color: _textMuted, size: r.isTablet ? 26 : 22),
+              Container(
+                padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                decoration: BoxDecoration(
+                  color: _teal.withOpacity(0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(
+                    'Tümü',
+                    style: TextStyle(
+                      color: _teal,
+                      fontSize: r.isTablet ? 15 : 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded,
+                      color: _teal, size: r.isTablet ? 22 : 19),
+                ]),
+              ),
           ],
         ),
       ),

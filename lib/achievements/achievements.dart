@@ -19,7 +19,8 @@ import 'package:routeappyeni/auth/guest.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
-import 'package:routeappyeni/map+directions/map/embedded_coords.dart';
+import 'package:routeappyeni/map+directions/map/fetch_coords.dart'
+    show loadCityCoords;
 import 'package:routeappyeni/theme/app_theme.dart';
 
 // ─── Model ────────────────────────────────────────────────────────────────────
@@ -311,7 +312,7 @@ Future<List<Achievement>> computeAll(VisitData v) async {
   for (final cityId in cityIds) {
     out.addAll(cityAchievements(
       cityId: cityId,
-      places: await EmbeddedCoords.load(cityId),
+      places: await loadCityCoords(cityId),
       visited: v.byCity[cityId]!,
     ));
   }
