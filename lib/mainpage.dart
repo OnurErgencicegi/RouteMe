@@ -1,5 +1,7 @@
 // 📁 lib/mainpage.dart
 
+import 'dart:math';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
@@ -7,7 +9,9 @@ import 'package:routeappyeni/social/custom_header.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
+import 'package:routeappyeni/map+directions/map/embedded_coords.dart';
 import 'package:routeappyeni/map+directions/map/map.dart';
+import 'package:routeappyeni/routes_page.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
 const _teal = Color(0xFF2BAE9A);
@@ -21,6 +25,43 @@ const _textMuted = Color(0xFF9B9B9B);
 enum _Scope { myCity, turkey, otherCity }
 
 bool _isValidCityId(int? id) => id != null && id > 0;
+
+/// Bir bölümün gösterilmesi için gereken en az kayıt. Daha azı boşluğu
+/// vurguladığı için bölüm hiç çizilmez.
+const int _minSectionItems = 2;
+
+/// Türkiye kapsamında "Görülmesi gerekenler" için örnek alınan şehirler:
+/// İstanbul, Antalya, İzmir, Nevşehir, Ankara, Muğla.
+const List<int> _featuredCityIds = [34, 7, 35, 50, 6, 48];
+
+double _rating(Map<String, dynamic> c) =>
+    (c['coord_rating'] as num?)?.toDouble() ?? 0;
+
+/// İki nokta arası yaklaşık mesafe (km).
+double _distanceKm(double lat1, double lon1, double lat2, double lon2) {
+  const rad = pi / 180;
+  final x = (lon2 - lon1) * rad * cos((lat1 + lat2) / 2 * rad);
+  final y = (lat2 - lat1) * rad;
+  return 6371 * sqrt(x * x + y * y);
+}
+
+double _median(List<double> v) {
+  if (v.isEmpty) return 0;
+  final s = [...v]..sort();
+  return s[s.length ~/ 2];
+}
+
+/// Aynı yerin veride birden çok kaydı olabiliyor; ad üzerinden tekilleştirir.
+String _nameKey(Map<String, dynamic> c) => ((c['name'] as String?) ?? '')
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9ğüşıöç]+'), '');
+
+/// Wikimedia'nın tam boy görsel bağlantısını https ve küçük boyuta çevirir.
+String _thumbUrl(String url, {int width = 640}) {
+  if (!url.contains('Special:FilePath')) return url;
+  final https = url.replaceFirst('http://', 'https://');
+  return https.contains('?') ? https : '$https?width=$width';
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Responsive Helper
@@ -121,6 +162,8 @@ class _MainPageContentState extends State<_MainPageContent> {
   List<Map<String, dynamic>> _topCoords = [];
   List<Map<String, dynamic>> _topCoordsRecent = [];
   List<Map<String, dynamic>> _leaderboard = [];
+  List<Map<String, dynamic>> _mustSee = [];
+  bool _mustSeeNearUser = false;
 
   // ── Notification ──────────────────────────────────────────────────────────
   int _unreadCount = 0;
@@ -300,9 +343,116 @@ class _MainPageContentState extends State<_MainPageContent> {
     }
   }
 
+  /// Uygulamayla gelen veriden görseli olan "görülmesi gereken" yerleri seçer.
+  /// Sıra her gün değişir; ağ gerektirmez.
+  Future<void> _loadMustSee() async {
+    final cityId = _activeCityId;
+    final single = _isValidCityId(cityId);
+    final ids = single ? [cityId!] : _featuredCityIds;
+    final perCity = single ? 12 : 3;
+    final seed = DateTime.now().difference(DateTime(2024)).inDays;
+    final picked = <Map<String, dynamic>>[];
+    var nearUser = false;
+    Position? userPos;
+    if (single && _locationPermissionGranted) {
+      try {
+        userPos = await Geolocator.getLastKnownPosition();
+      } catch (_) {}
+    }
+    try {
+      for (final id in ids) {
+        final all = await EmbeddedCoords.load(id);
+        final withImage = all.where((c) {
+          final img = (c['imageUrl'] as String?) ?? '';
+          return img.isNotEmpty &&
+              c['latitude'] is num &&
+              c['longitude'] is num;
+        }).toList();
+
+        if (withImage.isEmpty) continue;
+
+        // Referans nokta: kullanıcı bu şehirdeyse konumu, değilse şehrin
+        // merkezi (mekânların yoğunlaştığı yer, yani ortanca koordinat).
+        final cLat = _median(
+            withImage.map((c) => (c['latitude'] as num).toDouble()).toList());
+        final cLon = _median(
+            withImage.map((c) => (c['longitude'] as num).toDouble()).toList());
+        var refLat = cLat, refLon = cLon;
+        if (single &&
+            userPos != null &&
+            _distanceKm(userPos.latitude, userPos.longitude, cLat, cLon) < 60) {
+          refLat = userPos.latitude;
+          refLon = userPos.longitude;
+          nearUser = true;
+        }
+
+        // Yalnızca elle "görülmesi gereken" işaretlenmiş yerler aday olur.
+        // Diğer kayıtların puanı işletme puanıdır (kafe, lokanta 4,5 alır)
+        // ve değerlendirme sayısı olmadığı için ünü göstermez. İşaretli yeri
+        // az olan şehirde tüm fotoğraflı yerlere dönülür.
+        bool isMust(Map<String, dynamic> c) =>
+            c['must_see'] == true || c['must_see'] == 1;
+        final curated = withImage.where(isMust).toList();
+        final pool = curated.length >= 3 ? curated : withImage;
+
+        // Puan: yarısı mekânın kendi puanı, yarısı yakınlık. Uzaktaki ünlü
+        // yer (ör. 30 km ötedeki antik kent) merkezdekilerin arkasına düşer.
+        double score(Map<String, dynamic> c) {
+          final d = _distanceKm(
+              refLat,
+              refLon,
+              (c['latitude'] as num).toDouble(),
+              (c['longitude'] as num).toDouble());
+          final quality = ((_rating(c) - 2.5) / 2.5).clamp(0.0, 1.0);
+          // Türkiye görünümünde yakınlık anlamsız: yalnızca puan sayılır.
+          if (!single) return quality;
+          return quality * 0.5 + exp(-d / 8) * 0.5;
+        }
+
+        pool.shuffle(Random(seed + id));
+        final scores = {for (final c in pool) c['id']: score(c)};
+        pool.sort((a, b) => scores[b['id']]!.compareTo(scores[a['id']]!));
+        final seen = <String>{};
+        for (final c in pool) {
+          if (!seen.add(_nameKey(c))) continue;
+          picked.add({
+            ...c,
+            if (nearUser)
+              '_km': _distanceKm(
+                  refLat,
+                  refLon,
+                  (c['latitude'] as num).toDouble(),
+                  (c['longitude'] as num).toDouble()),
+          });
+          if (seen.length >= perCity) break;
+        }
+      }
+      if (!single) {
+        // En yüksek puanlılar başta; eşitler her gün farklı sırada.
+        picked.shuffle(Random(seed));
+        picked.sort((a, b) => _rating(b).compareTo(_rating(a)));
+      }
+    } catch (e) {
+      debugPrint('❌ MainPage must-see error: $e');
+    }
+    if (mounted && _activeCityId == cityId) {
+      setState(() {
+        _mustSee = picked;
+        _mustSeeNearUser = nearUser;
+      });
+    }
+  }
+
+  /// Bir mekânı kaç kişinin gezdiği (sunucunun "en çok ziyaret" listesinden).
+  Map<dynamic, int> get _visitCounts => {
+        for (final c in [..._topCoords, ..._topCoordsRecent])
+          c['id']: (c['visit_count'] as num?)?.toInt() ?? 0,
+      };
+
   Future<void> _load() async {
     if (!mounted) return;
     setState(() => _isLoading = true);
+    _loadMustSee();
     try {
       final data = await _api.fetchMainpageData(cityId: _activeCityId);
       if (!mounted) return;
@@ -440,60 +590,98 @@ class _MainPageContentState extends State<_MainPageContent> {
                 delegate: SliverChildListDelegate([
                   if (!_isValidCityId(widget.cityId))
                     _CityDetectingBanner(r: r),
-                  SizedBox(height: r.isTablet ? 28 : 24),
-                  _SectionHeader(
-                    title: '$_scopeLabel\'deki Son Rotalar',
-                    icon: Icons.route_rounded,
-                    r: r,
-                  ),
-                  SizedBox(height: r.isTablet ? 18 : 14),
-                  _RecentRoutesRow(
-                    routes: _recentRoutes,
-                    onTap: _openRouteOnMap,
-                    r: r,
-                  ),
-                  SizedBox(height: r.sectionGap),
-                  _SectionHeader(
-                    title: 'Tüm Zamanların En Çok Ziyaret Edilenleri',
-                    icon: Icons.emoji_events_rounded,
-                    subtitle: 'En fazla ziyaretten en aza',
-                    r: r,
-                  ),
-                  SizedBox(height: r.isTablet ? 18 : 14),
-                  _HorizontalCoordsRow(
-                    coords: _topCoords,
-                    onTap: _openCoordOnMap,
-                    r: r,
-                  ),
-                  SizedBox(height: r.sectionGap),
-                  _SectionHeader(
-                    title: 'Şu Sıralar Popüler',
-                    icon: Icons.local_fire_department_rounded,
-                    subtitle: 'Son 1 haftada en çok ziyaret edilenler',
-                    r: r,
-                  ),
-                  SizedBox(height: r.isTablet ? 18 : 14),
-                  _HorizontalCoordsRow(
-                    coords: _topCoordsRecent,
-                    onTap: _openCoordOnMap,
-                    accentColor: const Color(0xFFFF6B35),
-                    r: r,
-                  ),
-                  SizedBox(height: r.sectionGap),
-                  _SectionHeader(
-                    title: 'En Çok Gezenler',
-                    icon: Icons.military_tech_rounded,
-                    subtitle: _scope == _Scope.turkey
-                        ? 'Türkiye geneli sıralama'
-                        : '$_scopeLabel sıralaması',
-                    r: r,
-                  ),
-                  SizedBox(height: r.isTablet ? 18 : 14),
-                  _LeaderboardList(
-                    users: _leaderboard,
-                    onTap: _openUserProfile,
-                    r: r,
-                  ),
+                  SizedBox(height: r.isTablet ? 24 : 18),
+                  if (_mustSee.length >= 3) ...[
+                    _SectionHeader(
+                      title: 'Görülmesi gerekenler',
+                      icon: Icons.star_rounded,
+                      subtitle: _mustSeeNearUser
+                          ? 'Sana yakın, en yüksek puanlı yerler'
+                          : (_scope == _Scope.turkey
+                              ? 'Türkiye\'nin öne çıkan yerleri'
+                              : 'Merkeze yakın, en yüksek puanlı yerler'),
+                      r: r,
+                    ),
+                    SizedBox(height: r.isTablet ? 18 : 14),
+                    _MustSeeRow(
+                      coords: _mustSee,
+                      visitCounts: _visitCounts,
+                      onTap: _openCoordOnMap,
+                      r: r,
+                    ),
+                  ],
+                  if (_recentRoutes.isNotEmpty) ...[
+                    SizedBox(height: r.sectionGap),
+                    _SectionHeader(
+                      title: 'Rotalar',
+                      icon: Icons.route_rounded,
+                      subtitle: 'En yeni ve en çok beğenilenler',
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => RoutesPage(
+                            routes: _recentRoutes,
+                            cityId: _activeCityId,
+                            scopeLabel: _scopeLabel,
+                          ),
+                        ),
+                      ),
+                      r: r,
+                    ),
+                    SizedBox(height: r.isTablet ? 18 : 14),
+                    _RecentRoutesRow(
+                      routes: _recentRoutes,
+                      onTap: _openRouteOnMap,
+                      r: r,
+                    ),
+                  ],
+                  if (_topCoords.isNotEmpty) ...[
+                    SizedBox(height: r.sectionGap),
+                    _SectionHeader(
+                      title: 'En çok ziyaret edilenler',
+                      icon: Icons.emoji_events_rounded,
+                      subtitle: 'Başkaları en çok nereye gitmiş?',
+                      r: r,
+                    ),
+                    SizedBox(height: r.isTablet ? 18 : 14),
+                    _HorizontalCoordsRow(
+                      coords: _topCoords,
+                      onTap: _openCoordOnMap,
+                      r: r,
+                    ),
+                  ],
+                  if (_topCoordsRecent.length >= _minSectionItems) ...[
+                    SizedBox(height: r.sectionGap),
+                    _SectionHeader(
+                      title: 'Bu hafta popüler',
+                      icon: Icons.local_fire_department_rounded,
+                      r: r,
+                    ),
+                    SizedBox(height: r.isTablet ? 18 : 14),
+                    _HorizontalCoordsRow(
+                      coords: _topCoordsRecent,
+                      onTap: _openCoordOnMap,
+                      accentColor: const Color(0xFFFF6B35),
+                      r: r,
+                    ),
+                  ],
+                  if (_leaderboard.isNotEmpty) ...[
+                    SizedBox(height: r.sectionGap),
+                    _SectionHeader(
+                      title: 'En çok gezenler',
+                      icon: Icons.military_tech_rounded,
+                      subtitle: _scope == _Scope.turkey
+                          ? 'Türkiye geneli sıralama'
+                          : '$_scopeLabel sıralaması',
+                      r: r,
+                    ),
+                    SizedBox(height: r.isTablet ? 18 : 14),
+                    _LeaderboardList(
+                      users: _leaderboard,
+                      onTap: _openUserProfile,
+                      r: r,
+                    ),
+                  ],
                   SizedBox(height: r.isTablet ? 48 : 36),
                 ]),
               ),
@@ -661,6 +849,152 @@ class _MainPageContentState extends State<_MainPageContent> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Görülmesi gerekenler — fotoğraflı yatay şerit
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _MustSeeRow extends StatelessWidget {
+  final List<Map<String, dynamic>> coords;
+  final Map<dynamic, int> visitCounts;
+  final void Function(Map<String, dynamic>) onTap;
+  final _R r;
+
+  const _MustSeeRow({
+    required this.coords,
+    required this.visitCounts,
+    required this.onTap,
+    required this.r,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final width = r.isTablet ? 190.0 : 148.0;
+    return SizedBox(
+      height: r.isTablet ? 240 : 196,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: r.hPad),
+        itemCount: coords.length,
+        separatorBuilder: (_, __) => SizedBox(width: r.cardGap),
+        itemBuilder: (_, i) {
+          final c = coords[i];
+          final visits = visitCounts[c['id']] ?? 0;
+          final rating = _rating(c);
+          final km = c['_km'] as double?;
+          return GestureDetector(
+            onTap: () => onTap(c),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: SizedBox(
+                width: width,
+                child: Stack(fit: StackFit.expand, children: [
+                  CachedNetworkImage(
+                    imageUrl: _thumbUrl(c['imageUrl'] as String? ?? ''),
+                    fit: BoxFit.cover,
+                    memCacheWidth: 480,
+                    placeholder: (_, __) =>
+                        const _CoordPlaceholder(color: _teal),
+                    errorWidget: (_, __, ___) =>
+                        const _CoordPlaceholder(color: _teal),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          Colors.transparent,
+                          Colors.black.withOpacity(0.78),
+                        ],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.45, 1.0],
+                      ),
+                    ),
+                  ),
+                  if (rating > 0)
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.55),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.star_rounded,
+                              color: Color(0xFFFFC83D), size: 14),
+                          const SizedBox(width: 3),
+                          Text(
+                            rating.toStringAsFixed(1).replaceAll('.', ','),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          c['name'] as String? ?? '',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: r.fontCard,
+                            fontWeight: FontWeight.w700,
+                            height: 1.2,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        if (visits > 0 || km != null) ...[
+                          const SizedBox(height: 5),
+                          Row(children: [
+                            Icon(
+                                visits > 0
+                                    ? Icons.people_alt_rounded
+                                    : Icons.near_me_rounded,
+                                color: Colors.white70,
+                                size: 12),
+                            const SizedBox(width: 4),
+                            Text(
+                              [
+                                if (km != null)
+                                  km < 1
+                                      ? '${(km * 1000).round()} m'
+                                      : '${km.toStringAsFixed(km < 10 ? 1 : 0).replaceAll('.', ',')} km',
+                                if (visits > 0) '$visits kişi gezdi',
+                              ].join(' · '),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ]),
+                        ],
+                      ],
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -915,6 +1249,7 @@ class _SectionHeader extends StatelessWidget {
   final String title;
   final IconData icon;
   final String? subtitle;
+  final VoidCallback? onTap;
   final _R r;
 
   const _SectionHeader({
@@ -922,53 +1257,60 @@ class _SectionHeader extends StatelessWidget {
     required this.icon,
     required this.r,
     this.subtitle,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: r.hPad),
-      child: Row(
-        children: [
-          Container(
-            padding: EdgeInsets.all(r.isTablet ? 11 : 9),
-            decoration: BoxDecoration(
-              color: _tealLight,
-              borderRadius: BorderRadius.circular(12),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: r.hPad),
+        child: Row(
+          children: [
+            Container(
+              padding: EdgeInsets.all(r.isTablet ? 11 : 9),
+              decoration: BoxDecoration(
+                color: _tealLight,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: _teal, size: r.isTablet ? 22 : 18),
             ),
-            child: Icon(icon, color: _teal, size: r.isTablet ? 22 : 18),
-          ),
-          SizedBox(width: r.isTablet ? 14 : 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: r.fontSection,
-                    fontWeight: FontWeight.w800,
-                    color: _textPrimary,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                if (subtitle != null) ...[
-                  const SizedBox(height: 2),
+            SizedBox(width: r.isTablet ? 14 : 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    subtitle!,
+                    title,
                     style: TextStyle(
-                      fontSize: r.fontSectionSub,
-                      color: _textMuted,
-                      fontWeight: FontWeight.w400,
+                      fontSize: r.fontSection,
+                      fontWeight: FontWeight.w800,
+                      color: _textPrimary,
+                      letterSpacing: -0.3,
                     ),
                   ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle!,
+                      style: TextStyle(
+                        fontSize: r.fontSectionSub,
+                        color: _textMuted,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          Icon(Icons.chevron_right_rounded,
-              color: _textMuted, size: r.isTablet ? 26 : 22),
-        ],
+            // Ok yalnızca dokununca bir yere gidiyorsa görünür.
+            if (onTap != null)
+              Icon(Icons.chevron_right_rounded,
+                  color: _textMuted, size: r.isTablet ? 26 : 22),
+          ],
+        ),
       ),
     );
   }
@@ -1037,7 +1379,7 @@ class _RouteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = route['route_name'] as String? ?? 'Rota';
+    final name = routeDisplayName(route['route_name'] as String? ?? 'Rota');
     final coverImage = route['cover_image'] as String? ?? '';
     final hasImage = coverImage.isNotEmpty;
     final colors = _gradients[index % _gradients.length];

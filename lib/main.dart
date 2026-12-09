@@ -1,5 +1,6 @@
 // 📁 lib/main.dart
 import 'package:routeappyeni/widgets/account_gate.dart';
+import 'package:routeappyeni/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/mainpage.dart';
@@ -185,10 +186,7 @@ class _MyAppState extends State<MyApp> {
     return MaterialApp(
         navigatorKey: navigatorKey, // ← stack temizleme için
         debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          primarySwatch: Colors.blue,
-          useMaterial3: true,
-        ),
+        theme: AppTheme.light,
         // Oturum kontrol edilirken (profil yükleniyor) giriş ekranı değil,
         // açılış ekranıyla aynı görünen yükleme ekranı gösterilir.
         home: _isLoading
@@ -303,24 +301,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildBottomNavBar() {
     return Container(
-      decoration: BoxDecoration(
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.1),
-            blurRadius: 10,
-            offset: const Offset(0, -2),
-          ),
-        ],
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border)),
       ),
       child: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onItemTapped,
-        type: BottomNavigationBarType.fixed,
-        selectedItemColor: Colors.blue.shade700,
-        unselectedItemColor: Colors.grey.shade600,
-        selectedFontSize: 12,
+        selectedFontSize: 11,
         unselectedFontSize: 11,
-        elevation: 0,
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.explore_outlined),
@@ -335,7 +324,7 @@ class _HomeScreenState extends State<HomeScreen> {
           BottomNavigationBarItem(
             icon: Icon(Icons.add_location_outlined),
             activeIcon: Icon(Icons.add_location),
-            label: 'Rota Ekle',
+            label: 'Rota Oluştur',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.map_outlined),

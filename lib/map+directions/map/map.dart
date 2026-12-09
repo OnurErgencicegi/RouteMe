@@ -1117,6 +1117,7 @@ class _MapScreenState extends State<MapScreen>
 
     return Scaffold(
       appBar: AppBar(
+        centerTitle: false,
         toolbarHeight:
             (_isRouteVisible || isSingleMode || hideFilterUI) ? 50 : 120,
         leading: (_isRouteVisible || isSingleMode || hideFilterUI)

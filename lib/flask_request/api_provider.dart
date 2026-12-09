@@ -154,6 +154,33 @@ class ApiProvider {
     }
   }
 
+  /// Bir şehrin (cityId null ise tüm Türkiye'nin) rotaları. sort: 'newest'
+  /// ya da 'liked'. Hata durumunda null döner.
+  Future<List<Map<String, dynamic>>?> fetchRoutesList({
+    int? cityId,
+    String sort = 'newest',
+    int limit = 50,
+  }) async {
+    final uri = Uri.parse('$baseUrl/routes_list').replace(queryParameters: {
+      if (cityId != null) 'city_id': '$cityId',
+      'sort': sort,
+      'limit': '$limit',
+    });
+    try {
+      final response = await authorizedGet(uri);
+      if (response.statusCode != 200) return null;
+      final data = jsonDecode(utf8.decode(response.bodyBytes));
+      final list = (data is Map ? data['routes'] : null) as List?;
+      return list
+          ?.whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (e) {
+      if (kDebugMode) debugPrint('❌ [ROUTES_LIST] $e');
+      return null;
+    }
+  }
+
   Future<void> ping() async {
     try {
       final uri = Uri.parse('$baseUrl/health');
