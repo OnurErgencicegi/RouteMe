@@ -202,7 +202,53 @@ Future<void> loadRoute({
 
     // Mevcut konum artık haritanın canlı konum katmanında (CurrentLocationLayer)
     // gösteriliyor; burada ikinci, sabit bir nokta çizilmiyor.
-    final allMarkers = regularMarkers;
+    // Her işaretin köşesine durak numarası eklenir; numara, işaretin
+    // noktasıyla eşleşen durağın sırasından gelir.
+    final allMarkers = regularMarkers.map((m) {
+      final n = regularCoords.indexWhere((c) =>
+              (c['latitude'] as num).toDouble() == m.point.latitude &&
+              (c['longitude'] as num).toDouble() == m.point.longitude) +
+          1;
+      if (n == 0) return m;
+      return Marker(
+        point: m.point,
+        width: m.width,
+        height: m.height,
+        alignment: m.alignment,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(child: m.child),
+            Positioned(
+              top: -4,
+              right: -4,
+              child: IgnorePointer(
+                child: Container(
+                  constraints:
+                      const BoxConstraints(minWidth: 20, minHeight: 20),
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1C1C1C),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                  child: Text(
+                    '$n',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }).toList();
 
     onRouteLoaded(
       routeCoordinates,

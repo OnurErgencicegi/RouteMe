@@ -7,12 +7,17 @@
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart' show Polyline;
+import 'package:latlong2/latlong.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/routes_page.dart' show routeDisplayName;
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
 const _teal = Color(0xFF2BAE9A);
-const _tealLight = Color(0xFF3EC9B4);
 const _tealPale = Color(0xFFEAF7F5);
 const _tealMid = Color(0xFFC2EDE7);
 const _bgColor = Color(0xFFF4F6F8);
@@ -20,15 +25,6 @@ const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
-
-const _accents = [
-  Color(0xFF2BAE9A),
-  Color(0xFF4A9CC8),
-  Color(0xFF5BA85A),
-  Color(0xFFD4845A),
-  Color(0xFF9B7FD4),
-  Color(0xFFD4A843),
-];
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -54,6 +50,13 @@ class RouteLister extends StatefulWidget {
   /// Profil fotoğrafı veya isme tıklandığında çağrılır.
   final void Function(String nickname)? onCreatorTap;
 
+  /// Haritada çizilen yol; toplam ve duraklar arası mesafe bundan ölçülür.
+  final List<Polyline> polylines;
+
+  /// Yürüyerek mi, araçla mı.
+  final bool isWalking;
+  final VoidCallback onToggleMode;
+
   const RouteLister({
     super.key,
     required this.orderedCoords,
@@ -64,6 +67,9 @@ class RouteLister extends StatefulWidget {
     this.creatorPfpUrl,
     this.creatorNickname,
     this.onCreatorTap,
+    this.polylines = const [],
+    this.isWalking = true,
+    required this.onToggleMode,
   });
 
   @override
@@ -72,8 +78,8 @@ class RouteLister extends StatefulWidget {
 
 class _RouteListerState extends State<RouteLister>
     with SingleTickerProviderStateMixin {
-  static const double _snapExpanded = 0.55;
-  static const double _snapCollapsed = 0.12;
+  static const double _snapExpanded = 0.62;
+  static const double _snapCollapsed = 0.13;
 
   late AnimationController _animController;
   late Animation<double> _heightFactor;
@@ -195,6 +201,107 @@ class _RouteListerState extends State<RouteLister>
     }
   }
 
+  // ── Mesafe ─────────────────────────────────────────────────────────────────
+
+  static const _dist = Distance();
+
+  /// Çizilen yol üzerinde, her durağa kadar olan mesafe (metre). Durak yola en
+  /// yakın noktasına oturtulur; arama hep ileri doğru gider ki yol kendi
+  /// üstünden geçse de sıra bozulmasın. Yol yoksa boş liste döner.
+  List<double> _alongRoute(List<Map<String, dynamic>> stops) {
+    final pts = <LatLng>[for (final p in widget.polylines) ...p.points];
+    if (pts.length < 2 || stops.isEmpty) return const [];
+    final cum = List<double>.filled(pts.length, 0);
+    for (var i = 1; i < pts.length; i++) {
+      cum[i] = cum[i - 1] + _dist.as(LengthUnit.Meter, pts[i - 1], pts[i]);
+    }
+    final out = <double>[];
+    var from = 0;
+    for (final s in stops) {
+      final target = LatLng(
+        (s['latitude'] as num).toDouble(),
+        (s['longitude'] as num).toDouble(),
+      );
+      var best = from;
+      var bestD = double.infinity;
+      for (var i = from; i < pts.length; i++) {
+        final dLat = pts[i].latitude - target.latitude;
+        final dLng = pts[i].longitude - target.longitude;
+        final d = dLat * dLat + dLng * dLng;
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      out.add(cum[best]);
+      from = best;
+    }
+    return out;
+  }
+
+  String _km(double meters) {
+    if (meters < 950) return '${(meters / 50).round() * 50} m';
+    return '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+  }
+
+  /// Kaba süre: yürüyerek saatte 4,5 km, araçla şehir içinde saatte 30 km.
+  String _duration(double meters) {
+    final minutes =
+        (meters / 1000 / (widget.isWalking ? 4.5 : 30) * 60).round();
+    if (minutes < 1) return '1 dk';
+    if (minutes < 60) return '$minutes dk';
+    final h = minutes ~/ 60, m = minutes % 60;
+    return m == 0 ? '$h sa' : '$h sa $m dk';
+  }
+
+  /// Rotanın Google Haritalar yol tarifi bağlantısı. Başlangıç verilmez;
+  /// Haritalar, açan kişinin o anki konumundan başlatır.
+  Uri _mapsUri(List<Map<String, dynamic>> stops) {
+    String ll(Map<String, dynamic> c) =>
+        '${(c['latitude'] as num).toDouble()},${(c['longitude'] as num).toDouble()}';
+    final mid = stops.sublist(0, stops.length - 1);
+    return Uri.https('www.google.com', '/maps/dir/', {
+      'api': '1',
+      'destination': ll(stops.last),
+      if (mid.isNotEmpty) 'waypoints': mid.take(9).map(ll).join('|'),
+      'travelmode': widget.isWalking ? 'walking' : 'driving',
+    });
+  }
+
+  /// Rotayı Google Haritalar bağlantısı olarak paylaşır.
+  Future<void> _shareRoute(List<Map<String, dynamic>> stops) async {
+    if (stops.isEmpty) return;
+    HapticFeedback.selectionClick();
+    await Share.share(
+      '${routeDisplayName(widget.routeName)} · ${stops.length} durak\n'
+      '${_mapsUri(stops)}',
+      subject: routeDisplayName(widget.routeName),
+    );
+  }
+
+  // ── Yol tarifi ─────────────────────────────────────────────────────────────
+
+  /// Rotayı Google Haritalar'da açar. Başlangıç verilmez; Haritalar kullanıcının
+  /// o anki konumundan başlatır. Haritalar en fazla 9 ara durak kabul eder.
+  Future<void> _startNavigation(List<Map<String, dynamic>> stops) async {
+    if (stops.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    final trimmed = stops.length - 1 > 9;
+    final uri = _mapsUri(stops);
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication)
+        .catchError((_) => false);
+    if (!mounted) return;
+    if (!ok) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('Google Haritalar açılamadı')));
+    } else if (trimmed) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text(
+              'Google Haritalar en fazla 10 durak alıyor; ilk 9 durak ve son durak gönderildi')));
+    }
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────────
 
   @override
@@ -204,19 +311,28 @@ class _RouteListerState extends State<RouteLister>
     final filteredCoords = widget.orderedCoords
         .where((loc) => loc['latitude'] != null && loc['longitude'] != null)
         .toList();
-
-    final nonCurrentCount = filteredCoords
+    final stops = filteredCoords
         .where((loc) => loc['is_current_location'] != true)
-        .length;
+        .toList();
+
+    final along = _alongRoute(filteredCoords);
+    final total = along.isEmpty ? null : along.last;
+    final facts = [
+      '${stops.length} durak',
+      if (total != null && total > 0) _km(total),
+      if (total != null && total > 0) 'yaklaşık ${_duration(total)}',
+    ].join(' · ');
+
+    final nick = widget.creatorNickname;
+    final hasNick = nick != null && nick.isNotEmpty;
 
     return Align(
       alignment: Alignment.bottomCenter,
       child: AnimatedBuilder(
         animation: _heightFactor,
         builder: (_, child) {
-          // Kapalı hal ekranın %12'si: küçük ekranda / büyük yazıda başlık
-          // sığmıyordu. En az başlık + sistem gezinme çubuğu kadar yükseklik.
-          final double minH = MediaQuery.textScalerOf(context).scale(84) +
+          // Kapalı halde başlık (ad + özet satırı) her zaman sığmalı.
+          final double minH = MediaQuery.textScalerOf(context).scale(96) +
               MediaQuery.paddingOf(context).bottom;
           final double h = screenH * _heightFactor.value;
           return SizedBox(height: h < minH ? minH : h, child: child);
@@ -224,7 +340,7 @@ class _RouteListerState extends State<RouteLister>
         child: Container(
           decoration: const BoxDecoration(
             color: _cardColor,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
             boxShadow: [
               BoxShadow(
                 color: Color(0x1A000000),
@@ -235,7 +351,7 @@ class _RouteListerState extends State<RouteLister>
           ),
           child: Column(
             children: [
-              // ── Drag handle ──────────────────────────────────────────────
+              // ── Tutamaç + başlık: buradan sürüklenir ─────────────────────
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onVerticalDragUpdate: _onDragUpdate,
@@ -245,168 +361,236 @@ class _RouteListerState extends State<RouteLister>
                       ? _snapCollapsed
                       : _snapExpanded,
                 ),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: _border,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-              // ── Header: pfp+nick | rota adı | kalp ───────────────────────
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                child: Column(
                   children: [
-                    // ── Sol: creator pfp + nickname ──────────────────────
-                    GestureDetector(
-                      onTap: () {
-                        final nick = widget.creatorNickname;
-                        if (nick != null &&
-                            nick.isNotEmpty &&
-                            widget.onCreatorTap != null) {
-                          widget.onCreatorTap!(nick);
-                        }
-                      },
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10, bottom: 10),
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD9DDE2),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 0, 14, 12),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _CreatorAvatar(url: widget.creatorPfpUrl),
-                          if (widget.creatorNickname != null &&
-                              widget.creatorNickname!.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 88),
-                              child: Text(
-                                widget.creatorNickname!,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _textPrimary,
-                                  letterSpacing: -0.2,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(width: 8),
-
-                    // ── Orta: rota adı + durak sayısı ────────────────────
-                    Expanded(
-                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.center,
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            widget.routeName,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: _textPrimary,
-                              letterSpacing: -0.4,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  routeDisplayName(widget.routeName),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w800,
+                                    color: _textPrimary,
+                                    letterSpacing: -0.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  facts,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: Color(0xFF6E6E6E),
+                                  ),
+                                ),
+                              ],
                             ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
                           ),
-                          const SizedBox(height: 3),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: _tealPale,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: _tealMid, width: 1),
-                            ),
-                            child: Text(
-                              '$nonCurrentCount durak',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: _teal,
-                              ),
-                            ),
+                          const SizedBox(width: 10),
+                          _LikeButton(
+                            isLiked: _isLiked,
+                            likeCount: _likeCount,
+                            loading: _likeLoading,
+                            onTap: _toggleLike,
                           ),
                         ],
                       ),
-                    ),
-
-                    const SizedBox(width: 8),
-
-                    // ── Sağ: kalp butonu ─────────────────────────────────
-                    _LikeButton(
-                      isLiked: _isLiked,
-                      likeCount: _likeCount,
-                      loading: _likeLoading,
-                      onTap: _toggleLike,
                     ),
                   ],
                 ),
               ),
 
-              Container(height: 1, color: _border),
-
-              // ── List ────────────────────────────────────────────────────
+              // Kapalı halde yalnızca başlık görünür; gerisi yer açılınca
+              // çizilir ki taşma olmasın.
               Expanded(
-                child: filteredCoords.isEmpty
-                    ? _buildEmpty()
-                    : ListView.separated(
-                        padding: EdgeInsets.only(
-                            top: 8,
-                            bottom: 8 + MediaQuery.paddingOf(context).bottom),
-                        itemCount: filteredCoords.length,
-                        separatorBuilder: (_, __) => const Divider(
-                            height: 1, indent: 62, color: _border),
-                        itemBuilder: (context, index) {
-                          final location = filteredCoords[index];
-                          final isCurrentLocation =
-                              location['is_current_location'] == true;
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    if (box.maxHeight < 150) return const SizedBox.shrink();
+                    return Column(
+                      children: [
+                        // ── Oluşturan + yürü/araç ────────────────────────────────────
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 14, 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    if (hasNick &&
+                                        widget.onCreatorTap != null) {
+                                      widget.onCreatorTap!(nick);
+                                    }
+                                  },
+                                  child: Row(
+                                    children: [
+                                      _CreatorAvatar(url: widget.creatorPfpUrl),
+                                      if (hasNick) ...[
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            nick,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: _textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              _ModeSwitch(
+                                isWalking: widget.isWalking,
+                                onToggle: widget.onToggleMode,
+                              ),
+                            ],
+                          ),
+                        ),
 
-                          if (isCurrentLocation) {
-                            return _CurrentLocationRow(
-                              onTap: () {
-                                _snapTo(_snapCollapsed);
-                                widget.onCoordTapped(location);
-                              },
-                            );
-                          }
+                        // ── Başla ────────────────────────────────────────────────────
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                          child: SizedBox(
+                            height: 48,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: FilledButton.icon(
+                                    onPressed: stops.isEmpty
+                                        ? null
+                                        : () => _startNavigation(stops),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: _teal,
+                                      minimumSize: const Size.fromHeight(48),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius:
+                                              BorderRadius.circular(12)),
+                                    ),
+                                    icon: const Icon(Icons.navigation_rounded,
+                                        size: 18),
+                                    label: const Text(
+                                      'Yol tarifini başlat',
+                                      style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                OutlinedButton.icon(
+                                  onPressed: stops.isEmpty
+                                      ? null
+                                      : () => _shareRoute(stops),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: _textPrimary,
+                                    minimumSize: const Size(0, 48),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14),
+                                    side: const BorderSide(
+                                        color: Color(0xFFD9DDE2)),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius:
+                                            BorderRadius.circular(12)),
+                                  ),
+                                  icon: const Icon(Icons.ios_share_rounded,
+                                      size: 18),
+                                  label: const Text(
+                                    'Paylaş',
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
 
-                          final coordIndex = filteredCoords
-                              .take(index)
-                              .where((l) => l['is_current_location'] != true)
-                              .length;
-                          final accent = _accents[coordIndex % _accents.length];
-                          final name =
-                              location['name'] as String? ?? 'Konum Yok';
-                          final imageUrl =
-                              location['imageUrl'] as String? ?? '';
+                        Container(height: 1, color: _border),
 
-                          return _PlaceRow(
-                            index: coordIndex,
-                            name: name,
-                            imageUrl: imageUrl,
-                            accent: accent,
-                            onTap: () {
-                              _snapTo(_snapCollapsed);
-                              widget.onCoordTapped(location);
-                            },
-                          );
-                        },
-                      ),
+                        // ── Duraklar ─────────────────────────────────────────────────
+                        Expanded(
+                          child: filteredCoords.isEmpty
+                              ? _buildEmpty()
+                              : ListView.builder(
+                                  padding: EdgeInsets.only(
+                                      top: 6,
+                                      bottom: 12 +
+                                          MediaQuery.paddingOf(context).bottom),
+                                  itemCount: filteredCoords.length,
+                                  itemBuilder: (context, index) {
+                                    final location = filteredCoords[index];
+                                    final isCurrent =
+                                        location['is_current_location'] == true;
+                                    final number = filteredCoords
+                                        .take(index + 1)
+                                        .where((l) =>
+                                            l['is_current_location'] != true)
+                                        .length;
+                                    final leg =
+                                        (index > 0 && along.length > index)
+                                            ? along[index] - along[index - 1]
+                                            : null;
+                                    final raw =
+                                        (location['name'] as String?)?.trim();
+                                    final name = (raw == null ||
+                                            raw.isEmpty ||
+                                            raw.toLowerCase() ==
+                                                'custom selected location')
+                                        ? 'Seçilen konum'
+                                        : raw;
+                                    return _StopRow(
+                                      number: isCurrent ? null : number,
+                                      name: isCurrent ? 'Bulunduğun yer' : name,
+                                      detail: isCurrent
+                                          ? 'Başlangıç'
+                                          : (leg != null && leg > 0
+                                              ? '${index == 1 && filteredCoords.first['is_current_location'] == true ? 'Senden' : 'Öncekinden'} ${_km(leg)} · ${_duration(leg)}'
+                                              : null),
+                                      imageUrl:
+                                          location['imageUrl'] as String? ?? '',
+                                      isFirst: index == 0,
+                                      isLast:
+                                          index == filteredCoords.length - 1,
+                                      onTap: () {
+                                        _snapTo(_snapCollapsed);
+                                        widget.onCoordTapped(location);
+                                      },
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -586,227 +770,201 @@ class _LikeButtonState extends State<_LikeButton>
   }
 }
 
-// ─── Current Location Row ─────────────────────────────────────────────────────
+// ─── Yürü / araç ──────────────────────────────────────────────────────────────
 
-class _CurrentLocationRow extends StatefulWidget {
-  final VoidCallback onTap;
-  const _CurrentLocationRow({required this.onTap});
+class _ModeSwitch extends StatelessWidget {
+  final bool isWalking;
+  final VoidCallback onToggle;
 
-  @override
-  State<_CurrentLocationRow> createState() => _CurrentLocationRowState();
-}
-
-class _CurrentLocationRowState extends State<_CurrentLocationRow>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _press;
-  late Animation<double> _scale;
-
-  @override
-  void initState() {
-    super.initState();
-    _press = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 120));
-    _scale = Tween(begin: 1.0, end: 0.97)
-        .animate(CurvedAnimation(parent: _press, curve: Curves.easeOut));
-  }
-
-  @override
-  void dispose() {
-    _press.dispose();
-    super.dispose();
-  }
+  const _ModeSwitch({required this.isWalking, required this.onToggle});
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => _press.forward(),
-      onTapUp: (_) {
-        _press.reverse();
-        widget.onTap();
-      },
-      onTapCancel: () => _press.reverse(),
-      child: AnimatedBuilder(
-        animation: _press,
-        builder: (_, child) =>
-            Transform.scale(scale: _scale.value, child: child),
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: _tealPale,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: _tealMid, width: 1.2),
+    Widget seg(IconData icon, String label, bool on) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: on
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onToggle();
+                },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: on ? Colors.white : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              boxShadow: on
+                  ? const [
+                      BoxShadow(
+                          color: Color(0x14000000),
+                          blurRadius: 4,
+                          offset: Offset(0, 1))
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: on ? _teal : _textMuted),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: on ? _textPrimary : _textMuted,
+                  ),
+                ),
+              ],
+            ),
           ),
-          child: Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: _teal.withOpacity(0.15),
-                  shape: BoxShape.circle,
-                  border:
-                      Border.all(color: _teal.withOpacity(0.35), width: 1.5),
-                ),
-                child: const Icon(Icons.my_location_rounded,
-                    color: _teal, size: 22),
-              ),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Mevcut Konum',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: _teal,
-                        letterSpacing: -0.2,
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Başlangıç noktanız',
-                      style: TextStyle(
-                          fontSize: 11,
-                          color: _textMuted,
-                          fontWeight: FontWeight.w400),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: _teal.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: _teal.withOpacity(0.22), width: 1),
-                ),
-                child: const Icon(Icons.navigation_rounded,
-                    color: _teal, size: 14),
-              ),
-            ],
-          ),
-        ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: _bgColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          seg(Icons.directions_walk_rounded, 'Yürüyerek', isWalking),
+          seg(Icons.directions_car_rounded, 'Araçla', !isWalking),
+        ],
       ),
     );
   }
 }
 
-// ─── Place Row ────────────────────────────────────────────────────────────────
+// ─── Durak satırı ─────────────────────────────────────────────────────────────
 
-class _PlaceRow extends StatefulWidget {
-  final int index;
+/// Soldaki numaralar dikey bir çizgiyle birbirine bağlanır; satır, durağın
+/// sırasını, adını ve bir önceki duraktan uzaklığını gösterir.
+class _StopRow extends StatelessWidget {
+  /// Başlangıç (kullanıcının konumu) satırında null.
+  final int? number;
   final String name;
+  final String? detail;
   final String imageUrl;
-  final Color accent;
+  final bool isFirst;
+  final bool isLast;
   final VoidCallback onTap;
 
-  const _PlaceRow({
-    required this.index,
+  const _StopRow({
+    required this.number,
     required this.name,
+    required this.detail,
     required this.imageUrl,
-    required this.accent,
+    required this.isFirst,
+    required this.isLast,
     required this.onTap,
   });
 
   @override
-  State<_PlaceRow> createState() => _PlaceRowState();
-}
-
-class _PlaceRowState extends State<_PlaceRow>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _press;
-  late Animation<double> _scale;
-
-  @override
-  void initState() {
-    super.initState();
-    _press = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 120));
-    _scale = Tween(begin: 1.0, end: 0.97)
-        .animate(CurvedAnimation(parent: _press, curve: Curves.easeOut));
-  }
-
-  @override
-  void dispose() {
-    _press.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTapDown: (_) => _press.forward(),
-      onTapUp: (_) {
-        _press.reverse();
-        widget.onTap();
-      },
-      onTapCancel: () => _press.reverse(),
-      child: AnimatedBuilder(
-        animation: _press,
-        builder: (_, child) =>
-            Transform.scale(scale: _scale.value, child: child),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          child: Row(
-            children: [
+    const line = Color(0xFF9ED9CF);
+    return InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: 68,
+        child: Row(
+          children: [
+            SizedBox(
+              width: 58,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Positioned(
+                    top: isFirst ? 34 : 0,
+                    bottom: isLast ? 34 : 0,
+                    child: Container(width: 2, color: line),
+                  ),
+                  Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: number == null ? Colors.white : _teal,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: _teal, width: 2),
+                    ),
+                    child: number == null
+                        ? const Icon(Icons.my_location_rounded,
+                            size: 14, color: _teal)
+                        : Text(
+                            '$number',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            if (number != null) ...[
               ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: widget.imageUrl.isNotEmpty
+                borderRadius: BorderRadius.circular(8),
+                child: imageUrl.isNotEmpty
                     ? CachedNetworkImage(
-                        imageUrl: widget.imageUrl,
-                        width: 46,
-                        height: 46,
+                        imageUrl: imageUrl,
+                        width: 48,
+                        height: 48,
+                        memCacheWidth: 160,
                         fit: BoxFit.cover,
-                        placeholder: (_, __) => _iconBox(widget.accent),
-                        errorWidget: (_, __, ___) => _iconBox(widget.accent),
+                        placeholder: (_, __) => _thumbFallback(),
+                        errorWidget: (_, __, ___) => _thumbFallback(),
                       )
-                    : _iconBox(widget.accent),
+                    : _thumbFallback(),
               ),
               const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  widget.name,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: _textPrimary,
-                    letterSpacing: -0.2,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: widget.accent.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(
-                      color: widget.accent.withOpacity(0.22), width: 1),
-                ),
-                child: Icon(Icons.map_outlined, color: widget.accent, size: 14),
-              ),
             ],
-          ),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: _textPrimary,
+                      letterSpacing: -0.2,
+                    ),
+                  ),
+                  if (detail != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      detail!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 12.5, color: Color(0xFF7A7A7A)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(left: 6, right: 14),
+              child: Icon(Icons.chevron_right_rounded,
+                  size: 20, color: Color(0xFFBDBDBD)),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _iconBox(Color accent) => Container(
-        width: 46,
-        height: 46,
-        decoration: BoxDecoration(
-          color: accent.withOpacity(0.10),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: accent.withOpacity(0.22), width: 1),
-        ),
-        child: Icon(Icons.place_rounded, color: accent, size: 20),
+  Widget _thumbFallback() => Container(
+        width: 48,
+        height: 48,
+        color: _tealPale,
+        child: const Icon(Icons.place_rounded, color: _teal, size: 20),
       );
 }

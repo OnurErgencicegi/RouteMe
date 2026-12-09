@@ -797,8 +797,8 @@ class _MapScreenState extends State<MapScreen>
   /// bölgenin dışına çıktıysa yeniden hesaplanır).
   void _onCameraChanged(MapCamera camera, {required bool full}) {
     final b = camera.visibleBounds;
-    final view = GeoBounds(
-        south: b.south, north: b.north, west: b.west, east: b.east);
+    final view =
+        GeoBounds(south: b.south, north: b.north, west: b.west, east: b.east);
     _lastViewBounds = view;
     _currentZoom = camera.zoom;
 
@@ -829,7 +829,8 @@ class _MapScreenState extends State<MapScreen>
       return;
     }
     final fitted = CameraFit.bounds(
-      bounds: LatLngBounds(LatLng(c.minLat, c.minLng), LatLng(c.maxLat, c.maxLng)),
+      bounds:
+          LatLngBounds(LatLng(c.minLat, c.minLng), LatLng(c.maxLat, c.maxLng)),
       padding: const EdgeInsets.all(64),
       maxZoom: 18,
     ).fit(camera);
@@ -1116,14 +1117,41 @@ class _MapScreenState extends State<MapScreen>
     final bool hideFilterUI = _isRouteLoading;
 
     return Scaffold(
+      // Rota açıkken harita en üste kadar uzanır; geri tuşu haritanın
+      // üstünde yüzer.
+      extendBodyBehindAppBar: _isRouteVisible,
       appBar: AppBar(
         centerTitle: false,
+        backgroundColor: _isRouteVisible ? Colors.transparent : null,
+        surfaceTintColor: _isRouteVisible ? Colors.transparent : null,
+        elevation: _isRouteVisible ? 0 : null,
+        scrolledUnderElevation: _isRouteVisible ? 0 : null,
         toolbarHeight:
             (_isRouteVisible || isSingleMode || hideFilterUI) ? 50 : 120,
         leading: (_isRouteVisible || isSingleMode || hideFilterUI)
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => Navigator.of(context).pop())
+            ? (_isRouteVisible
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 10),
+                    child: Center(
+                      child: Material(
+                        color: Colors.white,
+                        shape: const CircleBorder(),
+                        elevation: 2,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => Navigator.of(context).pop(),
+                          child: const SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Icon(Icons.arrow_back, size: 20),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: () => Navigator.of(context).pop()))
             : null,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1205,31 +1233,6 @@ class _MapScreenState extends State<MapScreen>
                   opacity: _barFadeAnim,
                   child: _TealLoadingBar(progress: _loadingProgress))),
         if (_isRouteVisible)
-          Positioned(
-              top: 10,
-              left: 10,
-              child: Container(
-                decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    boxShadow: const [
-                      BoxShadow(color: Colors.black26, blurRadius: 4)
-                    ]),
-                child: ToggleButtons(
-                  borderRadius: BorderRadius.circular(8),
-                  isSelected: [_isWalking, !_isWalking],
-                  onPressed: (_) => _toggleTravelMode(),
-                  children: const [
-                    Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12),
-                        child: Icon(Icons.directions_walk)),
-                    Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12),
-                        child: Icon(Icons.directions_car)),
-                  ],
-                ),
-              )),
-        if (_isRouteVisible)
           Positioned.fill(
               child: RouteLister(
             orderedCoords: _orderedCoords,
@@ -1238,6 +1241,9 @@ class _MapScreenState extends State<MapScreen>
             apiProvider: _apiProvider,
             creatorPfpUrl: _creatorPfpUrl,
             creatorNickname: _creatorNickname,
+            polylines: _polylines,
+            isWalking: _isWalking,
+            onToggleMode: _toggleTravelMode,
             onCreatorTap: (nick) => Navigator.push(
                 context,
                 MaterialPageRoute(
