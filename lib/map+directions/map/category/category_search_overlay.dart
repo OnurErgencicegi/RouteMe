@@ -412,50 +412,47 @@ class _CategorySearchOverlayState extends State<CategorySearchOverlay> {
 
   @override
   Widget build(BuildContext context) {
+    // Varsayılan seçim boş olmadığı için tuş yalnızca liste açıkken vurgulanır.
+    final bool on = _isOverlayVisible;
     return CompositedTransformTarget(
       link: _layerLink,
       child: GestureDetector(
         onTap: _toggleOverlay,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           decoration: BoxDecoration(
-            color: _isOverlayVisible ? _tealPale : _bgColor,
+            color: on ? _tealPale : Colors.white,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: _isOverlayVisible ? _tealMid : _border,
-              width: _isOverlayVisible ? 1.5 : 1.0,
-            ),
+            border: Border.all(color: on ? _tealMid : _border),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.tune_rounded,
-                color: _isOverlayVisible ? _teal : _textMuted,
-                size: 16,
-              ),
+              Icon(Icons.tune_rounded,
+                  color: on ? _teal : _textPrimary, size: 17),
               const SizedBox(width: 7),
               Flexible(
                 child: Text(
-                  'Kategori Seç',
+                  'Kategori',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    color: _isOverlayVisible ? _teal : _textPrimary,
+                    color: on ? _teal : _textPrimary,
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.2,
                   ),
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 3),
               Icon(
                 _isOverlayVisible
                     ? Icons.keyboard_arrow_up_rounded
                     : Icons.keyboard_arrow_down_rounded,
-                color: _isOverlayVisible ? _teal : _textMuted,
-                size: 17,
+                color: on ? _teal : _textMuted,
+                size: 18,
               ),
             ],
           ),

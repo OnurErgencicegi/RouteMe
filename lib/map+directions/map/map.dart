@@ -4,6 +4,7 @@ import 'package:routeappyeni/auth/guest.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:permission_handler/permission_handler.dart';
@@ -1261,7 +1262,10 @@ class _MapScreenState extends State<MapScreen>
               });
             },
           )),
-        if (!_isRouteVisible && !isSingleMode && _isPinsLoaded)
+        if (!_isRouteVisible &&
+            !isSingleMode &&
+            _isPinsLoaded &&
+            _currentMode == MapFilterMode.places)
           AnimatedPositioned(
               duration: const Duration(milliseconds: 300),
               curve: Curves.easeOutCubic,
@@ -1273,15 +1277,13 @@ class _MapScreenState extends State<MapScreen>
           AnimatedPositioned(
               duration: const Duration(milliseconds: 300),
               curve: Curves.easeOutCubic,
-              bottom: _isSliderVisible ? 370 : 92,
-              right: 16,
-              child: FloatingActionButton.small(
-                  heroTag: 'myLocation',
-                  backgroundColor: Colors.white,
-                  elevation: 4,
-                  onPressed: _goToMyLocation,
-                  child: const Icon(Icons.my_location_rounded,
-                      color: _teal, size: 20))),
+              bottom: _isSliderVisible ? 364 : 88,
+              // Fotoğraf tuşuyla (52) aynı dikey eksende: 16 + (52 - 44) / 2
+              right: 20,
+              child: _MapRoundButton(
+                  icon: Icons.my_location_rounded,
+                  tooltip: 'Konumuma git',
+                  onTap: _goToMyLocation)),
         if (!_isRouteVisible && !isSingleMode)
           AnimatedPositioned(
               duration: const Duration(milliseconds: 300),
@@ -1340,40 +1342,82 @@ class _TealLoadingBar extends StatelessWidget {
 
 // ── Must-see toggle ───────────────────────────────────────────────────────────
 
+/// Harita üstü tuşların ortak görünümü: beyaz yüzey, ince çerçeve, hafif gölge.
+const Color _mapCtlBorder = Color(0xFFE6E9ED);
+const List<BoxShadow> _mapCtlShadow = [
+  BoxShadow(color: Color(0x1F000000), blurRadius: 8, offset: Offset(0, 2)),
+];
+
+/// "Yalnızca görülmesi gerekenleri göster" süzgeci. Üstteki Kategori ve
+/// Mekânlar/Kişiler tuşlarıyla aynı dil: seçiliyken açık teal zemin.
 class _MustSeeToggle extends StatelessWidget {
   final bool active;
   final VoidCallback onToggle;
   const _MustSeeToggle({required this.active, required this.onToggle});
   @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: onToggle,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-              color: active ? _teal : Colors.white,
-              borderRadius: BorderRadius.circular(22),
-              boxShadow: [
-                BoxShadow(
-                    color: active
-                        ? _teal.withOpacity(0.35)
-                        : Colors.black.withOpacity(0.12),
-                    blurRadius: 10,
-                    offset: const Offset(0, 3))
-              ],
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: active,
+        child: GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onToggle();
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: active ? const Color(0xFFEAF7F5) : Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: _mapCtlShadow,
               border: Border.all(
-                  color: active ? _teal : const Color(0xFFDDDDDD), width: 1.2)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.star_rounded,
-                size: 16, color: active ? Colors.white : _teal),
-            const SizedBox(width: 6),
-            Text('Must See',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: active ? Colors.white : const Color(0xFF333333))),
-          ]),
+                  color: active ? const Color(0xFFC2EDE7) : _mapCtlBorder),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(active ? Icons.star_rounded : Icons.star_outline_rounded,
+                  size: 18, color: active ? _teal : const Color(0xFF1C1C1C)),
+              const SizedBox(width: 6),
+              Text('Görülmesi gerekenler',
+                  style: TextStyle(
+                      fontSize: 13,
+                      letterSpacing: -0.2,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                      color: active ? _teal : const Color(0xFF1C1C1C))),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// Harita üstündeki yardımcı tuş (konumuma git). Köşeli: haritadaki yuvarlak
+/// şekiller mekânlara, köşeli şekiller tuşlara aittir.
+class _MapRoundButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  const _MapRoundButton(
+      {required this.icon, required this.tooltip, required this.onTap});
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: tooltip,
+        child: GestureDetector(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: _mapCtlBorder),
+              boxShadow: _mapCtlShadow,
+            ),
+            child: Icon(icon, color: const Color(0xFF1C1C1C), size: 21),
+          ),
         ),
       );
 }
@@ -1391,18 +1435,19 @@ class _ShareActivityFab extends StatelessWidget {
       return GestureDetector(
           onTap: onPressed,
           child: Container(
-              width: 56,
-              height: 56,
+              width: 52,
+              height: 52,
               decoration: BoxDecoration(
                   color: _teal,
-                  shape: BoxShape.circle,
-                  boxShadow: [
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: const [
                     BoxShadow(
-                        color: _teal.withOpacity(0.40),
-                        blurRadius: 14,
-                        offset: const Offset(0, 5))
+                        color: Color(0x33000000),
+                        blurRadius: 10,
+                        offset: Offset(0, 3))
                   ]),
-              child: const Center(child: _CameraIcon())));
+              child: const Icon(Icons.add_a_photo_rounded,
+                  color: Colors.white, size: 24)));
     return GestureDetector(
         onTap: onPressed,
         child: Container(
@@ -1410,12 +1455,12 @@ class _ShareActivityFab extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 18),
             decoration: BoxDecoration(
                 color: _teal,
-                borderRadius: BorderRadius.circular(26),
-                boxShadow: [
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
                   BoxShadow(
-                      color: _teal.withOpacity(0.35),
-                      blurRadius: 16,
-                      offset: const Offset(0, 4))
+                      color: Color(0x33000000),
+                      blurRadius: 10,
+                      offset: Offset(0, 3))
                 ]),
             child: const Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.add_location_alt_rounded,

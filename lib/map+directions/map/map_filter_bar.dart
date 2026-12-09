@@ -7,7 +7,7 @@ const _teal = Color(0xFF2BAE9A);
 const _tealPale = Color(0xFFEAF7F5);
 const _tealMid = Color(0xFFC2EDE7);
 const _bgColor = Color(0xFFF4F6F8);
-const _border = Color(0xFFEDEBE6);
+const _border = Color(0xFFE6E9ED);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
 
@@ -89,8 +89,9 @@ class _TogglePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      height: 40,
       decoration: BoxDecoration(
-        color: _bgColor,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: _border, width: 1),
       ),
@@ -99,7 +100,7 @@ class _TogglePill extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           _PillButton(
-            label: 'Mekanlar',
+            label: 'Mekânlar',
             icon: Icons.place_rounded,
             isActive: activeMode == MapFilterMode.places,
             onTap: () => onSelect(MapFilterMode.places),
@@ -137,7 +138,8 @@ class _PillButton extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
         decoration: BoxDecoration(
           color: isActive ? _tealPale : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
@@ -149,12 +151,12 @@ class _PillButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: isActive ? _teal : _textMuted),
+            Icon(icon, size: 15, color: isActive ? _teal : _textMuted),
             const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 13,
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                 color: isActive ? _teal : _textPrimary,
                 letterSpacing: -0.2,
