@@ -6,7 +6,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
+import 'package:routeappyeni/achievements/achievements.dart';
 import 'package:routeappyeni/globals.dart';
+import 'package:routeappyeni/map+directions/map/checkin_celebration.dart';
 import 'package:routeappyeni/map+directions/map/coord_range_listener.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
@@ -215,12 +217,20 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
           _showSnack('Lütfen açıklama yazın veya fotoğraf ekleyin');
           return;
         }
+        final before = await _visitedBefore();
         await ApiProvider().markVisited(
           coordId: _chosenCoord!.id,
           postCaption: caption.isNotEmpty ? caption : null,
           postImage: _imageFile,
         );
-        _showSnack('Paylaşım başarıyla gönderildi');
+        await _celebrate(
+          coordId: _chosenCoord!.id,
+          name: _chosenCoord!.name,
+          imageUrl: _chosenCoord!.imageUrl,
+          latitude: _chosenCoord!.latitude,
+          longitude: _chosenCoord!.longitude,
+          visitedBefore: before,
+        );
         if (mounted) Navigator.pop(context, true);
         return;
       }
@@ -238,6 +248,7 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
         _showSnack('Konum henüz alınamadı, lütfen bekleyin');
         return;
       }
+      final before = await _visitedBefore();
       await ApiProvider().createUserCoord(
         name: name,
         latitude: _currentPosition!.latitude,
@@ -248,7 +259,14 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
         postImage: _imageFile,
         useImageAsCoordCover: _selectedTypeId == 71,
       );
-      _showSnack('Konum ve paylaşım oluşturuldu!');
+      await _celebrate(
+        coordId: null,
+        name: name,
+        imageUrl: '',
+        latitude: _currentPosition!.latitude,
+        longitude: _currentPosition!.longitude,
+        visitedBefore: before,
+      );
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       debugPrint('🛑 submit hata: $e');
@@ -256,6 +274,38 @@ class _ShareActivityScreenState extends State<ShareActivityScreen> {
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
+  }
+
+  /// Paylaşımdan önce gezilen yerler: kutlama ekranı yeni açılan başarımları
+  /// bununla bulur. Alınamazsa null; paylaşım bundan etkilenmez.
+  Future<VisitData?> _visitedBefore() => fetchVisits();
+
+  /// Paylaşım gönderildikten sonra kutlama ve ilerleme ekranını açar.
+  Future<void> _celebrate({
+    required int? coordId,
+    required String name,
+    required String imageUrl,
+    required double latitude,
+    required double longitude,
+    required VisitData? visitedBefore,
+  }) async {
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => CheckinCelebrationPage(
+          coordId: coordId,
+          name: name,
+          imageUrl: imageUrl,
+          latitude: latitude,
+          longitude: longitude,
+          cityId: globalCityId,
+          hasPhoto: _imageFile != null,
+          visitsBefore: visitedBefore,
+        ),
+      ),
+    );
   }
 
   void _showSnack(String msg) {

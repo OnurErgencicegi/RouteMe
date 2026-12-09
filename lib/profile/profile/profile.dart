@@ -1,3 +1,4 @@
+import 'package:routeappyeni/achievements/achievements.dart';
 // lib/profile/profile_screen.dart
 
 import 'dart:io';
@@ -67,6 +68,9 @@ class ProfileScreenState extends State<ProfileScreen>
 
   List<String> _visitedCountryIds = [];
 
+  /// Bulunulan şehirde kazanılmış başarımlar; biyonun en altında gösterilir.
+  List<Achievement> _earned = [];
+
   late TabController _tabController;
   final ScrollController _outerScrollController = ScrollController();
   ActivityModel? _pendingOpenActivity;
@@ -82,6 +86,7 @@ class ProfileScreenState extends State<ProfileScreen>
     _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addObserver(this);
     _fetchProfileData();
+    _loadAchievements();
   }
 
   @override
@@ -479,7 +484,9 @@ class ProfileScreenState extends State<ProfileScreen>
 
   @override
   Widget build(BuildContext context) {
-    final headerHeight = MediaQuery.of(context).size.height * 0.40;
+    // Rozet satırı varsa başlık o kadar uzar; yoksa eski yüksekliğinde kalır.
+    final headerHeight = MediaQuery.of(context).size.height * 0.40 +
+        (_earned.isNotEmpty ? 38 : 0);
     final myUserId = Supabase.instance.client.auth.currentUser?.id ?? '';
 
     return Scaffold(
@@ -838,6 +845,12 @@ class ProfileScreenState extends State<ProfileScreen>
                       const SizedBox(height: 8),
                       _buildVisitedCountries(),
                     ],
+
+                    // Kazanılan başarımlar: biyonun en altında
+                    if (_earned.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      _buildEarnedBadges(),
+                    ],
                   ],
                 ),
               ),
@@ -845,6 +858,46 @@ class ProfileScreenState extends State<ProfileScreen>
           ),
         ),
       ],
+    );
+  }
+
+  // ─── Başarımlar ───────────────────────────────────────────────────────────
+
+  Future<void> _loadAchievements() async {
+    final visits = await fetchVisits();
+    if (visits == null) return;
+    final all = await computeAll(visits);
+    if (!mounted) return;
+    setState(() => _earned = all.where((a) => a.unlocked).toList());
+  }
+
+  /// Kazanılan rozetler; dokununca adları ve açıklamalarıyla listelenir.
+  Widget _buildEarnedBadges() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const AchievementsPage()),
+      ),
+      child: SizedBox(
+        height: 30,
+        child: ListView.separated(
+          shrinkWrap: true,
+          primary: false,
+          scrollDirection: Axis.horizontal,
+          itemCount: _earned.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 6),
+          itemBuilder: (_, i) => IgnorePointer(
+            child: Container(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+              child: AchievementBadge(achievement: _earned[i], size: 27),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

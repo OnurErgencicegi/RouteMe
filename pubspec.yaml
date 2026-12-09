@@ -85,5 +85,6 @@ flutter:
     - assets/iconimages/
     - assets/country_flags/
     - assets/coords/
+    - assets/achievements/
     - .env
     - assets/images/
