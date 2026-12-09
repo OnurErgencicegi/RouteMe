@@ -158,21 +158,25 @@ class _RoutePainter extends CustomPainter {
 
   _RoutePainter({required this.draw, required this.travel});
 
-  // 240x150'lik alanda, kendi üstünden bir kez dönen (ilmekli) rota.
+  // 240x150'lik alanda iki ilmekli rota: 1'den iner, solda aşağıya doğru bir
+  // ilmek atar, ortada yukarı doğru ikinci ilmeği (tepesinde 2) atar, sağdan
+  // dolanıp 3'e çıkar. İlmekler aynı boyda (yarıçap 28), geçişler kesintisiz.
   static Path _route() => Path()
-    ..moveTo(26, 25)
-    ..cubicTo(12, 40, 10, 70, 34, 76)
-    ..cubicTo(60, 82, 80, 96, 104, 91)
-    ..cubicTo(135, 86, 172, 70, 176, 40)
-    ..cubicTo(178, 14, 150, 2, 132, 18)
-    ..cubicTo(112, 36, 104, 60, 104, 91)
-    ..cubicTo(104, 125, 108, 137, 140, 138)
-    ..cubicTo(180, 139, 210, 125, 224, 74);
+    ..moveTo(30, 24)
+    ..cubicTo(24, 56, 74, 90, 74, 112)
+    ..cubicTo(74, 127.5, 61.5, 140, 46, 140)
+    ..cubicTo(30.5, 140, 18, 127.5, 18, 112)
+    ..cubicTo(18, 92, 56, 82, 84, 80)
+    ..cubicTo(118, 78, 156, 74, 156, 52)
+    ..cubicTo(156, 36.5, 143.5, 24, 128, 24)
+    ..cubicTo(112.5, 24, 100, 36.5, 100, 52)
+    ..cubicTo(100, 92, 118, 134, 150, 134)
+    ..cubicTo(192, 134, 214, 96, 214, 34);
 
   /// İlmeğin tepe noktasının rota boyundaki yeri (0→1): 2 numaralı pin.
   static double _loopTop(ui.PathMetric m) {
     var best = 0.5, minY = double.infinity;
-    for (var i = 30; i <= 70; i++) {
+    for (var i = 40; i <= 80; i++) {
       final y = m.getTangentForOffset(m.length * i / 100)!.position.dy;
       if (y < minY) {
         minY = y;
