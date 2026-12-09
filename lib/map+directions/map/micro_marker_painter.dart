@@ -233,6 +233,9 @@ class _MarkerPainter extends CustomPainter {
             0, 0, iconImage!.width.toDouble(), iconImage!.height.toDouble()),
         Rect.fromCenter(center: center, width: drawSize, height: drawSize),
         Paint()
+          // Varsayılan (none) en yakın piksel örneklemesi yapar → tırtıklı/bulanık.
+          ..filterQuality = FilterQuality.medium
+          ..isAntiAlias = true
           ..colorFilter = const ColorFilter.matrix(<double>[
             0.85,
             0.00,

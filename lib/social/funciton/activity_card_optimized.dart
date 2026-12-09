@@ -1,5 +1,6 @@
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/widgets/tap_burst.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/social/funciton/comment_model.dart';
@@ -566,27 +567,32 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   }
 
   Widget _buildLikeButton() {
-    return InkWell(
-      onTap: _toggleLike,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.all(4.0),
-        child: Row(
-          children: [
-            Icon(
-              _isLiked ? Icons.favorite : Icons.favorite_border,
-              color: _isLiked ? _likeColor : _textMuted,
-              size: 22,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              '$_likesCount',
-              style: TextStyle(
+    return TapBurst(
+      icon: Icons.favorite,
+      color: _likeColor,
+      enabled: !_isLiked && !_likeLock,
+      child: InkWell(
+        onTap: _toggleLike,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.all(4.0),
+          child: Row(
+            children: [
+              Icon(
+                _isLiked ? Icons.favorite : Icons.favorite_border,
                 color: _isLiked ? _likeColor : _textMuted,
-                fontWeight: FontWeight.w600,
+                size: 22,
               ),
-            ),
-          ],
+              const SizedBox(width: 6),
+              Text(
+                '$_likesCount',
+                style: TextStyle(
+                  color: _isLiked ? _likeColor : _textMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

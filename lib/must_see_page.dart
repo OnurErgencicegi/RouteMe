@@ -6,6 +6,7 @@
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:routeappyeni/create_route/send_request_to_api.dart';
 import 'package:routeappyeni/map+directions/map/map.dart';
 import 'package:routeappyeni/theme/app_theme.dart';
@@ -52,6 +53,18 @@ class _MustSeePageState extends State<MustSeePage> {
     }
 
     final lat = median('latitude'), lon = median('longitude');
+    // Rota ilçede kalsın: en uzak yere kadar olan mesafe (4–25 km arası).
+    var far = 0.0;
+    for (final p in places) {
+      final d = Geolocator.distanceBetween(
+              lat,
+              lon,
+              (p['latitude'] as num).toDouble(),
+              (p['longitude'] as num).toDouble()) /
+          1000;
+      if (d > far) far = d;
+    }
+    final radius = far.clamp(4.0, 25.0);
     setState(() => _busy = name);
     final result = await sendRouteRequestToApi(
       context: context,
@@ -61,6 +74,7 @@ class _MustSeePageState extends State<MustSeePage> {
       locationCount: 8,
       mustIncludeIds: const [],
       routeName: '$name Rotası',
+      maxRadiusKm: radius,
     );
     if (!mounted) return;
     setState(() => _busy = null);

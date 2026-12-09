@@ -2,6 +2,7 @@
 
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/widgets/tap_burst.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
@@ -272,30 +273,36 @@ class _UserCard extends StatelessWidget {
                               ),
                             ),
                           )
-                        : ElevatedButton(
-                            onPressed: _isFollowed ? null : onFollow,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _isFollowed
-                                  ? Colors.white.withOpacity(0.10)
-                                  : _pillColor,
-                              disabledBackgroundColor:
-                                  Colors.white.withOpacity(0.10),
-                              elevation: 0,
-                              padding: EdgeInsets.zero,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
+                        : TapBurst(
+                            icon: Icons.person_add_alt_1_rounded,
+                            color: _teal,
+                            enabled: !_isFollowed,
+                            child: ElevatedButton(
+                              onPressed: _isFollowed ? null : onFollow,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _isFollowed
+                                    ? Colors.white.withOpacity(0.10)
+                                    : _pillColor,
+                                disabledBackgroundColor:
+                                    Colors.white.withOpacity(0.10),
+                                elevation: 0,
+                                padding: EdgeInsets.zero,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              _buttonLabel,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color:
-                                    _isFollowed ? Colors.white54 : Colors.white,
+                              child: Text(
+                                _buttonLabel,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600,
+                                  color: _isFollowed
+                                      ? Colors.white54
+                                      : Colors.white,
+                                ),
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
                               ),
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
                             ),
                           ),
                   ),
@@ -482,27 +489,32 @@ class _AllSuggestionsSheetState extends State<_AllSuggestionsSheet> {
                           color: _teal,
                         ),
                       )
-                    : ElevatedButton(
-                        onPressed: followed ? null : () => _handleFollow(uid),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              followed ? Colors.white12 : _pillColor,
-                          disabledBackgroundColor: Colors.white12,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
+                    : TapBurst(
+                        icon: Icons.person_add_alt_1_rounded,
+                        color: _teal,
+                        enabled: !followed,
+                        child: ElevatedButton(
+                          onPressed: followed ? null : () => _handleFollow(uid),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor:
+                                followed ? Colors.white12 : _pillColor,
+                            disabledBackgroundColor: Colors.white12,
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
                           ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                        ),
-                        child: Text(
-                          _sheetButtonLabel(status, followsYou),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: followed ? Colors.white38 : Colors.white,
+                          child: Text(
+                            _sheetButtonLabel(status, followsYou),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: followed ? Colors.white38 : Colors.white,
+                            ),
                           ),
                         ),
                       ),

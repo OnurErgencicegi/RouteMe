@@ -1,7 +1,7 @@
 // 📁 lib/mainpage.dart
 
 import 'dart:math';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show FontFeature, ImageFilter;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -1527,128 +1527,187 @@ class _CityPickerSheet extends StatefulWidget {
 class _CityPickerSheetState extends State<_CityPickerSheet> {
   String _query = '';
 
-  List<Map<String, dynamic>> get _filtered => widget.cities
-      .where((c) =>
-          (c['name'] as String).toLowerCase().contains(_query.toLowerCase()))
-      .toList();
+  /// Türkçe harfleri sadeleştirir: "istanbul" yazınca "İstanbul" bulunur.
+  static String _fold(String s) {
+    const from = 'İIıŞşĞğÜüÖöÇçÂâ';
+    const to = 'iiissgguuooccaa';
+    final b = StringBuffer();
+    for (final ch in s.split('')) {
+      final i = from.indexOf(ch);
+      b.write(i >= 0 ? to[i] : ch.toLowerCase());
+    }
+    return b.toString();
+  }
+
+  /// A'dan Z'ye; arama varsa adı aramayla başlayanlar önce.
+  List<Map<String, dynamic>> get _filtered {
+    final q = _fold(_query.trim());
+    final list = widget.cities
+        .where((c) => _fold(c['name'] as String).contains(q))
+        .toList();
+    list.sort((a, b) {
+      final x = _fold(a['name'] as String), y = _fold(b['name'] as String);
+      if (q.isNotEmpty && x.startsWith(q) != y.startsWith(q)) {
+        return x.startsWith(q) ? -1 : 1;
+      }
+      return x.compareTo(y);
+    });
+    return list;
+  }
 
   @override
   Widget build(BuildContext context) {
     final r = _R.of(context);
     final sheetWidth = r.isTablet ? r.w(0.55, max: 480) : double.infinity;
+    final cities = _filtered;
 
-    return Center(
-      child: SizedBox(
-        width: sheetWidth,
-        child: DraggableScrollableSheet(
-          initialChildSize: 0.6,
-          minChildSize: 0.4,
-          maxChildSize: 0.9,
-          expand: false,
-          builder: (_, scrollController) => Container(
-            decoration: const BoxDecoration(
-              color: _bg,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              children: [
-                const SizedBox(height: 12),
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: _textMuted.withOpacity(0.3),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: r.hPad),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Şehir Seç',
-                      style: TextStyle(
-                        fontSize: r.isTablet ? 22 : 18,
-                        fontWeight: FontWeight.w800,
-                        color: _textPrimary,
-                        letterSpacing: -0.4,
-                      ),
+    // Klavye açılınca liste klavyenin üstünde kalır.
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: SizedBox(
+          width: sheetWidth,
+          child: DraggableScrollableSheet(
+            initialChildSize: 0.75,
+            minChildSize: 0.4,
+            maxChildSize: 0.92,
+            expand: false,
+            builder: (_, scrollController) => Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: Column(
+                children: [
+                  const SizedBox(height: 12),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: _textMuted.withOpacity(0.3),
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: r.hPad),
-                  child: TextField(
-                    autofocus: true,
-                    onChanged: (v) => setState(() => _query = v),
-                    decoration: InputDecoration(
-                      hintText: 'Şehir ara...',
-                      hintStyle:
-                          TextStyle(color: _textMuted, fontSize: r.fontCard),
-                      prefixIcon: Icon(Icons.search_rounded,
-                          color: _textMuted, size: r.isTablet ? 22 : 20),
-                      filled: true,
-                      fillColor: _cardBg,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide.none,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: widget.cities.isEmpty
-                      ? const Center(
-                          child: CircularProgressIndicator(color: _teal))
-                      : ListView.builder(
-                          controller: scrollController,
-                          padding: EdgeInsets.symmetric(horizontal: r.hPad - 4),
-                          itemCount: _filtered.length,
-                          itemBuilder: (_, i) {
-                            final city = _filtered[i];
-                            final id = city['id'] as int;
-                            final name = city['name'] as String;
-                            final isSelected = id == widget.selectedId;
-                            return ListTile(
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12)),
-                              leading: Container(
-                                padding: const EdgeInsets.all(8),
-                                decoration: BoxDecoration(
-                                  color: isSelected ? _tealLight : _cardBg,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(Icons.location_city_rounded,
-                                    color: isSelected ? _teal : _textMuted,
-                                    size: r.isTablet ? 22 : 18),
-                              ),
-                              title: Text(
-                                name,
-                                style: TextStyle(
-                                  fontWeight: isSelected
-                                      ? FontWeight.w800
-                                      : FontWeight.w500,
-                                  color: isSelected ? _teal : _textPrimary,
-                                  fontSize: r.isTablet ? 17 : 15,
-                                ),
-                              ),
-                              trailing: isSelected
-                                  ? Icon(Icons.check_circle_rounded,
-                                      color: _teal, size: r.isTablet ? 24 : 20)
-                                  : null,
-                              onTap: () {
-                                Navigator.pop(context);
-                                widget.onSelect(id, name);
-                              },
-                            );
-                          },
+                  const SizedBox(height: 16),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: r.hPad),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Şehir seç',
+                        style: TextStyle(
+                          fontSize: r.isTablet ? 22 : 18,
+                          fontWeight: FontWeight.w800,
+                          color: _textPrimary,
+                          letterSpacing: -0.4,
                         ),
-                ),
-              ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: r.hPad),
+                    child: TextField(
+                      // Klavye kendiliğinden açılmaz: liste önce görünür.
+                      textInputAction: TextInputAction.search,
+                      onChanged: (v) => setState(() => _query = v),
+                      decoration: InputDecoration(
+                        hintText: 'Şehir ara',
+                        hintStyle:
+                            TextStyle(color: _textMuted, fontSize: r.fontCard),
+                        prefixIcon: Icon(Icons.search_rounded,
+                            color: _textMuted, size: r.isTablet ? 22 : 20),
+                        filled: true,
+                        fillColor: const Color(0xFFF1F3F5),
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 11),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: widget.cities.isEmpty
+                        ? const Center(
+                            child: CircularProgressIndicator(color: _teal))
+                        : cities.isEmpty
+                            ? Center(
+                                child: Text(
+                                  '"${_query.trim()}" bulunamadı',
+                                  style: TextStyle(
+                                      color: _textMuted, fontSize: r.fontCard),
+                                ),
+                              )
+                            : ListView.builder(
+                                controller: scrollController,
+                                padding: const EdgeInsets.only(bottom: 16),
+                                itemCount: cities.length,
+                                itemBuilder: (_, i) {
+                                  final city = cities[i];
+                                  final id = city['id'] as int;
+                                  final name = city['name'] as String;
+                                  final isSelected = id == widget.selectedId;
+                                  return InkWell(
+                                    onTap: () {
+                                      Navigator.pop(context);
+                                      widget.onSelect(id, name);
+                                    },
+                                    child: Container(
+                                      height: 50,
+                                      color: isSelected
+                                          ? _teal.withOpacity(0.08)
+                                          : null,
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: r.hPad),
+                                      child: Row(children: [
+                                        // Plaka numarası: şehri tanımanın kısa yolu
+                                        SizedBox(
+                                          width: 34,
+                                          child: Text(
+                                            id.toString().padLeft(2, '0'),
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isSelected
+                                                  ? _teal
+                                                  : _textMuted,
+                                              fontFeatures: const [
+                                                FontFeature.tabularFigures()
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            name,
+                                            style: TextStyle(
+                                              fontWeight: isSelected
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: isSelected
+                                                  ? _teal
+                                                  : _textPrimary,
+                                              fontSize: r.isTablet ? 17 : 15.5,
+                                            ),
+                                          ),
+                                        ),
+                                        if (isSelected)
+                                          const Icon(Icons.check_rounded,
+                                              color: _teal, size: 20),
+                                      ]),
+                                    ),
+                                  );
+                                },
+                              ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

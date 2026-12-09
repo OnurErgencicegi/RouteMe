@@ -463,8 +463,8 @@ class _NotificationPanelState extends State<NotificationPanel> {
     return Container(
       height: MediaQuery.of(context).size.height * 0.85,
       decoration: const BoxDecoration(
-        color: _bgColor,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        color: _cardColor,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       child: Column(
         children: [
@@ -477,14 +477,14 @@ class _NotificationPanelState extends State<NotificationPanel> {
           ),
           Container(
             color: _cardColor,
-            padding: const EdgeInsets.fromLTRB(24, 20, 20, 16),
+            padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
             child: Row(
               children: [
                 const Text(
                   'Bildirimler',
                   style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w900,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
                     color: _textPrimary,
                     letterSpacing: -0.5,
                   ),
@@ -508,20 +508,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
                 ],
                 const Spacer(),
                 if (_unreadCount > 0)
-                  GestureDetector(
-                    onTap: _markAllAsRead,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 7),
-                      decoration: BoxDecoration(
-                          color: _teal,
-                          borderRadius: BorderRadius.circular(10)),
-                      child: const Text('Tümünü Oku',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700)),
-                    ),
+                  TextButton(
+                    onPressed: _markAllAsRead,
+                    style: TextButton.styleFrom(foregroundColor: _teal),
+                    child: const Text('Tümünü okundu say',
+                        style: TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w700)),
                   ),
               ],
             ),
@@ -536,10 +528,8 @@ class _NotificationPanelState extends State<NotificationPanel> {
                         onRefresh: _fetchNotifications,
                         color: _teal,
                         child: ListView(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                          children: _groupedNotifications.entries
-                              .map((e) => _buildCategoryGroup(e.key, e.value))
-                              .toList(),
+                          padding: const EdgeInsets.only(bottom: 24),
+                          children: _buildSections(),
                         ),
                       ),
           ),
@@ -565,80 +555,52 @@ class _NotificationPanelState extends State<NotificationPanel> {
                 size: 40, color: _teal),
           ),
           const SizedBox(height: 20),
-          const Text('Henüz bildiriminiz yok',
+          const Text('Henüz bildirim yok',
               style: TextStyle(
                   fontSize: 18,
                   color: _textPrimary,
                   fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
-          const Text('Yeni aktiviteler burada görünecek',
+          const Text('Beğeni, yorum ve takip istekleri burada görünür',
               style: TextStyle(fontSize: 14, color: _textMuted)),
         ],
       ),
     );
   }
 
-  Widget _buildCategoryGroup(String cat, List<NotificationModel> items) {
-    final icon = _catIcon(cat);
-    final color = _catColor(cat);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: _cardColor,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: _border),
-        boxShadow: [
-          BoxShadow(
-              color: Colors.black.withOpacity(0.04),
-              blurRadius: 10,
-              offset: const Offset(0, 3))
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: ExpansionTile(
-          initiallyExpanded: cat == 'Takip İstekleri',
-          leading: Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: color.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: color.withOpacity(0.22), width: 1),
-            ),
-            child: Icon(icon, color: color, size: 17),
-          ),
-          title: Text(cat,
+  /// Düz, zamana göre sıralı liste: önce takip istekleri, sonra okunmamışlar,
+  /// sonra eskiler. Hiçbir şey kapalı bir başlığın arkasında kalmaz.
+  List<Widget> _buildSections() {
+    final all = [..._notifications]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final requests = all.where((n) => n.type == 'follow_request').toList();
+    final rest = all.where((n) => n.type != 'follow_request').toList();
+    final fresh = rest.where((n) => !n.isRead).toList();
+    final older = rest.where((n) => n.isRead).toList();
+
+    Widget label(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+          child: Text(text,
               style: const TextStyle(
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                  color: _textPrimary,
-                  letterSpacing: -0.3)),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: color.withOpacity(0.22), width: 1),
-                ),
-                child: Text('${items.length}',
-                    style: TextStyle(
-                        color: color,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12)),
-              ),
-              const SizedBox(width: 6),
-              const Icon(Icons.keyboard_arrow_down_rounded,
-                  color: _textMuted, size: 20),
-            ],
-          ),
-          children: items.map((n) => _buildSwipeableItem(n)).toList(),
-        ),
-      ),
-    );
+                  color: _textMuted)),
+        );
+
+    return [
+      if (requests.isNotEmpty) ...[
+        label('Takip istekleri'),
+        ...requests.map(_buildSwipeableItem),
+      ],
+      if (fresh.isNotEmpty) ...[
+        label('Yeni'),
+        ...fresh.map(_buildSwipeableItem),
+      ],
+      if (older.isNotEmpty) ...[
+        label(fresh.isEmpty && requests.isEmpty ? 'Tümü' : 'Daha önce'),
+        ...older.map(_buildSwipeableItem),
+      ],
+    ];
   }
 
   Widget _buildSwipeableItem(NotificationModel n) {
@@ -705,16 +667,32 @@ class _NotificationPanelState extends State<NotificationPanel> {
       onTap: isFollowRequest ? null : () => _handleContentTap(n),
       child: Container(
         decoration: BoxDecoration(
-          color: n.isRead ? _cardColor : _tealPale.withOpacity(0.55),
-          border: const Border(bottom: BorderSide(color: _border)),
+          color: n.isRead ? _cardColor : _tealPale.withOpacity(0.45),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             GestureDetector(
               onTap: () => _handleAvatarTap(n),
-              child: _buildAvatars(n),
+              child: Stack(clipBehavior: Clip.none, children: [
+                _buildAvatars(n),
+                Positioned(
+                  right: -3,
+                  bottom: -3,
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: _catColor(_catName(n.type)),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: _cardColor, width: 2),
+                    ),
+                    child: Icon(_catIcon(_catName(n.type)),
+                        size: 10, color: Colors.white),
+                  ),
+                ),
+              ]),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -724,8 +702,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
                   Text(
                     n.getMessage(),
                     style: TextStyle(
-                      fontWeight:
-                          n.isRead ? FontWeight.normal : FontWeight.bold,
+                      fontWeight: n.isRead ? FontWeight.w400 : FontWeight.w600,
                       fontSize: 14,
                       color: _textPrimary,
                       height: 1.35,
@@ -739,17 +716,9 @@ class _NotificationPanelState extends State<NotificationPanel> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis),
                   ],
-                  const SizedBox(height: 5),
-                  Row(
-                    children: [
-                      const Icon(Icons.access_time_rounded,
-                          size: 11, color: _textMuted),
-                      const SizedBox(width: 4),
-                      Text(timeAgo,
-                          style:
-                              const TextStyle(fontSize: 11, color: _textMuted)),
-                    ],
-                  ),
+                  const SizedBox(height: 3),
+                  Text(timeAgo,
+                      style: const TextStyle(fontSize: 12, color: _textMuted)),
                   if (isFollowRequest) ...[
                     const SizedBox(height: 12),
                     Row(

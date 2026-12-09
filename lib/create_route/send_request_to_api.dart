@@ -29,6 +29,8 @@ Future<RouteRequestResult?> sendRouteRequestToApi({
   bool mustSeeOnly = false,
   // Opsiyonel rota ismi — verilirse backend otomatik isim yerine bunu kullanır
   String? routeName,
+  // Verilirse duraklar başlangıcın bu kadar km çevresinden seçilir (ilçe rotası)
+  double? maxRadiusKm,
 }) async {
   final apiProvider = ApiProvider();
 
@@ -55,6 +57,9 @@ Future<RouteRequestResult?> sendRouteRequestToApi({
     "must_see_only": mustSeeOnly,
   };
 
+  if (maxRadiusKm != null) {
+    requestBody["max_radius_km"] = maxRadiusKm;
+  }
   if (routeName != null && routeName.trim().isNotEmpty) {
     requestBody["route_name"] = routeName.trim();
   }

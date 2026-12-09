@@ -858,7 +858,7 @@ class _MapScreenState extends State<MapScreen>
       _isPinsLoaded = false;
       _currentMode = MapFilterMode.places;
       _mustSeeOnly = false;
-      _markers.clear();
+      _markers = <Marker>[];
       _wishlistMarkers = [];
       _wishlistCoordIds = {};
       _isSliderVisible = false;
@@ -940,10 +940,10 @@ class _MapScreenState extends State<MapScreen>
     _store.clearForCity(cityId);
     _clearCache();
     setState(() {
-      _markers.clear();
+      _markers = <Marker>[];
       _wishlistMarkers = [];
-      _cachedMarkers.clear();
-      _cachedLocations.clear();
+      _cachedMarkers = <Marker>[];
+      _cachedLocations = <Map<String, dynamic>>[];
       _wishlistCoordIds = {};
       _isPinsLoaded = false;
       _isLoading = true;
@@ -954,8 +954,8 @@ class _MapScreenState extends State<MapScreen>
 
   void _clearCache() {
     _engine.reset();
-    _cachedMarkers.clear();
-    _cachedLocations.clear();
+    _cachedMarkers = <Marker>[];
+    _cachedLocations = <Map<String, dynamic>>[];
     _cachedVisitedIds = {};
     _rangeLocations = [];
     _cacheTimestamp = null;
@@ -968,10 +968,10 @@ class _MapScreenState extends State<MapScreen>
     _engine.reset();
     setState(() {
       _currentMode = mode;
-      _markers.clear();
+      _markers = <Marker>[];
       _wishlistMarkers = [];
-      _cachedMarkers.clear();
-      _cachedLocations.clear();
+      _cachedMarkers = <Marker>[];
+      _cachedLocations = <Map<String, dynamic>>[];
       _isPinsLoaded = false;
       _isLoading = true;
     });

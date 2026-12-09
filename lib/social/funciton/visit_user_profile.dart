@@ -2,6 +2,7 @@
 
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/widgets/tap_burst.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:routeappyeni/flask_request/api_provider.dart';
@@ -695,11 +696,16 @@ class _VisitProfileScreenState extends State<VisitProfileScreen>
     switch (_followStatus) {
       case 'not_following':
       case 'follow_back':
-        return _FollowButton(
-          label: _followStatus == 'follow_back' ? 'Sende Takip Et' : 'Takip Et',
-          icon: Icons.person_add_rounded,
-          style: _FollowButtonStyle.filled,
-          onTap: _sendFollowRequest,
+        return TapBurst(
+          icon: Icons.person_add_alt_1_rounded,
+          color: const Color(0xFF2BAE9A),
+          child: _FollowButton(
+            label:
+                _followStatus == 'follow_back' ? 'Sende Takip Et' : 'Takip Et',
+            icon: Icons.person_add_rounded,
+            style: _FollowButtonStyle.filled,
+            onTap: _sendFollowRequest,
+          ),
         );
 
       case 'pending':

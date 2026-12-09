@@ -3,6 +3,7 @@
 import 'package:routeappyeni/map+directions/wiki_info_card.dart';
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/widgets/tap_burst.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
@@ -1441,53 +1442,58 @@ class _WishlistButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: isLoading ? null : onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-        decoration: BoxDecoration(
-          color: isWishlisted ? _wishlistRed : Colors.white.withOpacity(0.90),
-          borderRadius: BorderRadius.circular(20),
-          boxShadow: [
-            BoxShadow(
-              color: (isWishlisted ? _wishlistRed : Colors.black)
-                  .withOpacity(0.22),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: isLoading
-            ? SizedBox(
-                width: 13,
-                height: 13,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: isWishlisted ? Colors.white : _teal,
-                ),
-              )
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    isWishlisted
-                        ? Icons.favorite_rounded
-                        : Icons.favorite_border_rounded,
-                    size: 13,
+    return TapBurst(
+      icon: Icons.favorite_rounded,
+      color: _wishlistRed,
+      enabled: !isWishlisted && !isLoading,
+      child: GestureDetector(
+        onTap: isLoading ? null : onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          decoration: BoxDecoration(
+            color: isWishlisted ? _wishlistRed : Colors.white.withOpacity(0.90),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: (isWishlisted ? _wishlistRed : Colors.black)
+                    .withOpacity(0.22),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: isLoading
+              ? SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
                     color: isWishlisted ? Colors.white : _teal,
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    isWishlisted ? 'Listede' : 'Listeye Ekle',
-                    style: TextStyle(
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isWishlisted
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      size: 13,
                       color: isWishlisted ? Colors.white : _teal,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
                     ),
-                  ),
-                ],
-              ),
+                    const SizedBox(width: 6),
+                    Text(
+                      isWishlisted ? 'Listede' : 'Listeye Ekle',
+                      style: TextStyle(
+                        color: isWishlisted ? Colors.white : _teal,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+        ),
       ),
     );
   }
