@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:routeappyeni/widgets/account_gate.dart';
 import 'package:routeappyeni/theme/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/startup_splash.dart';
 import 'package:flutter/services.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/mainpage.dart';
@@ -97,6 +98,7 @@ class MyApp extends StatefulWidget {
 class _MyAppState extends State<MyApp> {
   bool _isLoggedIn = false;
   bool _isLoading = true;
+  bool _introDone = false;
   bool _guestSignInRunning = false;
 
   @override
@@ -104,6 +106,9 @@ class _MyAppState extends State<MyApp> {
     super.initState();
     _setupAuthListener();
     _startLoadingTimeout();
+    Future.delayed(StartupSplash.introDuration, () {
+      if (mounted) setState(() => _introDone = true);
+    });
   }
 
   void _startLoadingTimeout() {
@@ -191,45 +196,12 @@ class _MyAppState extends State<MyApp> {
         theme: AppTheme.light,
         // Oturum kontrol edilirken (profil yükleniyor) giriş ekranı değil,
         // açılış ekranıyla aynı görünen yükleme ekranı gösterilir.
-        home: _isLoading
-            ? const _StartupSplash()
+        // Animasyon bir kez tamamlanmadan ana ekrana geçilmez.
+        home: (_isLoading || !_introDone)
+            ? const StartupSplash()
             : _isLoggedIn
                 ? const AccountGate(child: HomeScreen())
                 : const LoginScreen());
-  }
-}
-
-/// Yerel açılış ekranının (flutter_native_splash: #33A2A5 + uygulama ikonu)
-/// devamı: geçiş fark edilmez, altta küçük bir yükleniyor göstergesi.
-class _StartupSplash extends StatelessWidget {
-  const _StartupSplash();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF33A2A5),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Image.asset(
-              'assets/images/app_icon.png',
-              width: 160,
-              cacheWidth: 480,
-            ),
-            const SizedBox(height: 32),
-            const SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: Colors.white,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
 

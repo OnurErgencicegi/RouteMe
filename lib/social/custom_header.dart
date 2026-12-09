@@ -77,13 +77,6 @@ class _CustomHeaderState extends State<CustomHeader> {
           child: Row(
             children: [
               if (search != null) ...[
-                // Solda uygulama ikonu, sağda zil: çubuk ikisinin ortasında durur.
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.asset('assets/images/app_icon.png',
-                      width: 38, height: 38, fit: BoxFit.cover),
-                ),
-                const SizedBox(width: 10),
                 Expanded(child: _buildSearchField(search)),
               ] else ...[
                 _buildLogo(),
