@@ -12,7 +12,11 @@ const _ink = Color(0xFF1C1C1C);
 /// pinleri sırayla belirir, altta "Rotala" yazısı görünür. Yükleme sürerse
 /// rota üzerinde küçük bir nokta dolaşır.
 class StartupSplash extends StatefulWidget {
-  const StartupSplash({super.key});
+  /// true ise animasyon oynamış hâlde başlar (logo yukarıda, rota çizili,
+  /// nokta dolaşıyor): açılıştan hemen sonraki beklemelerde kullanılır.
+  final bool settled;
+
+  const StartupSplash({super.key, this.settled = false});
 
   /// Animasyonun bir kez tamamlanması için gereken süre.
   static const Duration introDuration = Duration(milliseconds: 2200);
@@ -38,6 +42,11 @@ class _StartupSplashState extends State<StartupSplash>
   @override
   void initState() {
     super.initState();
+    if (widget.settled) {
+      _intro.value = 1;
+      _travel.repeat();
+      return;
+    }
     _intro.forward().whenComplete(() {
       if (mounted) _travel.repeat();
     });

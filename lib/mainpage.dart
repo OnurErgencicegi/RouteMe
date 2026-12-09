@@ -783,7 +783,9 @@ class _MainPageContentState extends State<_MainPageContent> {
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             _buildAppBar(r),
-            if (_isLoading)
+            // Uygulamayla gelen liste hazırsa sunucu beklenmez; diğer bölümler
+            // geldikçe eklenir.
+            if (_isLoading && _mustSee.length < 3)
               const SliverFillRemaining(
                 child: Center(child: CircularProgressIndicator(color: _teal)),
               )

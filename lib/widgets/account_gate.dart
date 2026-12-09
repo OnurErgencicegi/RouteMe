@@ -1,6 +1,7 @@
 // lib/widgets/account_gate.dart
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:routeappyeni/startup_splash.dart';
 import 'package:routeappyeni/auth/login.dart';
 import 'package:routeappyeni/auth/guest.dart';
 import 'package:routeappyeni/globals.dart';
@@ -118,9 +119,8 @@ class _AccountGateState extends State<AccountGate> {
   @override
   Widget build(BuildContext context) {
     if (_checking) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      // Açılış ekranının son hâli: geçişte boş ekran görünmez.
+      return const StartupSplash(settled: true);
     }
 
     if (_deletionPending && _deletionDate != null) {
