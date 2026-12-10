@@ -27,6 +27,9 @@ Future<RouteRequestResult?> sendRouteRequestToApi({
   int? destinationCoordId,
   // must_see_only: true ise backend sadece must_see=true coord'lardan rota kurar
   bool mustSeeOnly = false,
+  // false ise backend kullanıcının daha önce uğradığı yerleri aday almaz
+  // (elle seçilen başlangıç / varış / zorunlu duraklar etkilenmez)
+  bool includeVisited = true,
   // Opsiyonel rota ismi — verilirse backend otomatik isim yerine bunu kullanır
   String? routeName,
   // Verilirse duraklar başlangıcın bu kadar km çevresinden seçilir (ilçe rotası)
@@ -55,6 +58,7 @@ Future<RouteRequestResult?> sendRouteRequestToApi({
     "must_include_ids": mustIncludeIds,
     "category_ids": categoryIds,
     "must_see_only": mustSeeOnly,
+    "include_visited": includeVisited,
   };
 
   if (maxRadiusKm != null) {

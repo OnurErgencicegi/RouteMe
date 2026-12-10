@@ -59,6 +59,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   // ── Must See ──────────────────────────────────────────────────────────────
   bool _mustSeeOnly = false;
+  bool _skipVisited = true;
 
   // ── GPS şehir uyum kontrolü ───────────────────────────────────────────────
   bool _locationMatchesCity = true;
@@ -283,6 +284,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       _mustIncludePlaces = [];
       _mustIncludeTab = 0;
       _mustSeeOnly = false;
+      _skipVisited = true;
       _showEndLocationSelector = false;
       startCoordId = null;
       destinationCoordId = null;
@@ -352,6 +354,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       startCoordId: startCoordId,
       destinationCoordId: destinationCoordId,
       mustSeeOnly: _mustSeeOnly,
+      includeVisited: !_skipVisited,
       routeName: _routeNameController.text.trim().isEmpty
           ? null
           : _routeNameController.text.trim(),
@@ -619,6 +622,13 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                   _MustSeeToggleCard(
                     value: _mustSeeOnly,
                     onChanged: (v) => setState(() => _mustSeeOnly = v),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  _SkipVisitedToggleCard(
+                    value: _skipVisited,
+                    onChanged: (v) => setState(() => _skipVisited = v),
                   ),
 
                   const SizedBox(height: 24),
@@ -894,6 +904,81 @@ class _MustSeeToggleCard extends StatelessWidget {
               onChanged: onChanged,
               activeColor: _amber,
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Skip Visited Toggle Card ─────────────────────────────────────────────────
+
+class _SkipVisitedToggleCard extends StatelessWidget {
+  final bool value;
+  final void Function(bool) onChanged;
+
+  const _SkipVisitedToggleCard({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => onChanged(!value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: value ? _tealPale : _cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: value ? _tealMid : _border, width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.03),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: value ? _teal.withOpacity(0.15) : const Color(0xFFF0F0F0),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(Icons.where_to_vote_rounded,
+                  color: value ? _teal : _textMuted, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Gittiğim yerleri kullanma',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: value ? const Color(0xFF14695C) : _textPrimary,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value
+                        ? 'Rota yalnızca henüz gitmediğin yerlerden oluşacak'
+                        : 'Rotada daha önce uğradığın yerler de olabilir',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: value ? const Color(0xFF22917F) : _textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            _StyledSwitch(value: value, onChanged: onChanged),
           ],
         ),
       ),
