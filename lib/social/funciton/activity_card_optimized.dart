@@ -23,6 +23,17 @@ const _dangerRed = Color(0xFFE05C5C);
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Kullanıcının istek listesindeki mekânlar. Bütün kartlar aynı kümeyi
+/// paylaşır: bir kartta eklenen mekân diğer kartlarda da "Listende" görünür.
+/// null: henüz yüklenmedi.
+final ValueNotifier<Set<int>?> _wishIds = ValueNotifier<Set<int>?>(null);
+Future<void>? _wishLoad;
+
+Future<void> _ensureWishIds() => _wishLoad ??= () async {
+      final ids = await ApiProvider().fetchWishlistCoordIds();
+      _wishIds.value = {...ids, ...?_wishIds.value};
+    }();
+
 class ActivityCardOptimized extends StatefulWidget {
   final ActivityModel activity;
   final VoidCallback? onUserTap;
@@ -55,6 +66,8 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   late int _commentCount;
 
   bool _likeLock = false;
+  bool _wishLock = false;
+  bool _captionExpanded = false;
   bool _commentsExpanded = false;
   bool _commentsLoading = false;
   bool _commentsLoaded = false;
@@ -72,6 +85,32 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     _isLiked = widget.activity.isLikedByMe;
     _likesCount = widget.activity.likesCount;
     _commentCount = widget.activity.commentCount;
+    if (_canWish) _ensureWishIds();
+  }
+
+  // ─── İstek listesi ────────────────────────────────────────────────────────
+
+  /// Başkasının, gerçek bir mekândaki paylaşımı: "ben de gitmek istiyorum"
+  /// denebilir. Misafirin istek listesi yoktur.
+  bool get _canWish =>
+      !isGuest && !_isOwnPost && (widget.activity.coordId ?? 0) != 0;
+
+  Future<void> _toggleWish() async {
+    final id = widget.activity.coordId;
+    if (id == null || _wishLock) return;
+    setState(() => _wishLock = true);
+    final result = await ApiProvider().toggleWishlist(id);
+    if (!mounted) return;
+    setState(() => _wishLock = false);
+    if (result == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Listene eklenemedi, tekrar dene')),
+      );
+      return;
+    }
+    final next = {...?_wishIds.value};
+    result ? next.add(id) : next.remove(id);
+    _wishIds.value = next;
   }
 
   @override
@@ -301,54 +340,144 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
         borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: _border, width: 1),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(12.0),
+      // Fotoğraf kartın kenarlarına kadar uzanır; köşeleri kart keser.
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 8, 10),
+            child: _buildHeader(placeOnPhoto: hasImage),
+          ),
+          if (hasImage) _buildPostImage(),
+          if (hasCaption)
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, hasImage ? 10 : 0, 12, 0),
+              child: _buildCaption(),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 8),
+            child: Row(
+              children: [
+                _buildLikeButton(),
+                const SizedBox(width: 14),
+                _buildCommentButton(),
+                const Spacer(),
+                if (_canWish) _buildWishButton(),
+              ],
+            ),
+          ),
+          if (_commentsExpanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: _buildCommentsSection(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Uzun yazı iki satırda kesilir; "devamı" ile açılır.
+  Widget _buildCaption() {
+    const style = TextStyle(fontSize: 15, height: 1.4, color: _textPrimary);
+    final text = widget.activity.postCaption;
+    return LayoutBuilder(builder: (context, box) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        maxLines: 2,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: box.maxWidth);
+      final long = painter.didExceedMaxLines;
+      painter.dispose();
+      if (!long) return Text(text, style: style);
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _captionExpanded = !_captionExpanded),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildHeader(),
-            const SizedBox(height: 12),
-            if (hasImage) _buildPostImage(),
-            if (hasCaption)
-              Padding(
-                padding: EdgeInsets.only(top: hasImage ? 10.0 : 0),
-                child: Text(
-                  widget.activity.postCaption,
-                  style: const TextStyle(
-                      fontSize: 15, height: 1.4, color: _textPrimary),
-                ),
-              ),
-            const SizedBox(height: 12),
-            const Divider(height: 1, color: _border),
-            Padding(
-              padding:
-                  const EdgeInsets.symmetric(vertical: 8.0, horizontal: 4.0),
-              child: Row(
-                children: [
-                  _buildLikeButton(),
-                  const SizedBox(width: 20),
-                  _buildCommentButton(),
-                ],
-              ),
+            Text(
+              text,
+              style: style,
+              maxLines: _captionExpanded ? null : 2,
+              overflow: _captionExpanded ? null : TextOverflow.ellipsis,
             ),
-            if (_commentsExpanded) _buildCommentsSection(),
+            if (!_captionExpanded)
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Text('devamı',
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: _textMuted)),
+              ),
           ],
         ),
-      ),
+      );
+    });
+  }
+
+  /// "Ben de gitmek istiyorum": mekânı istek listesine ekler / çıkarır.
+  Widget _buildWishButton() {
+    return ValueListenableBuilder<Set<int>?>(
+      valueListenable: _wishIds,
+      builder: (_, ids, __) {
+        final on = ids?.contains(widget.activity.coordId) ?? false;
+        return TapBurst(
+          icon: Icons.favorite,
+          color: _teal,
+          enabled: !on && !_wishLock,
+          child: Material(
+            color: on ? _teal : _tealPale,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: _wishLock ? null : _toggleWish,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      on ? Icons.favorite : Icons.favorite_border,
+                      size: 15,
+                      color: on ? Colors.white : const Color(0xFF1E8E7D),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      on ? 'Listende' : 'Ben de gitmek istiyorum',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: on ? Colors.white : const Color(0xFF1E8E7D),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
   // ─── Header ───────────────────────────────────────────────────────────────
 
-  Widget _buildHeader() {
-    final bool showPlaceChip = widget.onPlaceTap != null &&
+  /// [placeOnPhoto]: mekân adı fotoğrafın üstünde etiket olarak durur;
+  /// başlıkta yalnızca zaman kalır ve küçük mekân görseli gösterilmez.
+  Widget _buildHeader({bool placeOnPhoto = false}) {
+    final bool showPlaceChip = !placeOnPhoto &&
+        widget.onPlaceTap != null &&
         widget.activity.placeImageUrl.isNotEmpty &&
         (widget.activity.coordId ?? 0) != 0 &&
         widget.activity.latitude != null &&
         widget.activity.longitude != null;
 
     final when = _relativeTime(widget.activity.createdAt);
-    final hasPlace = widget.activity.placeName.isNotEmpty;
+    final hasPlace = !placeOnPhoto && widget.activity.placeName.isNotEmpty;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -437,49 +566,48 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
 
   Widget _buildMenu(Color iconColor) {
     return SizedBox(
-          width: 28,
-          height: 28,
-          child: PopupMenuButton<String>(
-            padding: EdgeInsets.zero,
-            iconSize: 18,
-            icon: Icon(Icons.more_vert, size: 18, color: iconColor),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            itemBuilder: (_) => _isOwnPost
-                ? [
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: Row(children: [
-                        Icon(Icons.delete_rounded, size: 16, color: _dangerRed),
-                        const SizedBox(width: 8),
-                        Text('Sil',
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: _dangerRed,
-                                fontWeight: FontWeight.w600)),
-                      ]),
-                    ),
-                  ]
-                : [
-                    PopupMenuItem(
-                      value: 'report',
-                      child: Row(children: [
-                        Icon(Icons.flag_rounded, size: 16, color: _dangerRed),
-                        const SizedBox(width: 8),
-                        Text('Bildir',
-                            style: TextStyle(
-                                fontSize: 13,
-                                color: _dangerRed,
-                                fontWeight: FontWeight.w600)),
-                      ]),
-                    ),
-                  ],
-            onSelected: (val) {
-              if (val == 'delete') _handleDeleteActivity();
-              if (val == 'report') _handleReportActivity();
-            },
-          ),
-        );
+      width: 28,
+      height: 28,
+      child: PopupMenuButton<String>(
+        padding: EdgeInsets.zero,
+        iconSize: 18,
+        icon: Icon(Icons.more_vert, size: 18, color: iconColor),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        itemBuilder: (_) => _isOwnPost
+            ? [
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(children: [
+                    Icon(Icons.delete_rounded, size: 16, color: _dangerRed),
+                    const SizedBox(width: 8),
+                    Text('Sil',
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: _dangerRed,
+                            fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ]
+            : [
+                PopupMenuItem(
+                  value: 'report',
+                  child: Row(children: [
+                    Icon(Icons.flag_rounded, size: 16, color: _dangerRed),
+                    const SizedBox(width: 8),
+                    Text('Bildir',
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: _dangerRed,
+                            fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ],
+        onSelected: (val) {
+          if (val == 'delete') _handleDeleteActivity();
+          if (val == 'report') _handleReportActivity();
+        },
+      ),
+    );
   }
 
   // ─── Mekân paneli görünümü ────────────────────────────────────────────────
@@ -727,20 +855,71 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
   }
 
   Widget _buildPostImage() {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 400),
-        child: CachedNetworkImage(
-          imageUrl: widget.activity.postImage,
-          width: double.infinity,
-          fit: BoxFit.cover,
-          memCacheHeight: 800,
-          placeholder: (_, __) => Container(height: 200, color: _tealPale),
-          errorWidget: (_, __, ___) =>
-              const SizedBox(height: 200, child: Icon(Icons.broken_image)),
+    final place = widget.activity.placeName;
+    final canOpen = widget.onPlaceTap != null &&
+        (widget.activity.coordId ?? 0) != 0 &&
+        widget.activity.latitude != null &&
+        widget.activity.longitude != null;
+    return Stack(
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: CachedNetworkImage(
+            imageUrl: widget.activity.postImage,
+            width: double.infinity,
+            fit: BoxFit.cover,
+            memCacheHeight: 800,
+            placeholder: (_, __) => Container(height: 200, color: _tealPale),
+            errorWidget: (_, __, ___) =>
+                const SizedBox(height: 200, child: Icon(Icons.broken_image)),
+          ),
         ),
-      ),
+        // Mekân etiketi: paylaşımın nerede yapıldığı fotoğrafın üstünde.
+        if (place.isNotEmpty)
+          Positioned(
+            left: 10,
+            right: 10,
+            bottom: 10,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                onTap: canOpen
+                    ? () => widget.onPlaceTap?.call(widget.activity)
+                    : null,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(8, 6, 11, 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.52),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.location_on,
+                          size: 14, color: Colors.white),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          place,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      if (canOpen)
+                        const Icon(Icons.chevron_right_rounded,
+                            size: 15, color: Colors.white70),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 

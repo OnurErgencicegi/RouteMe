@@ -72,10 +72,7 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const SizedBox(
-        height: 180,
-        child: Center(child: CircularProgressIndicator(color: _teal)),
-      );
+      return const SizedBox(height: 8);
     }
 
     final visible = _suggestions
@@ -84,57 +81,72 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
 
     if (visible.isEmpty) return const SizedBox.shrink();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Senin için önerilenler',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: Color.fromRGBO(43, 174, 154, 1),
+    // Tek satır: akış hemen başlasın. Dokununca tüm öneriler açılır.
+    final first = visible.first;
+    final firstNick = (first['nick_name'] ?? '').toString();
+    final firstReason = (first['reason'] ?? '').toString().trim();
+    final rest = visible.length - 1;
+    final subtitle = [
+      firstNick,
+      if (firstReason.isNotEmpty) firstReason,
+      if (rest > 0) 've $rest kişi daha',
+    ].join(' · ');
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _showAllSuggestions,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Row(
+              children: [
+                _AvatarStack(users: visible.take(3).toList()),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        visible.length == 1
+                            ? 'Tanıyor olabileceğin 1 kişi'
+                            : 'Tanıyor olabileceğin ${visible.length} kişi',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF12201E),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: _mutedGrey),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: _showAllSuggestions,
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color.fromRGBO(43, 174, 154, 1),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                const SizedBox(width: 8),
+                const Text(
+                  'Gör',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: _teal,
+                  ),
                 ),
-                child: const Text(
-                  'Tümünü Gör',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
+                const Icon(Icons.chevron_right_rounded, size: 18, color: _teal),
+              ],
+            ),
           ),
         ),
-        SizedBox(
-          height: 196,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            itemCount: visible.length,
-            itemBuilder: (_, i) {
-              final uid = _resolveUserId(visible[i]);
-              return _UserCard(
-                user: visible[i],
-                followStatus: _followStatus[uid],
-                onFollow: () => _follow(uid),
-                onDismiss: () => setState(() => _dismissed.add(uid)),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 8),
-      ],
+      ),
     );
   }
 
@@ -164,178 +176,49 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// _UserCard
+// _AvatarStack
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _UserCard extends StatelessWidget {
-  final Map<String, dynamic> user;
-  final String? followStatus;
-  final VoidCallback onFollow;
-  final VoidCallback onDismiss;
-
-  const _UserCard({
-    required this.user,
-    required this.followStatus,
-    required this.onFollow,
-    required this.onDismiss,
-  });
-
-  bool get _followsYou => user['follows_you'] == true;
-
-  String get _buttonLabel {
-    if (followStatus == 'pending') return 'İstek Gönderildi';
-    if (followStatus == 'following' || followStatus == 'mutual') {
-      return 'Takip Ediliyor';
-    }
-    if (_followsYou) return 'Sen de Takip Et';
-    return 'Takip Et';
-  }
-
-  bool get _isFollowed =>
-      followStatus == 'pending' ||
-      followStatus == 'following' ||
-      followStatus == 'mutual';
+/// Üst üste binen küçük profil resimleri.
+class _AvatarStack extends StatelessWidget {
+  final List<Map<String, dynamic>> users;
+  const _AvatarStack({required this.users});
 
   @override
   Widget build(BuildContext context) {
-    final nickName = (user['nick_name'] ?? '').toString();
-    final pfpUrl = (user['pfp_image_url'] ?? '').toString();
-    final fcRaw = user['follower_count'];
-    final followerCount =
-        fcRaw is int ? fcRaw : (fcRaw is num ? fcRaw.toInt() : 0);
-
-    return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => VisitProfileScreen(nickName: nickName),
-        ),
-      ),
-      child: Container(
-        width: 132,
-        clipBehavior: Clip.hardEdge,
-        margin: const EdgeInsets.symmetric(horizontal: 5),
-        decoration: BoxDecoration(
-          color: const Color.fromARGB(255, 255, 254, 254),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white.withOpacity(0.07), width: 1),
-        ),
-        child: Stack(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  CircleAvatar(
-                    radius: 32,
-                    backgroundColor: Colors.white.withOpacity(0.08),
-                    backgroundImage: pfpUrl.isNotEmpty
-                        ? CachedNetworkImageProvider(pfpUrl)
-                        : null,
-                    child: pfpUrl.isEmpty
-                        ? const Icon(Icons.person,
-                            color: Colors.white38, size: 28)
-                        : null,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    nickName,
-                    style: const TextStyle(
-                      color: Color.fromARGB(255, 0, 0, 0),
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                  ),
-                  if (followerCount > 0) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      _formatCount(followerCount),
-                      style: const TextStyle(color: _mutedGrey, fontSize: 11),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 32,
-                    child: followStatus == 'loading'
-                        ? const Center(
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: _teal,
-                              ),
-                            ),
-                          )
-                        : TapBurst(
-                            icon: Icons.person_add_alt_1_rounded,
-                            color: _teal,
-                            enabled: !_isFollowed,
-                            child: ElevatedButton(
-                              onPressed: _isFollowed ? null : onFollow,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: _isFollowed
-                                    ? Colors.white.withOpacity(0.10)
-                                    : _pillColor,
-                                disabledBackgroundColor:
-                                    Colors.white.withOpacity(0.10),
-                                elevation: 0,
-                                padding: EdgeInsets.zero,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              child: Text(
-                                _buttonLabel,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  color: _isFollowed
-                                      ? Colors.white54
-                                      : Colors.white,
-                                ),
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                              ),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
+    const size = 32.0;
+    const step = 21.0;
+    return SizedBox(
+      width: size + step * (users.length - 1),
+      height: size,
+      child: Stack(
+        children: [
+          for (var i = 0; i < users.length; i++)
             Positioned(
-              top: 6,
-              right: 6,
-              child: GestureDetector(
-                onTap: onDismiss,
-                child: Container(
-                  width: 20,
-                  height: 20,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.12),
-                    shape: BoxShape.circle,
-                  ),
-                  child:
-                      const Icon(Icons.close, size: 12, color: Colors.white54),
+              left: step * i,
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFFCFE9E4),
+                  border: Border.all(color: Colors.white, width: 2),
+                ),
+                child: ClipOval(
+                  child: (users[i]['pfp_image_url'] ?? '').toString().isEmpty
+                      ? const Icon(Icons.person, size: 18, color: Colors.white)
+                      : CachedNetworkImage(
+                          imageUrl: users[i]['pfp_image_url'].toString(),
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => const Icon(Icons.person,
+                              size: 18, color: Colors.white),
+                        ),
                 ),
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
-  }
-
-  String _formatCount(int n) {
-    if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M takipçi';
-    if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}B takipçi';
-    return '$n takipçi';
   }
 }
 
@@ -442,6 +325,7 @@ class _AllSuggestionsSheetState extends State<_AllSuggestionsSheet> {
                   status == 'following' ||
                   status == 'mutual';
               final followsYou = u['follows_you'] == true;
+              final reason = (u['reason'] ?? '').toString().trim();
 
               return ListTile(
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -474,12 +358,20 @@ class _AllSuggestionsSheetState extends State<_AllSuggestionsSheet> {
                     fontSize: 14,
                   ),
                 ),
-                subtitle: fc > 0
+                subtitle: reason.isNotEmpty
                     ? Text(
-                        '$fc takipçi',
-                        style: const TextStyle(color: _mutedGrey, fontSize: 12),
+                        reason,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: _teal, fontSize: 12),
                       )
-                    : null,
+                    : fc > 0
+                        ? Text(
+                            '$fc takipçi',
+                            style: const TextStyle(
+                                color: _mutedGrey, fontSize: 12),
+                          )
+                        : null,
                 trailing: status == 'loading'
                     ? const SizedBox(
                         width: 20,
