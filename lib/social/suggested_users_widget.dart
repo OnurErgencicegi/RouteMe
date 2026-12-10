@@ -6,11 +6,10 @@ import 'package:routeappyeni/widgets/tap_burst.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/globals.dart';
+import 'package:routeappyeni/social/custom_header.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 
 const _teal = Color(0xFF2BAE9A);
-const _cardBg = Color.fromARGB(255, 255, 255, 255);
-const _pillColor = Color(0xFF2BAE9A);
 const _mutedGrey = Color(0xFF8E8E93);
 
 class SuggestedUsersWidget extends StatefulWidget {
@@ -24,10 +23,6 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
   final ApiProvider _api = ApiProvider();
 
   List<Map<String, dynamic>> _suggestions = [];
-  final Set<String> _dismissed = {};
-
-  /// userId → 'loading' | 'pending' | 'following' | 'mutual' | null
-  final Map<String, String?> _followStatus = {};
   bool _loading = true;
 
   @override
@@ -45,29 +40,15 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
     });
   }
 
-  Future<void> _follow(String userId) async {
-    if (!requireAccount(context)) return;
-    if (userId.isEmpty) return;
-    setState(() => _followStatus[userId] = 'loading');
-
-    final result = await _api.sendFollowRequest(userId);
-    if (!mounted) return;
-
-    // ✅ FIX: null gelirse → API body dönmemiş, hesap açık varsayıyoruz
-    // account_privacy=false → backend 'accepted' döner → 'following' göster
-    // account_privacy=true  → backend 'pending'  döner → 'pending'  göster
-    final raw = result?['status'] as String?;
-    final resolved = switch (raw) {
-      'accepted' => 'following',
-      'pending' => 'pending',
-      _ => 'following', // null veya tanımsız → herkese açık kabul et
-    };
-
-    setState(() => _followStatus[userId] = resolved);
-  }
-
   String _resolveUserId(Map<String, dynamic> user) =>
       (user['user_id'] ?? '').toString();
+
+  /// Öneriler bildirimler sayfasında yaşar; kapanınca liste tazelenir
+  /// (takip edilen ve kaldırılan kişiler satırdan düşer).
+  Future<void> _openList() async {
+    await showNotificationPanel(context);
+    if (mounted) _load();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -76,7 +57,7 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
     }
 
     final visible = _suggestions
-        .where((u) => !_dismissed.contains(_resolveUserId(u)))
+        .where((u) => !_dismissedSuggestions.contains(_resolveUserId(u)))
         .toList();
 
     if (visible.isEmpty) return const SizedBox.shrink();
@@ -99,7 +80,7 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: _showAllSuggestions,
+          onTap: _openList,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             child: Row(
@@ -145,30 +126,6 @@ class _SuggestedUsersWidgetState extends State<SuggestedUsersWidget> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  void _showAllSuggestions() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF111111),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.75,
-        maxChildSize: 0.95,
-        builder: (ctx, scrollController) => _AllSuggestionsSheet(
-          suggestions: _suggestions,
-          followStatus: _followStatus,
-          dismissed: _dismissed,
-          onFollow: (id) => _follow(id),
-          onDismiss: (id) => setState(() => _dismissed.add(id)),
-          scrollController: scrollController,
         ),
       ),
     );
@@ -223,198 +180,218 @@ class _AvatarStack extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// _AllSuggestionsSheet
+// SuggestedPeopleList
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _AllSuggestionsSheet extends StatefulWidget {
-  final List<Map<String, dynamic>> suggestions;
-  final Map<String, String?> followStatus;
-  final Set<String> dismissed;
-  final Future<void> Function(String id) onFollow;
-  final void Function(String id) onDismiss;
-  final ScrollController scrollController;
+/// Çarpıyla kaldırılan öneriler; uygulama kapanana kadar geri gelmez.
+final Set<String> _dismissedSuggestions = {};
 
-  const _AllSuggestionsSheet({
-    required this.suggestions,
-    required this.followStatus,
-    required this.dismissed,
-    required this.onFollow,
-    required this.onDismiss,
-    required this.scrollController,
+/// Bildirimler sayfasının altındaki "Tanıyor olabileceğin kişiler" bölümü:
+/// her satırda neden önerildiği ve tek dokunuşla takip.
+class SuggestedPeopleList extends StatefulWidget {
+  final List<Map<String, dynamic>> users;
+
+  /// Üstünde başka içerik varsa bölüm kalın bir ayraçla ayrılır.
+  final bool separated;
+
+  const SuggestedPeopleList({
+    super.key,
+    required this.users,
+    this.separated = false,
   });
 
   @override
-  State<_AllSuggestionsSheet> createState() => _AllSuggestionsSheetState();
+  State<SuggestedPeopleList> createState() => _SuggestedPeopleListState();
 }
 
-class _AllSuggestionsSheetState extends State<_AllSuggestionsSheet> {
-  late Map<String, String?> _localStatus;
+class _SuggestedPeopleListState extends State<SuggestedPeopleList> {
+  static const _max = 10;
 
-  @override
-  void initState() {
-    super.initState();
-    _localStatus = Map.from(widget.followStatus);
-  }
+  /// userId → 'loading' | 'pending' | 'following'
+  final Map<String, String> _status = {};
 
-  Future<void> _handleFollow(String uid) async {
-    setState(() => _localStatus[uid] = 'loading');
+  String _id(Map<String, dynamic> u) => (u['user_id'] ?? '').toString();
 
-    await widget.onFollow(uid);
-
+  Future<void> _follow(String uid) async {
+    if (!requireAccount(context)) return;
+    if (uid.isEmpty) return;
+    setState(() => _status[uid] = 'loading');
+    final result = await ApiProvider().sendFollowRequest(uid);
     if (!mounted) return;
-
-    // Üst widget'tan güncel status'u al
-    final updated = widget.followStatus[uid];
-    setState(() {
-      _localStatus[uid] = updated ?? 'following'; // ✅ FIX: null → 'following'
-    });
+    // Gizli hesap 'pending' döner; açık hesap 'accepted' ya da gövdesiz yanıt.
+    final raw = result?['status'] as String?;
+    setState(() => _status[uid] = raw == 'pending' ? 'pending' : 'following');
   }
 
-  String _sheetButtonLabel(String? status, bool followsYou) {
-    if (status == 'pending') return 'İstek Gönderildi';
-    if (status == 'following' || status == 'mutual') return 'Takip Ediliyor';
-    if (followsYou) return 'Sen de Takip Et';
-    return 'Takip Et';
+  void _openProfile(String nick) {
+    if (nick.isEmpty) return;
+    Navigator.pop(context);
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => VisitProfileScreen(nickName: nick)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final visible = widget.suggestions
-        .where(
-            (u) => !widget.dismissed.contains((u['user_id'] ?? '').toString()))
+    final visible = widget.users
+        .where((u) => !_dismissedSuggestions.contains(_id(u)))
+        .take(_max)
         .toList();
+    if (visible.isEmpty) return const SizedBox.shrink();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 12),
-        Container(
-          width: 40,
-          height: 4,
-          decoration: BoxDecoration(
-            color: Colors.white24,
-            borderRadius: BorderRadius.circular(2),
+        if (widget.separated)
+          Container(
+            height: 8,
+            margin: const EdgeInsets.only(top: 10),
+            color: const Color(0xFFF4F6F8),
+          ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 6),
+          child: Text(
+            'Tanıyor olabileceğin kişiler',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF9B9B9B),
+            ),
           ),
         ),
-        const SizedBox(height: 16),
-        const Text(
-          'Tanıyor Olabileceğin Kişiler',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: ListView.separated(
-            controller: widget.scrollController,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            itemCount: visible.length,
-            separatorBuilder: (_, __) =>
-                const Divider(color: Colors.white10, height: 1),
-            itemBuilder: (_, i) {
-              final u = visible[i];
-              final uid = (u['user_id'] ?? '').toString();
-              final nick = (u['nick_name'] ?? '').toString();
-              final pfpUrl = (u['pfp_image_url'] ?? '').toString();
-              final fcRaw = u['follower_count'];
-              final fc =
-                  fcRaw is int ? fcRaw : (fcRaw is num ? fcRaw.toInt() : 0);
-              final status = _localStatus[uid];
-              final followed = status == 'pending' ||
-                  status == 'following' ||
-                  status == 'mutual';
-              final followsYou = u['follows_you'] == true;
-              final reason = (u['reason'] ?? '').toString().trim();
-
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                leading: GestureDetector(
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => VisitProfileScreen(nickName: nick),
-                      ),
-                    );
-                  },
-                  child: CircleAvatar(
-                    radius: 26,
-                    backgroundColor: Colors.white12,
-                    backgroundImage: pfpUrl.isNotEmpty
-                        ? CachedNetworkImageProvider(pfpUrl)
-                        : null,
-                    child: pfpUrl.isEmpty
-                        ? const Icon(Icons.person, color: Colors.white38)
-                        : null,
-                  ),
-                ),
-                title: Text(
-                  nick,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
-                ),
-                subtitle: reason.isNotEmpty
-                    ? Text(
-                        reason,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _teal, fontSize: 12),
-                      )
-                    : fc > 0
-                        ? Text(
-                            '$fc takipçi',
-                            style: const TextStyle(
-                                color: _mutedGrey, fontSize: 12),
-                          )
-                        : null,
-                trailing: status == 'loading'
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: _teal,
-                        ),
-                      )
-                    : TapBurst(
-                        icon: Icons.person_add_alt_1_rounded,
-                        color: _teal,
-                        enabled: !followed,
-                        child: ElevatedButton(
-                          onPressed: followed ? null : () => _handleFollow(uid),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor:
-                                followed ? Colors.white12 : _pillColor,
-                            disabledBackgroundColor: Colors.white12,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                          ),
-                          child: Text(
-                            _sheetButtonLabel(status, followsYou),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: followed ? Colors.white38 : Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-              );
-            },
-          ),
-        ),
+        for (final u in visible) _row(u),
       ],
+    );
+  }
+
+  Widget _row(Map<String, dynamic> u) {
+    final uid = _id(u);
+    final nick = (u['nick_name'] ?? '').toString();
+    final pfp = (u['pfp_image_url'] ?? '').toString();
+    final reason = (u['reason'] ?? '').toString().trim();
+    final fcRaw = u['follower_count'];
+    final fc = fcRaw is num ? fcRaw.toInt() : 0;
+    final followsYou = u['follows_you'] == true;
+    final status = _status[uid];
+    final followed = status == 'pending' || status == 'following';
+    final sub = reason.isNotEmpty ? reason : (fc > 0 ? '$fc takipçi' : '');
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 7, 6, 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _openProfile(nick),
+              child: Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xFFCFE9E4),
+                    ),
+                    child: ClipOval(
+                      child: pfp.isEmpty
+                          ? const Icon(Icons.person, color: Colors.white)
+                          : CachedNetworkImage(
+                              imageUrl: pfp,
+                              fit: BoxFit.cover,
+                              errorWidget: (_, __, ___) =>
+                                  const Icon(Icons.person, color: Colors.white),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          nick,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF12201E),
+                          ),
+                        ),
+                        if (sub.isNotEmpty)
+                          Text(
+                            sub,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: reason.isNotEmpty
+                                  ? const Color(0xFF1E8E7D)
+                                  : _mutedGrey,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (status == 'loading')
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 22),
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: _teal),
+              ),
+            )
+          else
+            TapBurst(
+              icon: Icons.person_add_alt_1_rounded,
+              color: _teal,
+              enabled: !followed,
+              child: Material(
+                color: followed ? const Color(0xFFEFF2F1) : _teal,
+                borderRadius: BorderRadius.circular(10),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: followed ? null : () => _follow(uid),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Text(
+                      status == 'pending'
+                          ? 'İstek gönderildi'
+                          : followed
+                              ? 'Takip ediliyor'
+                              : followsYou
+                                  ? 'Sen de takip et'
+                                  : 'Takip et',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                        color: followed ? _mutedGrey : Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          IconButton(
+            onPressed: () => setState(() => _dismissedSuggestions.add(uid)),
+            icon: const Icon(Icons.close_rounded, size: 17),
+            color: const Color(0xFFB5BEBB),
+            tooltip: 'Öneriyi kaldır',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          ),
+        ],
+      ),
     );
   }
 }

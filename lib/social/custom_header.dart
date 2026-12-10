@@ -5,6 +5,8 @@ import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/flask_request/notification_model.dart';
 import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import 'package:routeappyeni/social/funciton/activity_detail_page.dart';
+import 'package:routeappyeni/social/suggested_users_widget.dart';
+import 'package:routeappyeni/globals.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -20,6 +22,32 @@ const _textMuted = Color(0xFF9B9B9B);
 const _red = Color(0xFFE53935);
 
 // ─────────────────────────────────────────────────────────────────────────────
+
+/// Zildeki okunmamış bildirim sayısı. Panel açılıp bildirimler görülünce
+/// sıfırlanır; başlık bunu dinler.
+final ValueNotifier<int> unreadNotificationCount = ValueNotifier<int>(0);
+
+Future<void> _refreshUnreadCount() async {
+  try {
+    unreadNotificationCount.value =
+        await ApiProvider().getUnreadNotificationCount();
+  } catch (e) {
+    debugPrint('❌ [HEADER] Unread count error: $e');
+  }
+}
+
+/// Bildirimler sayfasını açar (zil ve akıştaki öneri satırı buradan açar).
+Future<void> showNotificationPanel(BuildContext context) async {
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    isDismissible: true,
+    enableDrag: true,
+    builder: (_) => const NotificationPanel(),
+  );
+  await _refreshUnreadCount();
+}
 
 class CustomHeader extends StatefulWidget {
   final String title;
@@ -38,23 +66,24 @@ class CustomHeader extends StatefulWidget {
 }
 
 class _CustomHeaderState extends State<CustomHeader> {
-  int _unreadCount = 0;
-  final ApiProvider _apiProvider = ApiProvider();
+  int _unreadCount = unreadNotificationCount.value;
 
   @override
   void initState() {
     super.initState();
     timeago.setLocaleMessages('tr', timeago.TrMessages());
-    _fetchUnreadCount();
+    unreadNotificationCount.addListener(_onUnreadChanged);
+    _refreshUnreadCount();
   }
 
-  Future<void> _fetchUnreadCount() async {
-    try {
-      final count = await _apiProvider.getUnreadNotificationCount();
-      if (mounted) setState(() => _unreadCount = count);
-    } catch (e) {
-      debugPrint('❌ [HEADER] Unread count error: $e');
-    }
+  @override
+  void dispose() {
+    unreadNotificationCount.removeListener(_onUnreadChanged);
+    super.dispose();
+  }
+
+  void _onUnreadChanged() {
+    if (mounted) setState(() => _unreadCount = unreadNotificationCount.value);
   }
 
   @override
@@ -205,17 +234,7 @@ class _CustomHeaderState extends State<CustomHeader> {
     );
   }
 
-  void _showNotifications() async {
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      isDismissible: true,
-      enableDrag: true,
-      builder: (_) => const NotificationPanel(),
-    );
-    _fetchUnreadCount();
-  }
+  void _showNotifications() => showNotificationPanel(context);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -232,6 +251,7 @@ class NotificationPanel extends StatefulWidget {
 class _NotificationPanelState extends State<NotificationPanel> {
   final ApiProvider _apiProvider = ApiProvider();
   List<NotificationModel> _notifications = [];
+  List<Map<String, dynamic>> _suggested = [];
   bool _isLoading = true;
   int _unreadCount = 0;
 
@@ -249,14 +269,25 @@ class _NotificationPanelState extends State<NotificationPanel> {
     if (!mounted) return;
     setState(() => _isLoading = true);
     try {
+      final suggestedFuture =
+          _apiProvider.fetchSuggestedUsers(cityId: globalCityId);
       final response = await _apiProvider.getNotifications(limit: 100);
-      if (response != null && mounted) {
-        setState(() {
+      final suggested = await suggestedFuture;
+      if (!mounted) return;
+      setState(() {
+        if (response != null) {
           _notifications = response.notifications;
           _unreadCount = response.unreadCount;
-          _isLoading = false;
-        });
-        _groupNotifications();
+        }
+        _suggested = suggested;
+        _isLoading = false;
+      });
+      _groupNotifications();
+      // Görüldü: zil rozeti söner. Bu açılışta yeniler "Yeni" başlığı
+      // altında kalır; bir sonraki açılışta "Daha önce"ye iner.
+      if (response != null && response.unreadCount > 0) {
+        unreadNotificationCount.value = 0;
+        await _apiProvider.markAllNotificationsAsRead();
       }
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
@@ -302,29 +333,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
       _unreadCount = _notifications.where((n) => !n.isRead).length;
     });
     _groupNotifications();
-  }
-
-  Future<void> _markAllAsRead() async {
-    if (_unreadCount == 0) return;
-    setState(() {
-      _notifications = _notifications
-          .map((n) => NotificationModel(
-                id: n.id,
-                type: n.type,
-                activityId: n.activityId,
-                commentId: n.commentId,
-                text: n.text,
-                isRead: true,
-                createdAt: n.createdAt,
-                sender: n.sender,
-                likeCount: n.likeCount,
-                otherLikers: n.otherLikers,
-              ))
-          .toList();
-      _unreadCount = 0;
-    });
-    _groupNotifications();
-    await _apiProvider.markAllNotificationsAsRead();
   }
 
   Future<void> _deleteNotification(NotificationModel n) async {
@@ -506,15 +514,6 @@ class _NotificationPanelState extends State<NotificationPanel> {
                             fontSize: 12)),
                   ),
                 ],
-                const Spacer(),
-                if (_unreadCount > 0)
-                  TextButton(
-                    onPressed: _markAllAsRead,
-                    style: TextButton.styleFrom(foregroundColor: _teal),
-                    child: const Text('Tümünü okundu say',
-                        style: TextStyle(
-                            fontSize: 13.5, fontWeight: FontWeight.w700)),
-                  ),
               ],
             ),
           ),
@@ -522,16 +521,58 @@ class _NotificationPanelState extends State<NotificationPanel> {
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator(color: _teal))
-                : _notifications.isEmpty
+                : _notifications.isEmpty && _suggested.isEmpty
                     ? _buildEmptyState()
                     : RefreshIndicator(
                         onRefresh: _fetchNotifications,
                         color: _teal,
                         child: ListView(
                           padding: const EdgeInsets.only(bottom: 24),
-                          children: _buildSections(),
+                          children: [
+                            if (_notifications.isEmpty)
+                              _buildEmptyNote()
+                            else
+                              ..._buildSections(),
+                            SuggestedPeopleList(
+                              users: _suggested,
+                              separated: _notifications.isNotEmpty,
+                            ),
+                          ],
                         ),
                       ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Bildirim yok ama öneri var: boş ekran yerine küçük bir not.
+  Widget _buildEmptyNote() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: _bgColor,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.notifications_off_outlined, size: 22, color: _teal),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Henüz bildirim yok',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: _textPrimary)),
+                SizedBox(height: 2),
+                Text('Beğeni, yorum ve takip istekleri burada görünür',
+                    style: TextStyle(fontSize: 12, color: _textMuted)),
+              ],
+            ),
           ),
         ],
       ),
