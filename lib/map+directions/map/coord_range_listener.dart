@@ -48,6 +48,14 @@ class CoordRangeListener {
     );
 
     _positionSubscription = positionStream.listen((position) async {
+      // Sahte konum uygulamasından gelen konumla "buradaydım" yazılmaz.
+      // Android bunu kendisi bildirir (iOS'ta hep false). Kararlı birini
+      // durdurmaz; evinden ziyaret işaretlemeyi kolay olmaktan çıkarır.
+      if (position.isMocked) {
+        debugPrint("🚫 Sahte konum: ziyaret denetimi atlandı");
+        activeMarkers.clear();
+        return;
+      }
       final now = DateTime.now();
       if (now.difference(_lastTriggerTime) < throttleDuration) return;
       _lastTriggerTime = now;
