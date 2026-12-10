@@ -472,51 +472,85 @@ class _Footer extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = summary;
     const muted = TextStyle(
-        fontSize: 12.5, fontWeight: FontWeight.w600, color: _textMuted);
+        fontSize: 11.5, fontWeight: FontWeight.w700, color: _textMuted);
     const strong = TextStyle(
-        fontSize: 12.5, fontWeight: FontWeight.w800, color: _textPrimary);
+        fontSize: 13.5, fontWeight: FontWeight.w800, color: _textPrimary);
 
-    final List<InlineSpan> spans;
+    final count = '${s.visitedCount}/${s.stopCount}';
+    // Üst satır küçük ve soluk, alt satır asıl bilgi.
+    final String top;
+    final String bottom;
     if (s.isDone) {
-      spans = const [TextSpan(text: 'Tüm durakları gezdin', style: muted)];
+      top = 'Tüm durakları gezdin';
+      bottom = '$count durak';
     } else if (s.nextStop.isNotEmpty) {
-      spans = [
-        TextSpan(text: s.isStarted ? 'Sıradaki  ' : 'İlk durak  ', style: muted),
-        TextSpan(text: s.nextStop, style: strong),
-      ];
+      top = '${s.isStarted ? 'Sıradaki' : 'İlk durak'} · $count';
+      bottom = s.nextStop;
     } else {
-      spans = [
-        TextSpan(
-          text: s.isStarted
-              ? '${s.stopCount - s.visitedCount} durak kaldı'
-              : '${s.stopCount} durak · henüz başlamadın',
-          style: muted,
-        ),
-      ];
+      top = s.isStarted ? 'Devam ediyor · $count' : 'Henüz başlamadın';
+      bottom = s.isStarted
+          ? '${s.stopCount - s.visitedCount} durak kaldı'
+          : '${s.stopCount} durak';
     }
 
     return Row(
       children: [
         Expanded(
-          child: Text.rich(
-            TextSpan(children: spans),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(top,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: muted),
+                  ),
+                  if (likeCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Icon(Icons.favorite_rounded,
+                        size: 11, color: _likeRed.withOpacity(0.65)),
+                    const SizedBox(width: 3),
+                    Text('$likeCount', style: muted),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(bottom,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: strong),
+            ],
           ),
         ),
-        const SizedBox(width: 8),
-        if (likeCount > 0) ...[
-          Icon(Icons.favorite_rounded,
-              size: 12, color: _likeRed.withOpacity(0.65)),
-          const SizedBox(width: 3),
-          Text('$likeCount', style: muted),
-          const SizedBox(width: 8),
-        ],
-        Text('${s.visitedCount}/${s.stopCount}',
-            style: const TextStyle(
-                fontSize: 12.5, fontWeight: FontWeight.w900, color: _teal)),
-        if (!s.isDone)
-          const Icon(Icons.chevron_right_rounded, size: 18, color: _teal),
+        const SizedBox(width: 10),
+        // Kartın tamamı dokunulabilir; bu tuş yalnızca bunu görünür kılar,
+        // dokunuşu karta bırakır.
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
+          decoration: BoxDecoration(
+            color: _teal,
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: _teal.withOpacity(0.35),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Rotayı aç',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white)),
+              Icon(Icons.chevron_right_rounded, size: 18, color: Colors.white),
+            ],
+          ),
+        ),
       ],
     );
   }

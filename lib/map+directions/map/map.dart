@@ -1131,7 +1131,11 @@ class _MapScreenState extends State<MapScreen>
             (_isRouteVisible || isSingleMode || hideFilterUI) ? 50 : 120,
         leading: (_isRouteVisible || isSingleMode || hideFilterUI)
             ? (_isRouteVisible
-                ? Padding(
+                // Mekân paneli tam ekran açılır ve kendi geri tuşu vardır;
+                // haritanın yüzen geri tuşu onun üstünde ikinci tuş olmasın.
+                ? Visibility(
+                    visible: !_isSliderVisible,
+                    child: Padding(
                     padding: const EdgeInsets.only(left: 10),
                     child: Center(
                       child: Material(
@@ -1149,7 +1153,7 @@ class _MapScreenState extends State<MapScreen>
                         ),
                       ),
                     ),
-                  )
+                  ))
                 : IconButton(
                     icon: const Icon(Icons.arrow_back),
                     onPressed: () => Navigator.of(context).pop()))
