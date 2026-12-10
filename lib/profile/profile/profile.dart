@@ -522,7 +522,7 @@ class ProfileScreenState extends State<ProfileScreen>
                             fontWeight: FontWeight.w700, fontSize: 13),
                         tabs: const [
                           Tab(text: 'Rotalar'),
-                          Tab(text: 'Activities'),
+                          Tab(text: 'Mekânlar'),
                           Tab(icon: Icon(Icons.grid_on)),
                         ],
                       ),

@@ -307,7 +307,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                 ),
               ),
               Text(
-                isWishlist ? 'Wishlist Görünürlüğü' : 'Checkin Görünürlüğü',
+                isWishlist ? '"Burada olsam" görünürlüğü' : '"Buradaydım" görünürlüğü',
                 style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -316,8 +316,8 @@ class _ActivitiesTabState extends State<ActivitiesTab>
               const SizedBox(height: 6),
               Text(
                 isWishlist
-                    ? 'Wishlist\'ini kimler görebilir?'
-                    : 'Otomatik check-in\'lerini kimler görebilir?',
+                    ? 'Olmak istediğin yerleri kimler görebilir?'
+                    : 'Uğradığın yerleri kimler görebilir?',
                 style: const TextStyle(fontSize: 13, color: _textMuted),
               ),
               const SizedBox(height: 16),
@@ -878,8 +878,8 @@ class _ActivitiesTabState extends State<ActivitiesTab>
   }
 
   Widget _panelContent() {
-    final headerLabel = widget.isOwnProfile ? 'MY PLACES' : ' PLACES';
-    final headerTitle = widget.isOwnProfile ? 'Visited' : 'Places';
+    final headerLabel = widget.isOwnProfile ? 'MEKÂNLARIM' : 'MEKÂNLAR';
+    // Başkasının profilinde başlık da seçili sekmeyi izler.
 
     return Column(
       children: [
@@ -927,7 +927,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                               ? (_tabController.index == 0
                                   ? 'Buradaydım'
                                   : 'Burada olsam')
-                              : headerTitle,
+                              : (_tabController.index == 0 ? 'Gittikleri' : 'İstedikleri'),
                           style: const TextStyle(
                             fontSize: 30,
                             fontWeight: FontWeight.w900,
@@ -1069,11 +1069,11 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       return _EmptyState(
         icon: Icons.explore_off_rounded,
         title: widget.isOwnProfile
-            ? 'No places visited yet'
-            : 'No visited places yet',
+            ? 'Henüz bir yere uğramadın'
+            : 'Henüz uğradığı bir yer yok',
         subtitle: widget.isOwnProfile
-            ? 'Start exploring to see your\nvisited places here.'
-            : 'This user hasn\'t visited\nany places yet.',
+            ? 'Keşfe çık; uğradığın yerler\nburada görünecek.'
+            : 'Bu kullanıcı henüz\nhiçbir yere uğramamış.',
         color: _teal,
       );
     }
@@ -1182,7 +1182,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
           children: [
             CircularProgressIndicator(color: _wishlistRed),
             SizedBox(height: 16),
-            Text('Loading wishlist...',
+            Text('Yükleniyor...',
                 style: TextStyle(color: _textMuted, fontSize: 14)),
           ],
         ),
@@ -1192,10 +1192,10 @@ class _ActivitiesTabState extends State<ActivitiesTab>
       return _EmptyState(
         icon: Icons.favorite_border_rounded,
         title:
-            widget.isOwnProfile ? 'No places saved yet' : 'No saved places yet',
+            widget.isOwnProfile ? 'Henüz kaydettiğin yer yok' : 'Henüz kaydettiği yer yok',
         subtitle: widget.isOwnProfile
-            ? 'Tap the heart button on any\nlocation to save it here.'
-            : 'This user hasn\'t saved\nany places yet.',
+            ? 'Bir mekânda "Keşke orada olsam"a\ndokun, burada görünsün.'
+            : 'Bu kullanıcı henüz\nhiçbir yer kaydetmemiş.',
         color: _wishlistRed,
       );
     }
@@ -1261,7 +1261,7 @@ class _MiniTabBar extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             _MiniTab(
-              label: isOwnProfile ? 'Buradaydım' : 'Visited',
+              label: isOwnProfile ? 'Buradaydım' : 'Gittikleri',
               count: visitedCount,
               icon: Icons.place_rounded,
               selected: controller.index == 0,
@@ -1273,7 +1273,7 @@ class _MiniTabBar extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             _MiniTab(
-              label: isOwnProfile ? 'Burada olsam' : 'Wishlist',
+              label: isOwnProfile ? 'Burada olsam' : 'İstedikleri',
               count: wishlistCount,
               icon: Icons.favorite_rounded,
               selected: controller.index == 1,
@@ -1413,12 +1413,12 @@ class _FullTabBar extends StatelessWidget {
             labelPadding: EdgeInsets.zero,
             tabs: [
               _TabItem(
-                label: isOwnProfile ? 'Buradaydım' : 'Visited Places',
+                label: isOwnProfile ? 'Buradaydım' : 'Gittikleri',
                 icon: Icons.place_rounded,
                 isSelected: controller.index == 0,
               ),
               _TabItem(
-                label: isOwnProfile ? 'Burada olsam' : 'Want to Visit',
+                label: isOwnProfile ? 'Burada olsam' : 'İstedikleri',
                 icon: Icons.favorite_rounded,
                 isSelected: controller.index == 1,
               ),

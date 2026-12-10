@@ -281,7 +281,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        "MY ROUTES",
+                        "ROTALARIM",
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -291,7 +291,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
                       ),
                       const SizedBox(height: 4),
                       const Text(
-                        "Navigate",
+                        "Yola çık",
                         style: TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w900,
@@ -501,7 +501,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
           ),
           const SizedBox(height: 20),
           Text(
-            isLiked ? 'Beğenilen rota yok' : 'No routes yet',
+            isLiked ? 'Beğenilen rota yok' : 'Henüz rota yok',
             style: const TextStyle(
               color: _textPrimary,
               fontSize: 20,
@@ -512,7 +512,7 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
           Text(
             isLiked
                 ? 'Rota kartındaki kalp ikonuna\ntıklayarak beğenebilirsin.'
-                : 'Your saved routes will appear here',
+                : 'Kaydettiğin rotalar burada görünecek',
             textAlign: TextAlign.center,
             style:
                 const TextStyle(color: _textMuted, fontSize: 14, height: 1.5),
@@ -690,7 +690,7 @@ class _RouteCardState extends State<_RouteCard>
                                 else
                                   _Chip(
                                       icon: Icons.near_me_outlined,
-                                      label: "Navigate"),
+                                      label: "Yola çık"),
                                 if (widget.likeCount > 0) ...[
                                   const SizedBox(width: 10),
                                   _Chip(
