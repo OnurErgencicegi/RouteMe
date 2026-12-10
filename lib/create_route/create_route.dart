@@ -1,6 +1,7 @@
 // lib/create_route/create_route_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:routeappyeni/create_route/location_selector.dart';
@@ -8,7 +9,7 @@ import 'package:routeappyeni/map+directions/directions_service/city_coords_helpe
 import 'package:routeappyeni/create_route/locations_permissions.dart';
 import 'package:routeappyeni/globals.dart';
 import 'package:routeappyeni/map+directions/directions_service/tomtom_city_resolver.dart';
-import 'custom_app_bar.dart';
+import 'custom_app_bar.dart' show CityPill;
 import 'send_request_to_api.dart';
 import 'package:routeappyeni/main.dart' show HomeScreen;
 import 'package:routeappyeni/map+directions/map/map.dart' show MapScreen;
@@ -20,14 +21,23 @@ import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
 const _teal = Color(0xFF2BAE9A);
 const _tealPale = Color(0xFFEAF7F5);
 const _tealMid = Color(0xFFC2EDE7);
-const _bgColor = Color(0xFFF4F6F8);
+
 const _cardColor = Color(0xFFFFFFFF);
 const _border = Color(0xFFEDEBE6);
 const _textPrimary = Color(0xFF1C1C1C);
 const _textMuted = Color(0xFF9B9B9B);
-const _amber = Color(0xFFFFB300);
-const _amberPale = Color(0xFFFFF8E1);
-const _amberMid = Color(0xFFFFE082);
+const _amber = Color(0xFFE0A21B);
+const _amberPale = Color(0xFFFFF4D9);
+const _purple = Color(0xFF8B78D9);
+const _purplePale = Color(0xFFEEEAFB);
+const _orange = Color(0xFFE0875A);
+const _orangePale = Color(0xFFFFEDE3);
+const _ink = Color(0xFF12201E);
+const _soft = Color(0xFF8A9693);
+const _panel = Color(0xFFF7F9F8);
+
+const _minStops = 3;
+const _maxStops = 15;
 
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -72,8 +82,12 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   // ─────────────────────────────────────────────────────────────────────────
   int? _currentCityId;
 
-  final TextEditingController _locationCountController =
-      TextEditingController(text: '8');
+  int _locationCount = 8;
+
+  // "Daha fazla seçenek" ve içindeki satırların açık/kapalı durumu
+  bool _moreOpen = false;
+  bool _mustOpen = false;
+  bool _nameOpen = false;
   final TextEditingController _routeNameController = TextEditingController();
   final TextEditingController _latitudeController = TextEditingController();
   final TextEditingController _longitudeController = TextEditingController();
@@ -84,18 +98,19 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   bool _isButtonDisabled = false;
 
-
   // Haritanın ilk merkezi: seçili rota şehrine göre
   LatLng get _initialCenter => getCoordsFromGlobalCityId(_currentCityId);
 
   List<Marker> get _markers {
     final list = <Marker>[];
-    if (_startMarkerPos != null) {
-      list.add(_buildMarker(_startMarkerPos!, Colors.red, Icons.location_on));
+    // Başlangıç "Konumum" ise mavi nokta zaten orayı gösterir; pin yalnızca
+    // konumdan farklı bir başlangıç seçildiğinde çizilir.
+    if (_startMarkerPos != null && _selectedInputMethod != 2) {
+      list.add(_buildMarker(_startMarkerPos!, _teal, Icons.location_on));
     }
     if (_destinationMarkerPos != null) {
-      list.add(_buildMarker(
-          _destinationMarkerPos!, Colors.blue, Icons.flag_rounded));
+      list.add(
+          _buildMarker(_destinationMarkerPos!, _purple, Icons.flag_rounded));
     }
     return list;
   }
@@ -125,7 +140,6 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   @override
   void dispose() {
     _mapController.dispose();
-    _locationCountController.dispose();
     _routeNameController.dispose();
     _latitudeController.dispose();
     _longitudeController.dispose();
@@ -289,7 +303,10 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       startCoordId = null;
       destinationCoordId = null;
 
-      _locationCountController.text = '8';
+      _locationCount = 8;
+      _moreOpen = false;
+      _mustOpen = false;
+      _nameOpen = false;
       _routeNameController.clear();
     });
   }
@@ -345,7 +362,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
       cityId: _currentCityId ?? 1,
       latitude: double.tryParse(_latitudeController.text) ?? 0.0,
       longitude: double.tryParse(_longitudeController.text) ?? 0.0,
-      locationCount: int.tryParse(_locationCountController.text) ?? 0,
+      locationCount: _locationCount,
       mustIncludeIds: _mustIncludePlaces
           .map((p) => int.tryParse(p['id'].toString()) ?? 0)
           .toList(),
@@ -400,427 +417,651 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
 
   // ─── Build ────────────────────────────────────────────────────────────────
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _bgColor,
-      appBar: CustomAppBar(
-        selectedCityId: _currentCityId,
-        // ─── DEĞİŞİKLİK ────────────────────────────────────────────────────
-        // Callback artık int cityId alıyor.
-        // globalCityId'ye dokunmuyoruz — sadece _currentCityId güncellenir.
-        // ───────────────────────────────────────────────────────────────────
-        onCityChanged: (cityId) {
-          final isSameCity = cityId == globalCityId;
+  /// Haritadan nokta seçiliyor mu (başlangıç ya da varış)? O zaman harita büyür.
+  bool get _pickingOnMap =>
+      _selectedInputMethod == 1 ||
+      (_isDestinationSelectionEnabled && _selectedDestinationInputMethod == 1);
 
-          setState(() {
-            _currentCityId = cityId;
-            // ── ANLIK kilit: async beklenmeden GPS seçeneği hemen kapanır ──
-            _locationMatchesCity = isSameCity;
+  bool get _canCreate =>
+      !_isButtonDisabled &&
+      _latitudeController.text.isNotEmpty &&
+      _longitudeController.text.isNotEmpty;
 
-            if (!isSameCity) {
-              _selectedInputMethod = 1;
-              lastClicked = 1;
-              _latitudeController.clear();
-              _longitudeController.clear();
-              _startMarkerPos = null;
-            } else {
-              _selectedInputMethod = 2;
-              lastClicked = 0;
-              _latitudeController.clear();
-              _longitudeController.clear();
-              _startMarkerPos = null;
-            }
-          });
+  /// Tuşun altındaki özet: "Konumundan · 8 yer · gitmediğin yerler"
+  String get _summary {
+    final parts = <String>[
+      switch (_selectedInputMethod) {
+        2 => 'Konumundan',
+        1 => 'Haritadaki noktadan',
+        _ => 'Seçtiğin adresten',
+      },
+      '$_locationCount yer',
+      if (_mustSeeOnly) 'simge yerler',
+      if (_skipVisited) 'gitmediğin yerler',
+      if (_mustIncludePlaces.isNotEmpty)
+        '${_mustIncludePlaces.length} zorunlu durak',
+      if (_destinationMarkerPos != null ||
+          destinationLatController.text.isNotEmpty)
+        'varış seçili',
+    ];
+    return parts.join(' · ');
+  }
 
-          final target = getCoordsFromGlobalCityId(cityId);
-          _mapController.move(target, 12);
+  void _onCityChanged(int cityId) {
+    final isSameCity = cityId == globalCityId;
 
-          if (isSameCity) {
-            _tryFillGpsCoords();
-          } else {
+    setState(() {
+      _currentCityId = cityId;
+      // ── ANLIK kilit: async beklenmeden GPS seçeneği hemen kapanır ──
+      _locationMatchesCity = isSameCity;
+      _selectedInputMethod = isSameCity ? 2 : 1;
+      lastClicked = isSameCity ? 0 : 1;
+      _latitudeController.clear();
+      _longitudeController.clear();
+      _startMarkerPos = null;
+    });
+
+    final target = getCoordsFromGlobalCityId(cityId);
+    _mapController.move(target, 12);
+
+    if (isSameCity) {
+      _tryFillGpsCoords();
+    } else {
+      setState(() {
+        _startMarkerPos = target;
+        _latitudeController.text = target.latitude.toString();
+        _longitudeController.text = target.longitude.toString();
+      });
+    }
+  }
+
+  void _onStartMethodChanged(int v) {
+    setState(() {
+      _selectedInputMethod = v;
+      if (v == 1) {
+        lastClicked = 1;
+        _startMarkerPos = null;
+        _latitudeController.clear();
+        _longitudeController.clear();
+      } else {
+        lastClicked = 0;
+        if (v == 2) {
+          _startMarkerPos = null;
+          _latitudeController.clear();
+          _longitudeController.clear();
+          _checkGpsMatchesCity();
+        }
+      }
+    });
+  }
+
+  void _onDestinationToggled(bool v) {
+    if (v && _selectedInputMethod == 1 && _latitudeController.text.isEmpty) {
+      _snack('Önce haritadan başlangıç noktasını seçin!');
+      return;
+    }
+    setState(() {
+      _isDestinationSelectionEnabled = v;
+      if (v) {
+        lastClicked = 2;
+      } else {
+        _clearDestination();
+        lastClicked = 0;
+      }
+    });
+  }
+
+  void _onDestinationMethodChanged(int v) {
+    setState(() {
+      _selectedDestinationInputMethod = v;
+      _showEndLocationSelector = (v == 0);
+      if (v == 1) {
+        destinationLatController.clear();
+        destinationLngController.clear();
+        _destinationMarkerPos = null;
+        lastClicked = 2;
+      } else if (v == 2) {
+        determinePosition(context).then((pos) {
+          if (pos != null && mounted) {
             setState(() {
-              _startMarkerPos = target;
-              _latitudeController.text = target.latitude.toString();
-              _longitudeController.text = target.longitude.toString();
+              destinationLatController.text = pos.latitude.toString();
+              destinationLngController.text = pos.longitude.toString();
+              _destinationMarkerPos = LatLng(pos.latitude, pos.longitude);
             });
           }
-          // _checkGpsMatchesCity() kaldırıldı — aşağıya bakın
-        },
-      ),
-      body: Column(
-        children: [
-          // ── Map ────────────────────────────────────────────────────────
-          SizedBox(
-            height: MediaQuery.of(context).size.height * 0.28,
-            child: FlutterMap(
-              mapController: _mapController,
-              options: MapOptions(
-                initialCenter: _initialCenter,
-                initialZoom: 11.5,
-                minZoom: 4,
-                maxZoom: 18,
-                backgroundColor: kMapBackgroundColor,
-                onTap: _handleMapTap,
+        });
+        lastClicked = 2;
+      } else {
+        lastClicked = 0;
+        _clearDestination();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final mapHeight =
+        media.size.height * (_pickingOnMap ? 0.40 : 0.20) + media.padding.top;
+    final keyboardOpen = media.viewInsets.bottom > 0;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        backgroundColor: _cardColor,
+        body: Stack(
+          children: [
+            // ── Harita: arkada, tam genişlikte ─────────────────────────────
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              top: 0,
+              left: 0,
+              right: 0,
+              height: mapHeight + 26,
+              child: FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: _initialCenter,
+                  initialZoom: 11.5,
+                  minZoom: 4,
+                  maxZoom: 18,
+                  backgroundColor: kMapBackgroundColor,
+                  onTap: _handleMapTap,
+                ),
+                children: [
+                  // Üstte saat/şehir seçimi var: kaynak yazısı sağ alta iner.
+                  const RouteMeTileLayer(
+                    attributionAlignment: Alignment.bottomRight,
+                    attributionMargin: EdgeInsets.only(right: 6, bottom: 32),
+                  ),
+                  const CurrentLocationLayer(),
+                  if (_markers.isNotEmpty) MarkerLayer(markers: _markers),
+                ],
               ),
-              children: [
-                const RouteMeTileLayer(),
-                const CurrentLocationLayer(),
-                if (_markers.isNotEmpty) MarkerLayer(markers: _markers),
-              ],
+            ),
+
+            // ── Şehir seçimi: haritanın üstünde ────────────────────────────
+            Positioned(
+              top: media.padding.top + 10,
+              left: 14,
+              right: 14,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: CityPill(
+                  selectedCityId: _currentCityId,
+                  onCityChanged: _onCityChanged,
+                ),
+              ),
+            ),
+
+            // ── Form: haritanın üstüne binen sayfa ─────────────────────────
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 260),
+              curve: Curves.easeOutCubic,
+              top: mapHeight,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: _cardColor,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(26)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.10),
+                      blurRadius: 24,
+                      offset: const Offset(0, -8),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Stack(
+                  children: [
+                    SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                          16, 8, 16, keyboardOpen ? 24 : 118),
+                      child: _buildForm(),
+                    ),
+                    if (!keyboardOpen)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: _buildCreateBar(),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildForm() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Center(
+          child: Container(
+            width: 38,
+            height: 4,
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDDE3E1),
+              borderRadius: BorderRadius.circular(2),
             ),
           ),
+        ),
 
-          // ── Form ───────────────────────────────────────────────────────
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        // ── Başlangıç ────────────────────────────────────────────────────
+        const _Label('NEREDEN BAŞLIYORSUN?'),
+        const SizedBox(height: 8),
+        _InputMethodSelector(
+          value: _selectedInputMethod,
+          disabledIndices: _locationMatchesCity ? const [] : const [2],
+          disabledTooltip: 'GPS konumunuz seçili şehirde değil',
+          onChanged: _onStartMethodChanged,
+        ),
+        if (!_locationMatchesCity && _cityResolvedFromGps) ...[
+          const SizedBox(height: 8),
+          const _Note(
+            icon: Icons.info_outline_rounded,
+            text: 'Konumun seçili şehirde değil. Başlangıcı haritadan ya da '
+                'adres girerek seç.',
+            color: Color(0xFFB8660A),
+            background: Color(0xFFFFF4D9),
+          ),
+        ],
+        if (!_cityResolvedFromGps) ...[
+          const SizedBox(height: 8),
+          const _Note(
+            loading: true,
+            text: 'Konumun bulunuyor...',
+            color: _teal,
+            background: _tealPale,
+          ),
+        ],
+        if (_selectedInputMethod == 1 && _startMarkerPos == null) ...[
+          const SizedBox(height: 8),
+          const _Note(
+            icon: Icons.touch_app_rounded,
+            text: 'Başlangıç için haritada bir noktaya dokun.',
+            color: _teal,
+            background: _tealPale,
+          ),
+        ],
+        if (_latitudeController.text.isNotEmpty &&
+            _longitudeController.text.isNotEmpty &&
+            _startMarkerPos != null &&
+            _selectedInputMethod == 1) ...[
+          const SizedBox(height: 8),
+          _LocationBadge(
+            label: 'Başlangıç konumu seçildi',
+            icon: Icons.location_on_rounded,
+            color: _teal,
+            onClear: _clearStart,
+          ),
+        ],
+        if (_selectedInputMethod == 0) ...[
+          const SizedBox(height: 10),
+          LocationSelectorWidget(
+            label: 'Başlangıç noktası:',
+            multiSelect: false,
+            onSelectionChanged: (places) {
+              if (places.isNotEmpty) {
+                final p = places.first;
+                setState(() {
+                  _latitudeController.text = p['latitude'].toString();
+                  _longitudeController.text = p['longitude'].toString();
+                  startCoordId = int.tryParse(p['id'].toString());
+                });
+              }
+            },
+          ),
+        ],
+
+        const SizedBox(height: 14),
+
+        // ── Kaç yer? ─────────────────────────────────────────────────────
+        _StopCountSlider(
+          value: _locationCount,
+          onChanged: (v) => setState(() => _locationCount = v),
+        ),
+
+        const SizedBox(height: 10),
+
+        // ── Ayarlar ──────────────────────────────────────────────────────
+        Container(
+          decoration: BoxDecoration(
+            color: _panel,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            children: [
+              _ToggleRow(
+                icon: Icons.star_rounded,
+                iconColor: _amber,
+                iconBackground: _amberPale,
+                title: 'Mutlaka görülmeli',
+                subtitle: _mustSeeOnly
+                    ? 'Yalnızca simge yerler; yol uzayabilir'
+                    : 'Yalnızca şehrin simge yerleri',
+                value: _mustSeeOnly,
+                activeColor: _amber,
+                onChanged: (v) => setState(() => _mustSeeOnly = v),
+              ),
+              const Divider(height: 1, thickness: 1, color: Color(0xFFECF0EE)),
+              _ToggleRow(
+                icon: Icons.where_to_vote_rounded,
+                iconColor: _teal,
+                iconBackground: const Color(0xFFE3F6F2),
+                title: 'Gittiğim yerleri kullanma',
+                subtitle: _skipVisited
+                    ? 'Yalnızca henüz gitmediğin yerler'
+                    : 'Daha önce uğradığın yerler de olabilir',
+                value: _skipVisited,
+                onChanged: (v) => setState(() => _skipVisited = v),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 10),
+
+        _buildMoreOptions(),
+      ],
+    );
+  }
+
+  // ── Daha fazla seçenek ──────────────────────────────────────────────────────
+
+  Widget _buildMoreOptions() {
+    final name = _routeNameController.text.trim();
+    final hasDestination = _isDestinationSelectionEnabled;
+    final setCount = (_mustIncludePlaces.isNotEmpty ? 1 : 0) +
+        (hasDestination ? 1 : 0) +
+        (name.isNotEmpty ? 1 : 0);
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE9EEEC)),
+      ),
+      child: Column(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => setState(() => _moreOpen = !_moreOpen),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              child: Row(
                 children: [
-                  // ── START LOCATION ─────────────────────────────────────
-                  _SectionHeader(
-                    label: 'BAŞLANGIÇ',
-                    title: 'Nereden?',
-                    icon: Icons.my_location_rounded,
-                    iconColor: _teal,
-                  ),
-                  const SizedBox(height: 12),
-                  _InputMethodSelector(
-                    value: _selectedInputMethod,
-                    disabledIndices:
-                        _locationMatchesCity ? const [] : const [2],
-                    disabledTooltip: 'GPS konumunuz seçili şehirde değil',
-                    onChanged: (v) {
-                      setState(() {
-                        _selectedInputMethod = v;
-                        if (v == 1) {
-                          lastClicked = 1;
-                          _startMarkerPos = null;
-                          _latitudeController.clear();
-                          _longitudeController.clear();
-                        } else {
-                          lastClicked = 0;
-                          if (v == 2) {
-                            _startMarkerPos = null;
-                            _latitudeController.clear();
-                            _longitudeController.clear();
-                            _checkGpsMatchesCity();
-                          }
-                        }
-                      });
-                    },
-                  ),
-
-                  if (!_locationMatchesCity && _cityResolvedFromGps) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF8E1),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                            color: const Color(0xFFFFE082), width: 1),
-                      ),
-                      child: Row(
-                        children: const [
-                          Icon(Icons.info_outline_rounded,
-                              size: 15, color: Color(0xFFE65100)),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'GPS konumunuz seçili şehirde değil. '
-                              'Haritadan veya adres girerek başlangıç seçin.',
-                              style: TextStyle(
-                                  fontSize: 12, color: Color(0xFFE65100)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Daha fazla seçenek',
+                            style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: _ink)),
+                        if (!_moreOpen) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            setCount > 0
+                                ? '$setCount seçenek ayarlı'
+                                : 'Uğranacak yer · Varış noktası · Rota adı',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: setCount > 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                              color: setCount > 0 ? _teal : _soft,
                             ),
                           ),
                         ],
-                      ),
+                      ],
                     ),
-                  ],
-
-                  if (!_cityResolvedFromGps) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: _tealPale,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: _tealMid, width: 1),
-                      ),
-                      child: Row(
-                        children: const [
-                          SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: _teal),
-                          ),
-                          SizedBox(width: 10),
-                          Text('Konumunuz tespit ediliyor...',
-                              style: TextStyle(fontSize: 12, color: _teal)),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  if (_latitudeController.text.isNotEmpty &&
-                      _longitudeController.text.isNotEmpty &&
-                      _startMarkerPos != null &&
-                      _selectedInputMethod == 1) ...[
-                    const SizedBox(height: 12),
-                    _LocationBadge(
-                      label: 'Başlangıç konumu seçildi',
-                      icon: Icons.location_on_rounded,
-                      color: _teal,
-                      onClear: _clearStart,
-                    ),
-                  ],
-
-                  if (_selectedInputMethod == 0) ...[
-                    const SizedBox(height: 12),
-                    LocationSelectorWidget(
-                      label: 'Select start location:',
-                      multiSelect: false,
-                      onSelectionChanged: (places) {
-                        if (places.isNotEmpty) {
-                          final p = places.first;
-                          setState(() {
-                            _latitudeController.text = p['latitude'].toString();
-                            _longitudeController.text =
-                                p['longitude'].toString();
-                            startCoordId = int.tryParse(p['id'].toString());
-                          });
-                        }
-                      },
-                    ),
-                  ],
-
-                  const SizedBox(height: 24),
-
-                  // ── LOCATION COUNT ─────────────────────────────────────
-                  _SectionHeader(
-                    label: '',
-                    title: 'Kaç yer?',
-                    icon: Icons.place_rounded,
-                    iconColor: const Color(0xFF4A9CC8),
                   ),
-                  const SizedBox(height: 12),
-                  _StyledTextField(
-                    controller: _locationCountController,
-                    hint: 'Ziyaret etmek istediğiniz yer sayısı',
-                    keyboardType: TextInputType.number,
-                    prefixIcon: Icons.format_list_numbered_rounded,
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // ── MUST SEE TOGGLE ────────────────────────────────────
-                  _MustSeeToggleCard(
-                    value: _mustSeeOnly,
-                    onChanged: (v) => setState(() => _mustSeeOnly = v),
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  _SkipVisitedToggleCard(
-                    value: _skipVisited,
-                    onChanged: (v) => setState(() => _skipVisited = v),
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // ── MUST INCLUDE ───────────────────────────────────────
-                  _SectionHeader(
-                    label: 'OPSİYONEL',
-                    title: 'Uğranılacak Yerler',
-                    icon: Icons.push_pin_rounded,
-                    iconColor: const Color(0xFFD4845A),
-                  ),
-                  const SizedBox(height: 12),
-
-                  _MustIncludeTabBar(
-                    selected: _mustIncludeTab,
-                    onChanged: (t) => setState(() => _mustIncludeTab = t),
-                  ),
-                  const SizedBox(height: 12),
-
-                  if (_mustIncludeTab == 0)
-                    LocationSelectorWidget(
-                      label: 'Rotam mutlaka içersin:',
-                      multiSelect: true,
-                      initialSelected: _mustIncludePlaces,
-                      onSelectionChanged: (places) =>
-                          setState(() => _mustIncludePlaces = places),
-                    )
-                  else
-                    WishlistPickerWidget(
-                      initialSelected: _mustIncludePlaces,
-                      onSelectionChanged: (places) =>
-                          setState(() => _mustIncludePlaces = places),
-                    ),
-
-                  const SizedBox(height: 24),
-
-                  // ── DESTINATION ────────────────────────────────────────
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _SectionHeader(
-                          label: 'OPSİYONEL',
-                          title: 'Varış Noktası',
-                          icon: Icons.flag_rounded,
-                          iconColor: const Color(0xFF9B7FD4),
-                        ),
-                      ),
-                      _StyledSwitch(
-                        value: _isDestinationSelectionEnabled,
-                        onChanged: (v) {
-                          if (v &&
-                              _selectedInputMethod == 1 &&
-                              _latitudeController.text.isEmpty) {
-                            _snack('Önce haritadan başlangıç noktasını seçin!');
-                            return;
-                          }
-                          setState(() {
-                            _isDestinationSelectionEnabled = v;
-                            if (v) {
-                              lastClicked = 2;
-                            } else {
-                              _clearDestination();
-                              lastClicked = 0;
-                            }
-                          });
-                        },
-                      ),
-                    ],
-                  ),
-
-                  if (_isDestinationSelectionEnabled) ...[
-                    const SizedBox(height: 12),
-                    _InputMethodSelector(
-                      value: _selectedDestinationInputMethod,
-                      onChanged: (v) {
-                        setState(() {
-                          _selectedDestinationInputMethod = v;
-                          _showEndLocationSelector = (v == 0);
-                          if (v == 1) {
-                            destinationLatController.clear();
-                            destinationLngController.clear();
-                            _destinationMarkerPos = null;
-                            lastClicked = 2;
-                          } else if (v == 2) {
-                            determinePosition(context).then((pos) {
-                              if (pos != null && mounted) {
-                                setState(() {
-                                  destinationLatController.text =
-                                      pos.latitude.toString();
-                                  destinationLngController.text =
-                                      pos.longitude.toString();
-                                  _destinationMarkerPos =
-                                      LatLng(pos.latitude, pos.longitude);
-                                });
-                              }
-                            });
-                            lastClicked = 2;
-                          } else {
-                            lastClicked = 0;
-                            _clearDestination();
-                          }
-                        });
-                      },
-                    ),
-                    if (_selectedDestinationInputMethod != 1 &&
-                        destinationLatController.text.isNotEmpty &&
-                        destinationLngController.text.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      _LocationBadge(
-                        label: 'Varış konumu seçildi',
-                        icon: Icons.flag_rounded,
-                        color: const Color(0xFF9B7FD4),
-                        onClear: _clearDestination,
-                      ),
-                    ],
-                    if (_showEndLocationSelector) ...[
-                      const SizedBox(height: 12),
-                      LocationSelectorWidget(
-                        label: 'Select destination:',
-                        multiSelect: false,
-                        onSelectionChanged: (places) {
-                          if (places.isNotEmpty) {
-                            final p = places.first;
-                            setState(() {
-                              destinationLatController.text =
-                                  p['latitude'].toString();
-                              destinationLngController.text =
-                                  p['longitude'].toString();
-                              destinationCoordId =
-                                  int.tryParse(p['id'].toString());
-                            });
-                          }
-                        },
-                      ),
-                    ],
-                  ],
-
-                  const SizedBox(height: 32),
-
-                  // ── ROTA İSMİ ─────────────────────────────────────────
-                  _SectionHeader(
-                    label: 'OPSİYONEL',
-                    title: 'Rotana bir isim verebilirsin',
-                    icon: Icons.drive_file_rename_outline_rounded,
-                    iconColor: const Color(0xFF7B68EE),
-                  ),
-                  const SizedBox(height: 12),
-                  _StyledTextField(
-                    controller: _routeNameController,
-                    hint: 'Örn: Sahil Turu veya Pazar Gezmesi',
-                    keyboardType: TextInputType.text,
-                    prefixIcon: Icons.edit_rounded,
-                  ),
-
-                  const SizedBox(height: 32),
-
-                  // ── CREATE BUTTON ──────────────────────────────────────
-                  SizedBox(
-                    width: double.infinity,
-                    height: 54,
-                    child: ElevatedButton.icon(
-                      onPressed: _isButtonDisabled ||
-                              _latitudeController.text.isEmpty ||
-                              _longitudeController.text.isEmpty
-                          ? null
-                          : _sendRequestToApi,
-                      icon: _isButtonDisabled
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                  color: Colors.white, strokeWidth: 2.5),
-                            )
-                          : const Icon(Icons.route_rounded, size: 20),
-                      label: Text(
-                        _isButtonDisabled ? 'Oluşturuluyor...' : 'Rota Oluştur',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w700),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _teal,
-                        foregroundColor: Colors.white,
-                        disabledBackgroundColor: _tealMid,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16)),
-                      ),
-                    ),
+                  AnimatedRotation(
+                    turns: _moreOpen ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(Icons.keyboard_arrow_down_rounded,
+                        color: _soft, size: 24),
                   ),
                 ],
               ),
             ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: !_moreOpen
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // ── Uğranacak yerler ─────────────────────────────
+                        _OptionRow(
+                          icon: Icons.push_pin_rounded,
+                          iconColor: _orange,
+                          iconBackground: _orangePale,
+                          title: 'Uğranacak yer ekle',
+                          subtitle: _mustIncludePlaces.isEmpty
+                              ? 'Rotan mutlaka buradan geçsin'
+                              : '${_mustIncludePlaces.length} yer seçili',
+                          highlighted: _mustIncludePlaces.isNotEmpty,
+                          trailing: _ChipButton(
+                            label: _mustOpen ? 'Kapat' : 'Ekle',
+                            onTap: () => setState(() => _mustOpen = !_mustOpen),
+                          ),
+                        ),
+                        if (_mustOpen) ...[
+                          _MustIncludeTabBar(
+                            selected: _mustIncludeTab,
+                            onChanged: (t) =>
+                                setState(() => _mustIncludeTab = t),
+                          ),
+                          const SizedBox(height: 10),
+                          if (_mustIncludeTab == 0)
+                            LocationSelectorWidget(
+                              label: 'Rotam mutlaka içersin:',
+                              multiSelect: true,
+                              initialSelected: _mustIncludePlaces,
+                              onSelectionChanged: (places) =>
+                                  setState(() => _mustIncludePlaces = places),
+                            )
+                          else
+                            WishlistPickerWidget(
+                              initialSelected: _mustIncludePlaces,
+                              onSelectionChanged: (places) =>
+                                  setState(() => _mustIncludePlaces = places),
+                            ),
+                          const SizedBox(height: 10),
+                        ],
+                        const Divider(
+                            height: 1, thickness: 1, color: Color(0xFFF0F3F2)),
+
+                        // ── Varış noktası ────────────────────────────────
+                        _OptionRow(
+                          icon: Icons.flag_rounded,
+                          iconColor: _purple,
+                          iconBackground: _purplePale,
+                          title: 'Varış noktası',
+                          subtitle: 'Rota burada bitsin',
+                          trailing: _StyledSwitch(
+                            value: _isDestinationSelectionEnabled,
+                            activeColor: _purple,
+                            onChanged: _onDestinationToggled,
+                          ),
+                        ),
+                        if (_isDestinationSelectionEnabled) ...[
+                          _InputMethodSelector(
+                            value: _selectedDestinationInputMethod,
+                            onChanged: _onDestinationMethodChanged,
+                          ),
+                          if (_selectedDestinationInputMethod == 1 &&
+                              _destinationMarkerPos == null) ...[
+                            const SizedBox(height: 8),
+                            const _Note(
+                              icon: Icons.touch_app_rounded,
+                              text: 'Varış için haritada bir noktaya dokun.',
+                              color: _purple,
+                              background: _purplePale,
+                            ),
+                          ],
+                          if (destinationLatController.text.isNotEmpty &&
+                              destinationLngController.text.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            _LocationBadge(
+                              label: 'Varış konumu seçildi',
+                              icon: Icons.flag_rounded,
+                              color: _purple,
+                              onClear: _clearDestination,
+                            ),
+                          ],
+                          if (_showEndLocationSelector) ...[
+                            const SizedBox(height: 10),
+                            LocationSelectorWidget(
+                              label: 'Varış noktası:',
+                              multiSelect: false,
+                              onSelectionChanged: (places) {
+                                if (places.isNotEmpty) {
+                                  final p = places.first;
+                                  setState(() {
+                                    destinationLatController.text =
+                                        p['latitude'].toString();
+                                    destinationLngController.text =
+                                        p['longitude'].toString();
+                                    destinationCoordId =
+                                        int.tryParse(p['id'].toString());
+                                  });
+                                }
+                              },
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                        ],
+                        const Divider(
+                            height: 1, thickness: 1, color: Color(0xFFF0F3F2)),
+
+                        // ── Rota adı ─────────────────────────────────────
+                        _OptionRow(
+                          icon: Icons.edit_rounded,
+                          iconColor: _purple,
+                          iconBackground: _purplePale,
+                          title: 'Rota adı',
+                          subtitle: name.isEmpty ? 'Örn. Sahil turu' : name,
+                          highlighted: name.isNotEmpty,
+                          trailing: _ChipButton(
+                            label: _nameOpen ? 'Kapat' : 'Yaz',
+                            onTap: () => setState(() => _nameOpen = !_nameOpen),
+                          ),
+                        ),
+                        if (_nameOpen) ...[
+                          _StyledTextField(
+                            controller: _routeNameController,
+                            hint: 'Örn: Sahil Turu veya Pazar Gezmesi',
+                            keyboardType: TextInputType.text,
+                            prefixIcon: Icons.edit_rounded,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Sabit "Rota Oluştur" çubuğu ─────────────────────────────────────────────
+
+  Widget _buildCreateBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            _cardColor.withOpacity(0),
+            _cardColor,
+            _cardColor,
+          ],
+          stops: const [0, 0.28, 1],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Opacity(
+            opacity: _canCreate || _isButtonDisabled ? 1 : 0.5,
+            child: Container(
+              height: 54,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF34C3AD), Color(0xFF22A08D)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(18),
+                boxShadow: [
+                  BoxShadow(
+                    color: _teal.withOpacity(0.36),
+                    blurRadius: 20,
+                    offset: const Offset(0, 9),
+                  ),
+                ],
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: _canCreate ? _sendRequestToApi : null,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (_isButtonDisabled)
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              color: Colors.white, strokeWidth: 2.5),
+                        )
+                      else
+                        const Icon(Icons.route_rounded,
+                            size: 21, color: Colors.white),
+                      const SizedBox(width: 9),
+                      Text(
+                        _isButtonDisabled ? 'Oluşturuluyor...' : 'Rota Oluştur',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            _summary,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF7A8683)),
           ),
         ],
       ),
@@ -828,82 +1069,262 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   }
 }
 
-// ─── Must See Toggle Card ─────────────────────────────────────────────────────
+// ─── Küçük başlık ─────────────────────────────────────────────────────────────
 
-class _MustSeeToggleCard extends StatelessWidget {
+class _Label extends StatelessWidget {
+  final String text;
+  const _Label(this.text);
+
+  @override
+  Widget build(BuildContext context) => Text(
+        text,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 1.2,
+          color: _soft,
+        ),
+      );
+}
+
+// ─── Bilgi notu ───────────────────────────────────────────────────────────────
+
+class _Note extends StatelessWidget {
+  final IconData? icon;
+  final bool loading;
+  final String text;
+  final Color color;
+  final Color background;
+
+  const _Note({
+    this.icon,
+    this.loading = false,
+    required this.text,
+    required this.color,
+    required this.background,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          if (loading)
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2, color: color),
+            )
+          else
+            Icon(icon, size: 16, color: color),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 12.5, fontWeight: FontWeight.w600, color: color)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Kaç yer? ─────────────────────────────────────────────────────────────────
+
+class _StopCountSlider extends StatelessWidget {
+  final int value;
+  final void Function(int) onChanged;
+
+  const _StopCountSlider({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(bottom: 7),
+              child: _Label('KAÇ YER?'),
+            ),
+            const Spacer(),
+            Text(
+              '$value',
+              style: const TextStyle(
+                fontSize: 32,
+                height: 1,
+                fontWeight: FontWeight.w900,
+                letterSpacing: -1,
+                color: _ink,
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(left: 4, bottom: 4),
+              child: Text('yer',
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF6B7673))),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 8,
+            activeTrackColor: _teal,
+            inactiveTrackColor: const Color(0xFFE7ECEA),
+            activeTickMarkColor: Colors.white.withOpacity(0.55),
+            inactiveTickMarkColor: const Color(0xFFC9D2CF),
+            overlayColor: _teal.withOpacity(0.12),
+            thumbShape: const _RingThumb(),
+            trackShape: const _FullWidthTrack(),
+            overlayShape: const RoundSliderOverlayShape(overlayRadius: 22),
+          ),
+          child: Slider(
+            value: value
+                .toDouble()
+                .clamp(_minStops.toDouble(), _maxStops.toDouble()),
+            min: _minStops.toDouble(),
+            max: _maxStops.toDouble(),
+            divisions: _maxStops - _minStops,
+            onChanged: (v) {
+              final next = v.round();
+              if (next != value) {
+                HapticFeedback.selectionClick();
+                onChanged(next);
+              }
+            },
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('$_minStops · kısa tur',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF9AA5A2))),
+              Text('$_maxStops · uzun tur',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF9AA5A2))),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Çizgi, üstündeki başlık ve altındaki yazılarla aynı hizada başlayıp biter.
+class _FullWidthTrack extends RoundedRectSliderTrackShape {
+  const _FullWidthTrack();
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final height = sliderTheme.trackHeight ?? 8;
+    const inset = 13.0; // düğmenin yarıçapı: uçlarda taşmasın
+    return Rect.fromLTWH(
+      offset.dx + inset,
+      offset.dy + (parentBox.size.height - height) / 2,
+      parentBox.size.width - inset * 2,
+      height,
+    );
+  }
+}
+
+/// Beyaz, yeşil halkalı kaydırıcı düğmesi.
+class _RingThumb extends SliderComponentShape {
+  const _RingThumb();
+
+  static const double _radius = 13;
+
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) =>
+      const Size.fromRadius(_radius);
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final canvas = context.canvas;
+    canvas.drawCircle(
+      center.translate(0, 2),
+      _radius,
+      Paint()
+        ..color = _teal.withOpacity(0.30)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    canvas.drawCircle(center, _radius, Paint()..color = Colors.white);
+    canvas.drawCircle(
+      center,
+      _radius - 1.5,
+      Paint()
+        ..color = _teal
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3,
+    );
+  }
+}
+
+// ─── Ayar satırı (anahtarlı) ──────────────────────────────────────────────────
+
+class _ToggleRow extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBackground;
+  final String title;
+  final String subtitle;
   final bool value;
+  final Color activeColor;
   final void Function(bool) onChanged;
 
-  const _MustSeeToggleCard({required this.value, required this.onChanged});
+  const _ToggleRow({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBackground,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+    this.activeColor = _teal,
+  });
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () => onChanged(!value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: BoxDecoration(
-          color: value ? _amberPale : _cardColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: value ? _amberMid : _border,
-            width: 1.5,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.03),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         child: Row(
           children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color:
-                    value ? _amber.withOpacity(0.15) : const Color(0xFFF0F0F0),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(Icons.star_rounded,
-                  color: value ? _amber : _textMuted, size: 22),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Mutlaka Görülmeli',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: value ? const Color(0xFF7A5800) : _textPrimary,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    value
-                        ? 'Rota şehrin simge yerlerinden oluşacak; yol uzayabilir'
-                        : 'Yalnızca şehrin simge yerlerini gez',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: value ? const Color(0xFF9A6F00) : _textMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
+            _IconTile(icon: icon, color: iconColor, background: iconBackground),
+            const SizedBox(width: 11),
+            Expanded(child: _TitleSubtitle(title: title, subtitle: subtitle)),
+            const SizedBox(width: 10),
             _StyledSwitch(
-              value: value,
-              onChanged: onChanged,
-              activeColor: _amber,
-            ),
+                value: value, onChanged: onChanged, activeColor: activeColor),
           ],
         ),
       ),
@@ -911,75 +1332,129 @@ class _MustSeeToggleCard extends StatelessWidget {
   }
 }
 
-// ─── Skip Visited Toggle Card ─────────────────────────────────────────────────
+// ─── Seçenek satırı ───────────────────────────────────────────────────────────
 
-class _SkipVisitedToggleCard extends StatelessWidget {
-  final bool value;
-  final void Function(bool) onChanged;
+class _OptionRow extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final Color iconBackground;
+  final String title;
+  final String subtitle;
+  final bool highlighted;
+  final Widget trailing;
 
-  const _SkipVisitedToggleCard({required this.value, required this.onChanged});
+  const _OptionRow({
+    required this.icon,
+    required this.iconColor,
+    required this.iconBackground,
+    required this.title,
+    required this.subtitle,
+    required this.trailing,
+    this.highlighted = false,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () => onChanged(!value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          _IconTile(icon: icon, color: iconColor, background: iconBackground),
+          const SizedBox(width: 11),
+          Expanded(
+            child: _TitleSubtitle(
+              title: title,
+              subtitle: subtitle,
+              subtitleColor: highlighted ? _teal : _soft,
+              subtitleBold: highlighted,
+            ),
+          ),
+          const SizedBox(width: 10),
+          trailing,
+        ],
+      ),
+    );
+  }
+}
+
+class _IconTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final Color background;
+
+  const _IconTile(
+      {required this.icon, required this.color, required this.background});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 36,
+        height: 36,
         decoration: BoxDecoration(
-          color: value ? _tealPale : _cardColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: value ? _tealMid : _border, width: 1.5),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.03),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          color: background,
+          borderRadius: BorderRadius.circular(11),
         ),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: value ? _teal.withOpacity(0.15) : const Color(0xFFF0F0F0),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(Icons.where_to_vote_rounded,
-                  color: value ? _teal : _textMuted, size: 22),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Gittiğim yerleri kullanma',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: value ? const Color(0xFF14695C) : _textPrimary,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    value
-                        ? 'Rota yalnızca henüz gitmediğin yerlerden oluşacak'
-                        : 'Rotada daha önce uğradığın yerler de olabilir',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: value ? const Color(0xFF22917F) : _textMuted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            _StyledSwitch(value: value, onChanged: onChanged),
-          ],
+        child: Icon(icon, color: color, size: 19),
+      );
+}
+
+class _TitleSubtitle extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final Color subtitleColor;
+  final bool subtitleBold;
+
+  const _TitleSubtitle({
+    required this.title,
+    required this.subtitle,
+    this.subtitleColor = _soft,
+    this.subtitleBold = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title,
+            style: const TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w800, color: _ink)),
+        const SizedBox(height: 1),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: subtitleBold ? FontWeight.w700 : FontWeight.w400,
+            color: subtitleColor,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ChipButton extends StatelessWidget {
+  final String label;
+  final VoidCallback onTap;
+
+  const _ChipButton({required this.label, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: _tealPale,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          child: Text(label,
+              style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF1E8E7D))),
         ),
       ),
     );
@@ -1060,7 +1535,7 @@ class _MustIncludeTabBar extends StatelessWidget {
                       color: selected == 1 ? _wishlistActive : _textMuted),
                   const SizedBox(width: 6),
                   Text(
-                    "Wishlist'ten Seç",
+                    'Listemden Seç',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight:
@@ -1079,63 +1554,9 @@ class _MustIncludeTabBar extends StatelessWidget {
   }
 }
 
-// ─── Section Header ───────────────────────────────────────────────────────────
-
-class _SectionHeader extends StatelessWidget {
-  final String label;
-  final String title;
-  final IconData icon;
-  final Color iconColor;
-
-  const _SectionHeader({
-    required this.label,
-    required this.title,
-    required this.icon,
-    required this.iconColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: iconColor.withOpacity(0.10),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: iconColor.withOpacity(0.22), width: 1),
-          ),
-          child: Icon(icon, color: iconColor, size: 17),
-        ),
-        const SizedBox(width: 12),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label,
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 2.5,
-                  color: iconColor.withOpacity(0.7),
-                )),
-            Text(title,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: _textPrimary,
-                  letterSpacing: -0.4,
-                  height: 1.1,
-                )),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
 // ─── Input Method Selector ────────────────────────────────────────────────────
 
+/// Tek parça seçici: Adres / Haritadan / Konumum. Seçili olan beyaz ve gölgeli.
 class _InputMethodSelector extends StatelessWidget {
   final int value;
   final void Function(int) onChanged;
@@ -1150,74 +1571,75 @@ class _InputMethodSelector extends StatelessWidget {
   });
 
   static const _labels = [
-    ('Adres Gir', Icons.edit_location_outlined),
-    ('Haritadan Seç', Icons.pin_drop_outlined),
-    ('Konum Kullan', Icons.my_location_rounded),
+    ('Adres', Icons.edit_location_alt_outlined),
+    ('Haritadan', Icons.pin_drop_outlined),
+    ('Konumum', Icons.my_location_rounded),
   ];
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: List.generate(_labels.length, (i) {
-        final selected = i == value;
-        final disabled = disabledIndices.contains(i);
-        final child = Expanded(
-          child: GestureDetector(
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F4F3),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: List.generate(_labels.length, (i) {
+          final selected = i == value;
+          final disabled = disabledIndices.contains(i);
+          final color = disabled
+              ? const Color(0xFFB9C2BF)
+              : selected
+                  ? const Color(0xFF1E8E7D)
+                  : const Color(0xFF6B7673);
+          Widget cell = GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: disabled ? null : () => onChanged(i),
-            child: Container(
-              margin: EdgeInsets.only(right: i < _labels.length - 1 ? 8 : 0),
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: disabled
-                    ? const Color(0xFFF0F0F0)
-                    : selected
-                        ? _tealPale
-                        : _cardColor,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: disabled
-                      ? const Color(0xFFDDDDDD)
-                      : selected
-                          ? _tealMid
-                          : _border,
-                  width: 1,
-                ),
+                color: selected && !disabled ? _cardColor : Colors.transparent,
+                borderRadius: BorderRadius.circular(11),
+                boxShadow: selected && !disabled
+                    ? [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.10),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : const [],
               ),
-              child: Column(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(_labels[i].$2,
-                      size: 18,
-                      color: disabled
-                          ? const Color(0xFFBBBBBB)
-                          : selected
-                              ? _teal
-                              : _textMuted),
-                  const SizedBox(height: 4),
-                  Text(_labels[i].$1,
+                  Icon(disabled ? Icons.lock_outline_rounded : _labels[i].$2,
+                      size: 16, color: color),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      _labels[i].$1,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 10,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w400,
-                        color: disabled
-                            ? const Color(0xFFBBBBBB)
-                            : selected
-                                ? _teal
-                                : _textMuted,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: color,
                       ),
-                      textAlign: TextAlign.center),
-                  if (disabled)
-                    const Icon(Icons.lock_outline_rounded,
-                        size: 9, color: Color(0xFFBBBBBB)),
+                    ),
+                  ),
                 ],
               ),
             ),
-          ),
-        );
-        if (disabled && disabledTooltip.isNotEmpty) {
-          return Tooltip(message: disabledTooltip, child: child);
-        }
-        return child;
-      }),
+          );
+          if (disabled && disabledTooltip.isNotEmpty) {
+            cell = Tooltip(message: disabledTooltip, child: cell);
+          }
+          return Expanded(child: cell);
+        }),
+      ),
     );
   }
 }
@@ -1281,12 +1703,14 @@ class _StyledTextField extends StatelessWidget {
   final String hint;
   final TextInputType keyboardType;
   final IconData prefixIcon;
+  final void Function(String)? onChanged;
 
   const _StyledTextField({
     required this.controller,
     required this.hint,
     required this.keyboardType,
     required this.prefixIcon,
+    this.onChanged,
   });
 
   @override
@@ -1307,6 +1731,7 @@ class _StyledTextField extends StatelessWidget {
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        onChanged: onChanged,
         style: const TextStyle(
             fontSize: 15, color: _textPrimary, fontWeight: FontWeight.w600),
         decoration: InputDecoration(

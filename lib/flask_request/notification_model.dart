@@ -13,6 +13,13 @@ class NotificationModel {
   final int likeCount; // Toplam beğeni sayısı
   final List<NotificationSender> otherLikers; // Diğer beğenenler (max 2)
 
+  /// 'follow' bildiriminde: gönderen kişiyi zaten takip ediyor muyum
+  /// (ya da istek gönderdim mi). Değilse "Sen de takip et" tuşu çıkar.
+  final bool followingBack;
+
+  /// Bildirimin bağlı olduğu paylaşımın fotoğrafı (küçük görsel için).
+  final String activityImage;
+
   NotificationModel({
     required this.id,
     required this.type,
@@ -24,7 +31,33 @@ class NotificationModel {
     required this.sender,
     this.likeCount = 1,
     this.otherLikers = const [],
+    this.followingBack = false,
+    this.activityImage = '',
   });
+
+  NotificationModel copyWith({bool? isRead, bool? followingBack}) {
+    return NotificationModel(
+      id: id,
+      type: type,
+      activityId: activityId,
+      commentId: commentId,
+      text: text,
+      isRead: isRead ?? this.isRead,
+      createdAt: createdAt,
+      sender: sender,
+      likeCount: likeCount,
+      otherLikers: otherLikers,
+      followingBack: followingBack ?? this.followingBack,
+      activityImage: activityImage,
+    );
+  }
+
+  /// Bu türlerde [text] (mekân ya da rota adı) cümlenin içinde geçer;
+  /// altına ayrıca yazılmaz.
+  bool get textInMessage =>
+      type == 'wishlist_add' ||
+      type == 'wish_visited' ||
+      type == 'route_completed';
 
   factory NotificationModel.fromJson(Map<String, dynamic> json) {
     // Other likers listesini parse et
@@ -46,31 +79,49 @@ class NotificationModel {
       sender: NotificationSender.fromJson(json['sender']),
       likeCount: json['like_count'] ?? 1,
       otherLikers: otherLikersList,
+      followingBack: json['following_back'] == true,
+      activityImage: (json['activity_image'] ?? '').toString(),
     );
   }
 
   /// ✅ YENİ: Geliştirilmiş mesaj oluşturma
   String getMessage() {
+    final place = (text ?? '').trim();
     switch (type) {
+      case 'follow':
+        return '${sender.nickName} seni takip etmeye başladı';
+      case 'wishlist_add':
+        return place.isEmpty
+            ? '${sender.nickName}, paylaşımından sonra o yeri listesine ekledi'
+            : '${sender.nickName}, $place paylaşımından sonra orayı listesine ekledi';
+      case 'wish_visited':
+        return place.isEmpty
+            ? '${sender.nickName}, listendeki bir yere gitti'
+            : '${sender.nickName}, listendeki bir yere gitti: $place';
+      case 'route_completed':
+        return place.isEmpty
+            ? '${sender.nickName} bir rotayı tamamladı'
+            : '${sender.nickName} bir rotayı tamamladı: $place';
+
       case 'like':
         if (likeCount == 1) {
-          return '${sender.nickName} postunu beğendi';
+          return '${sender.nickName} paylaşımını beğendi';
         } else if (likeCount == 2 && otherLikers.isNotEmpty) {
-          return '${sender.nickName} ve ${otherLikers[0].nickName} postunu beğendi';
+          return '${sender.nickName} ve ${otherLikers[0].nickName} paylaşımını beğendi';
         } else if (likeCount == 3 && otherLikers.length >= 2) {
-          return '${sender.nickName}, ${otherLikers[0].nickName} ve ${otherLikers[1].nickName} postunu beğendi';
+          return '${sender.nickName}, ${otherLikers[0].nickName} ve ${otherLikers[1].nickName} paylaşımını beğendi';
         } else if (likeCount > 3) {
           final remainingCount = likeCount - 3;
           final names = [sender.nickName];
           if (otherLikers.length >= 2) {
             names.addAll([otherLikers[0].nickName, otherLikers[1].nickName]);
           }
-          return '${names.join(", ")} ve $remainingCount kişi daha postunu beğendi';
+          return '${names.join(", ")} ve $remainingCount kişi daha paylaşımını beğendi';
         }
-        return '${sender.nickName} postunu beğendi';
+        return '${sender.nickName} paylaşımını beğendi';
 
       case 'comment':
-        return '${sender.nickName} postuna yorum yaptı';
+        return '${sender.nickName} paylaşımına yorum yaptı';
       case 'reply':
         return '${sender.nickName} yorumuna yanıt verdi';
       case 'follow_request':

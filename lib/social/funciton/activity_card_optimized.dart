@@ -99,7 +99,8 @@ class _ActivityCardOptimizedState extends State<ActivityCardOptimized> {
     final id = widget.activity.coordId;
     if (id == null || _wishLock) return;
     setState(() => _wishLock = true);
-    final result = await ApiProvider().toggleWishlist(id);
+    final result =
+        await ApiProvider().toggleWishlist(id, activityId: widget.activity.id);
     if (!mounted) return;
     setState(() => _wishLock = false);
     if (result == null) {

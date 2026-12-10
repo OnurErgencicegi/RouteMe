@@ -316,19 +316,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
     if (!mounted) return;
     final idx = _notifications.indexWhere((n) => n.id == notifId);
     if (idx == -1) return;
-    final old = _notifications[idx];
-    _notifications[idx] = NotificationModel(
-      id: old.id,
-      type: old.type,
-      activityId: old.activityId,
-      commentId: old.commentId,
-      text: old.text,
-      isRead: true,
-      createdAt: old.createdAt,
-      sender: old.sender,
-      likeCount: old.likeCount,
-      otherLikers: old.otherLikers,
-    );
+    _notifications[idx] = _notifications[idx].copyWith(isRead: true);
     setState(() {
       _unreadCount = _notifications.where((n) => !n.isRead).length;
     });
@@ -347,6 +335,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
       case 'like':
       case 'comment':
       case 'reply':
+      case 'wishlist_add':
         if (n.activityId != null) {
           Navigator.pop(context);
           Navigator.push(
@@ -358,6 +347,9 @@ class _NotificationPanelState extends State<NotificationPanel> {
         break;
       case 'follow_accepted':
       case 'follow_request':
+      case 'follow':
+      case 'wish_visited':
+      case 'route_completed':
         Navigator.pop(context);
         Navigator.push(
             context,
@@ -389,6 +381,31 @@ class _NotificationPanelState extends State<NotificationPanel> {
     if (mounted) {
       setState(() => _processingIds.remove(n.id));
       _snack('${n.sender.nickName} artık seni takip ediyor 🎉', color: _teal);
+    }
+  }
+
+  /// "Sen de takip et": takip bildirimindeki kişiyi geri takip eder.
+  Future<void> _followBack(NotificationModel n) async {
+    if (_processingIds.contains(n.id)) return;
+    setState(() => _processingIds.add(n.id));
+    final result = await _apiProvider.sendFollowRequest(n.sender.userId);
+    if (!mounted) return;
+    setState(() {
+      _processingIds.remove(n.id);
+      if (result != null) {
+        final idx = _notifications.indexWhere((x) => x.id == n.id);
+        if (idx != -1) {
+          _notifications[idx] =
+              _notifications[idx].copyWith(followingBack: true);
+        }
+      }
+    });
+    if (result == null) {
+      _snack('Takip edilemedi, tekrar dene');
+    } else if (result['status'] == 'pending') {
+      _snack('${n.sender.nickName} için takip isteği gönderildi');
+    } else {
+      _snack('${n.sender.nickName} takip ediliyor', color: _teal);
     }
   }
 
@@ -427,6 +444,14 @@ class _NotificationPanelState extends State<NotificationPanel> {
         return 'Takip İstekleri';
       case 'follow_accepted':
         return 'Kabul Edilen Takipler';
+      case 'follow':
+        return 'Takipler';
+      case 'wishlist_add':
+        return 'Listeye Ekleyenler';
+      case 'wish_visited':
+        return 'Listendeki Yerler';
+      case 'route_completed':
+        return 'Rotalar';
       default:
         return 'Diğer';
     }
@@ -444,6 +469,14 @@ class _NotificationPanelState extends State<NotificationPanel> {
         return Icons.person_add_rounded;
       case 'Kabul Edilen Takipler':
         return Icons.check_circle_rounded;
+      case 'Takipler':
+        return Icons.person_add_rounded;
+      case 'Listeye Ekleyenler':
+        return Icons.bookmark_added_rounded;
+      case 'Listendeki Yerler':
+        return Icons.location_on_rounded;
+      case 'Rotalar':
+        return Icons.route_rounded;
       default:
         return Icons.notifications_rounded;
     }
@@ -460,7 +493,12 @@ class _NotificationPanelState extends State<NotificationPanel> {
       case 'Takip İstekleri':
         return const Color(0xFFD4845A);
       case 'Kabul Edilen Takipler':
+      case 'Takipler':
+      case 'Listeye Ekleyenler':
+      case 'Rotalar':
         return _teal;
+      case 'Listendeki Yerler':
+        return const Color(0xFFD4845A);
       default:
         return _textMuted;
     }
@@ -702,6 +740,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
   Widget _buildNotificationItem(NotificationModel n) {
     final isProcessing = _processingIds.contains(n.id);
     final isFollowRequest = n.type == 'follow_request';
+    final canFollowBack = n.type == 'follow' && !n.followingBack;
     final timeAgo = timeago.format(n.createdAt, locale: 'tr');
 
     return InkWell(
@@ -749,7 +788,7 @@ class _NotificationPanelState extends State<NotificationPanel> {
                       height: 1.35,
                     ),
                   ),
-                  if (n.text != null) ...[
+                  if (n.text != null && !n.textInMessage) ...[
                     const SizedBox(height: 4),
                     Text(n.text!,
                         style: const TextStyle(
@@ -811,6 +850,49 @@ class _NotificationPanelState extends State<NotificationPanel> {
                 ],
               ),
             ),
+            if (n.activityImage.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(left: 10),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(9),
+                  child: Image.network(
+                    n.activityImage,
+                    width: 42,
+                    height: 42,
+                    fit: BoxFit.cover,
+                    cacheWidth: 126,
+                    errorBuilder: (_, __, ___) =>
+                        const SizedBox(width: 42, height: 42),
+                  ),
+                ),
+              ),
+            if (canFollowBack)
+              Padding(
+                padding: const EdgeInsets.only(left: 10),
+                child: Material(
+                  color: _teal,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: isProcessing ? null : () => _followBack(n),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 8),
+                      child: isProcessing
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Text('Sen de takip et',
+                              style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white)),
+                    ),
+                  ),
+                ),
+              ),
             if (!n.isRead && !isFollowRequest)
               Container(
                 width: 8,

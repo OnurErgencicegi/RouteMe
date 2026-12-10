@@ -87,6 +87,27 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
+// ─── City Pill ────────────────────────────────────────────────────────────────
+
+/// Haritanın üstünde duran küçük şehir seçici (rota oluştur sayfası).
+class CityPill extends StatelessWidget {
+  final void Function(int cityId) onCityChanged;
+  final int? selectedCityId;
+
+  const CityPill({
+    super.key,
+    required this.onCityChanged,
+    this.selectedCityId,
+  });
+
+  @override
+  Widget build(BuildContext context) => _CityDropdown(
+        onCityChanged: onCityChanged,
+        selectedCityId: selectedCityId,
+        pill: true,
+      );
+}
+
 // ─── City Dropdown ────────────────────────────────────────────────────────────
 
 class _CityDropdown extends StatefulWidget {
@@ -95,9 +116,13 @@ class _CityDropdown extends StatefulWidget {
   /// Dışarıdan gelir; değişince dropdown güncellenir (GPS auto-detect için).
   final int? selectedCityId;
 
+  /// Beyaz, gölgeli, içeriği kadar geniş görünüm.
+  final bool pill;
+
   const _CityDropdown({
     required this.onCityChanged,
     this.selectedCityId,
+    this.pill = false,
   });
 
   @override
@@ -137,6 +162,51 @@ class _CityDropdownState extends State<_CityDropdown> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.pill) {
+      final name = _selected;
+      return GestureDetector(
+        onTap: () => _openSheet(context),
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: _cardColor,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.16),
+                blurRadius: 14,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.location_city_rounded, color: _teal, size: 17),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  name != null
+                      ? name[0].toUpperCase() + name.substring(1)
+                      : 'Şehir seçin',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: _textPrimary,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.keyboard_arrow_down_rounded,
+                  color: _textMuted, size: 19),
+            ],
+          ),
+        ),
+      );
+    }
     return GestureDetector(
       onTap: () => _openSheet(context),
       child: Container(

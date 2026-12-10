@@ -983,10 +983,15 @@ class ApiProvider {
     }
   }
 
-  Future<bool?> toggleWishlist(int coordId) async {
+  /// [activityId]: mekân bir paylaşımdaki "Ben de gitmek istiyorum" tuşundan
+  /// eklendiyse o paylaşım; sunucu sahibine haber verir.
+  Future<bool?> toggleWishlist(int coordId, {int? activityId}) async {
     final uri = Uri.parse('$baseUrl/wishlist/toggle');
     try {
-      final response = await authorizedPost(uri, body: {'coord_id': coordId});
+      final response = await authorizedPost(uri, body: {
+        'coord_id': coordId,
+        if (activityId != null) 'activity_id': activityId,
+      });
       if (response.statusCode == 200 || response.statusCode == 201) {
         return jsonDecode(response.body)['wishlisted'] as bool;
       }

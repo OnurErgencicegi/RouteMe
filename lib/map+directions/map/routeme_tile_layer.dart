@@ -37,7 +37,15 @@ class _CountingClient extends http.BaseClient {
 }
 
 class RouteMeTileLayer extends StatelessWidget {
-  const RouteMeTileLayer({super.key});
+  const RouteMeTileLayer({
+    super.key,
+    this.attributionAlignment = Alignment.topLeft,
+    this.attributionMargin = const EdgeInsets.only(left: 6, top: 6),
+  });
+
+  /// Kaynak yazısının haritadaki yeri (üstü başka bir şeyle kaplıysa değişir).
+  final Alignment attributionAlignment;
+  final EdgeInsets attributionMargin;
 
   /// MapTiler stili. Kendi stilimiz hazır olunca kimliği buraya yazılır.
   static const String _mapTilerStyle =
@@ -115,7 +123,11 @@ class RouteMeTileLayer extends StatelessWidget {
               'maptiler' => _mapTiler(context),
               _ => _tomTom(context),
             },
-            _Attribution(source: source),
+            _Attribution(
+              source: source,
+              alignment: attributionAlignment,
+              margin: attributionMargin,
+            ),
           ],
         );
       },
@@ -191,15 +203,21 @@ class RouteMeTileLayer extends StatelessWidget {
 /// Harita verisinin kaynağı (sağlayıcı koşulu gereği her zaman görünür).
 class _Attribution extends StatelessWidget {
   final String source;
-  const _Attribution({required this.source});
+  final Alignment alignment;
+  final EdgeInsets margin;
+  const _Attribution({
+    required this.source,
+    required this.alignment,
+    required this.margin,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Align(
-      alignment: Alignment.topLeft,
+      alignment: alignment,
       child: IgnorePointer(
         child: Container(
-          margin: const EdgeInsets.only(left: 6, top: 6),
+          margin: margin,
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
             color: Colors.white.withOpacity(0.75),
@@ -211,6 +229,7 @@ class _Attribution extends StatelessWidget {
               'maptiler' => '© MapTiler\n© OpenStreetMap contributors',
               _ => '© TomTom',
             },
+            textAlign: alignment.x > 0 ? TextAlign.right : TextAlign.left,
             style: const TextStyle(
               fontSize: 9,
               height: 1.2,

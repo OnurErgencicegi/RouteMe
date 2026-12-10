@@ -294,6 +294,13 @@ class _HomeFeedPageState extends State<HomeFeedPage>
 
           // Explore divider
           if (hasDivider && index == dividerSlot) {
+            // Arkadaş paylaşımı yoksa akış doğrudan Keşfet'e düşer; nedeni
+            // ayracın hemen üstünde söylenir.
+            if (_homeActivities.isEmpty && !_homeLoading) {
+              return Column(
+                children: [_buildNoFriendsNote(), _buildExploreDivider()],
+              );
+            }
             return _buildExploreDivider();
           }
 
@@ -322,6 +329,27 @@ class _HomeFeedPageState extends State<HomeFeedPage>
         SuggestedUsersWidget(),
         SizedBox(height: 10),
       ],
+    );
+  }
+
+  Widget _buildNoFriendsNote() {
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(24, 18, 24, 14),
+      child: Column(
+        children: [
+          Text('😔', style: TextStyle(fontSize: 64, height: 1.1)),
+          SizedBox(height: 8),
+          Text(
+            'Gördüğünüz gibi arkadaşlar,\nhiçbir arkadaşım yok',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF12201E),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -378,18 +406,7 @@ class _HomeFeedPageState extends State<HomeFeedPage>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.dynamic_feed_rounded,
-              size: 52, color: Colors.grey.shade300),
-          const SizedBox(height: 16),
-          Text(
-            'Henüz paylaşım yok',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: Colors.grey.shade500,
-            ),
-          ),
-          const SizedBox(height: 8),
+          _buildNoFriendsNote(),
           Text(
             'Birini takip etmeye başla veya\nbir yer keşfet.',
             textAlign: TextAlign.center,
