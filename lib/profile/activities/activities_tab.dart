@@ -15,6 +15,7 @@ import 'package:routeappyeni/map+directions/map/importance_scorer.dart';
 import 'package:routeappyeni/map+directions/slider.dart';
 import 'package:routeappyeni/social/funciton/activity_model.dart';
 import 'package:routeappyeni/profile/activities/visited_journal.dart';
+import 'package:routeappyeni/profile/activities/wishlist_dreams.dart';
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
@@ -738,7 +739,9 @@ class _ActivitiesTabState extends State<ActivitiesTab>
         _selectedWishlistItem = null;
       });
     }
-    _scrollOuterToZero();
+    // Gezilenler paneli açıkken kapak yukarıda kalmalı (ör. panelin içinde
+    // sekme değiştirince); onu panel kapanınca _onPanelClosed indirir.
+    if (!_outerRaised) _scrollOuterToZero();
   }
 
   // ── Data helpers ──────────────────────────────────────────────────────────
@@ -866,7 +869,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
               onOpen: _openPanel,
               isOwnProfile: widget.isOwnProfile,
               visitedCount: widget.activities.length,
-              wishlistCount: _wishlistLoaded ? _wishlistItems.length : null,
+              wishlistCount: _wishlistLoaded ? _openWishlistCount : null,
             ),
           ],
         ),
@@ -944,7 +947,7 @@ class _ActivitiesTabState extends State<ActivitiesTab>
                 builder: (_, __) {
                   final count = _tabController.index == 0
                       ? widget.activities.length
-                      : _wishlistItems.length;
+                      : _openWishlistCount;
                   final isWishlistTab = _tabController.index == 1;
                   return Container(
                     padding:
@@ -1198,32 +1201,38 @@ class _ActivitiesTabState extends State<ActivitiesTab>
     }
     if (!_wishlistLoaded) return const SizedBox.shrink();
 
-    return ListView.builder(
+    return WishlistDreams(
       controller: _panelListScrollController,
-      physics: const ClampingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-      itemCount: _wishlistItems.length,
-      itemBuilder: (_, index) {
-        final item = _wishlistItems[index];
-        return _WishlistRow(
-          item: item,
-          formatDate: _formatDate,
-          onTap: () {
-            _panelController.close();
-            if (item.hasCoords) {
-              _mapController.move(LatLng(item.latitude!, item.longitude!), 16);
-            }
-            setState(() {
-              _selectedWishlistItem = item;
-              _selectedActivity = null;
-              _isSliderOpen = true;
-            });
-            _scrollOuterToMax();
-            _showSliderOverlay();
-          },
-        );
+      items: _wishlistItems,
+      visitedCoordIds: _visitedCoordIds,
+      cityNameOf: (id) => _cityIdToNameMap[id ?? 0] ?? '',
+      isOwnProfile: widget.isOwnProfile,
+      onTap: (item) {
+        _panelController.close();
+        if (item.hasCoords) {
+          _mapController.move(LatLng(item.latitude!, item.longitude!), 16);
+        }
+        setState(() {
+          _selectedWishlistItem = item;
+          _selectedActivity = null;
+          _isSliderOpen = true;
+        });
+        _scrollOuterToMax();
+        _showSliderOverlay();
       },
     );
+  }
+
+  /// Uğranan yerlerin coord id'leri: "Burada olsam" listesinden düşenler.
+  Set<int> get _visitedCoordIds => {
+        for (final a in widget.activities)
+          if (a.coordId != null && !_deletedIds.contains(a.id)) a.coordId!,
+      };
+
+  /// Henüz uğranmamış "Burada olsam" yerlerinin sayısı.
+  int get _openWishlistCount {
+    final v = _visitedCoordIds;
+    return _wishlistItems.where((w) => !v.contains(w.coordId)).length;
   }
 }
 

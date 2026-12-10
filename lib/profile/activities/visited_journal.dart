@@ -88,7 +88,6 @@ class _VisitedJournalState extends State<VisitedJournal> {
   List<_Day> _days = [];
   List<MapEntry<int, int>> _cityCounts = []; // cityId → mekân sayısı
   int _placeCount = 0;
-  int _dayCount = 0;
 
   @override
   void initState() {
@@ -170,7 +169,6 @@ class _VisitedJournalState extends State<VisitedJournal> {
     _days = days.values.toList();
     _cityCounts = cities;
     _placeCount = allPlaces.length;
-    _dayCount = allDates.length;
     if (_cityFilter != null && !perCity.containsKey(_cityFilter)) {
       _cityFilter = null;
     }
@@ -279,8 +277,7 @@ class _VisitedJournalState extends State<VisitedJournal> {
       child: Row(
         children: [
           cell('$_placeCount', 'mekân'),
-          cell('${_cityCounts.length}', 'şehir'),
-          cell('$_dayCount', 'gün yolda', divider: false),
+          cell('${_cityCounts.length}', 'şehir', divider: false),
         ],
       ),
     );
