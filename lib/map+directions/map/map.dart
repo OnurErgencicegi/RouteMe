@@ -162,6 +162,9 @@ class _MapScreenState extends State<MapScreen>
   PageController? _placePager;
   int _placeIndex = 0;
 
+  /// Kaydırma başlamadan önce durulan sayfa (kolay kaydırma eşiği için).
+  int _settledPlace = 0;
+
   /// Kaydırma ipucu uygulama açıkken yalnızca bir kez gösterilir.
   static bool _swipeHintShown = false;
 
@@ -811,6 +814,7 @@ class _MapScreenState extends State<MapScreen>
       final at = list.indexWhere((c) => '${c['id']}' == '${data['id']}');
       if (at >= 0) {
         _placeIndex = at;
+        _settledPlace = at;
         _placePager = PageController(initialPage: at);
       }
     }
@@ -1417,15 +1421,28 @@ class _MapScreenState extends State<MapScreen>
               // Kapak fotoğrafı koyu: saat ve simgeler açık renk olsun.
               child: AnnotatedRegion<SystemUiOverlayStyle>(
                 value: SystemUiOverlayStyle.light,
-                child: PageView.builder(
-                  controller: _placePager,
-                  itemCount: widget.singleCoordList!.length,
-                  onPageChanged: _onPlacePageChanged,
-                  itemBuilder: (_, i) => Stack(
-                    children: [
-                      _buildPlaceSlider(widget.singleCoordList![i],
-                          isSingleMode: true, index: i),
-                    ],
+                child: NotificationListener<ScrollEndNotification>(
+                  onNotification: (n) {
+                    if (n.depth == 0 && n.metrics is PageMetrics) {
+                      _settledPlace =
+                          (n.metrics as PageMetrics).page?.round() ??
+                              _settledPlace;
+                    }
+                    return false;
+                  },
+                  child: PageView.builder(
+                    controller: _placePager,
+                    // Yapışmayı kendi kuralımız yapar (varsayılan kural yarı yol ister).
+                    pageSnapping: false,
+                    physics: _EasyPagePhysics(() => _settledPlace),
+                    itemCount: widget.singleCoordList!.length,
+                    onPageChanged: _onPlacePageChanged,
+                    itemBuilder: (_, i) => Stack(
+                      children: [
+                        _buildPlaceSlider(widget.singleCoordList![i],
+                            isSingleMode: true, index: i),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1446,6 +1463,54 @@ class _MapScreenState extends State<MapScreen>
         if (_isRouteLoading) const _RouteLoadingOverlay(),
       ]),
     );
+  }
+}
+
+// ── Kolay sayfa kaydırma ──────────────────────────────────────────────────────
+
+/// Sayfanın yedide biri kadar çekmek ya da hafifçe fırlatmak yeter (varsayılan
+/// davranış yarısına kadar çekmeyi ister).
+class _EasyPagePhysics extends PageScrollPhysics {
+  const _EasyPagePhysics(this.settledPage, {super.parent});
+
+  final int Function() settledPage;
+
+  static const double _threshold = 0.14;
+
+  @override
+  _EasyPagePhysics applyTo(ScrollPhysics? ancestor) =>
+      _EasyPagePhysics(settledPage, parent: buildParent(ancestor));
+
+  @override
+  double? get dragStartDistanceMotionThreshold => 3.5;
+
+  @override
+  Simulation? createBallisticSimulation(
+      ScrollMetrics position, double velocity) {
+    if ((velocity <= 0.0 && position.pixels <= position.minScrollExtent) ||
+        (velocity >= 0.0 && position.pixels >= position.maxScrollExtent)) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    final width = position.viewportDimension;
+    if (width <= 0) return super.createBallisticSimulation(position, velocity);
+    final from = settledPage();
+    final delta = position.pixels / width - from;
+    final tolerance = toleranceFor(position);
+    int target = from;
+    if (velocity > tolerance.velocity || delta > _threshold) {
+      target = from + 1;
+    } else if (velocity < -tolerance.velocity || delta < -_threshold) {
+      target = from - 1;
+    }
+    // Hız ve çekiş ters yöndeyse (geri bırakma) eski sayfada kal.
+    if (delta > 0 && velocity < -tolerance.velocity) target = from;
+    if (delta < 0 && velocity > tolerance.velocity) target = from;
+    final pixels = (target * width)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if ((pixels - position.pixels).abs() < tolerance.distance) return null;
+    return ScrollSpringSimulation(spring, position.pixels, pixels, velocity,
+        tolerance: tolerance);
   }
 }
 

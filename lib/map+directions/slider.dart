@@ -2155,6 +2155,10 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
       height: height,
       child: PageView.builder(
         controller: _cardPageCtrl,
+        // Tek kart varken kaydıracak bir şey yok: hareketi tutmasın, mekânlar
+        // arası kaydırmaya geçsin.
+        physics:
+            cards.length < 2 ? const NeverScrollableScrollPhysics() : null,
         itemCount: cards.length,
         onPageChanged: (i) => setState(() => _cardIndex = i),
         itemBuilder: (_, i) => _ActionCard(
