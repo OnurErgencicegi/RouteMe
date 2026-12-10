@@ -53,7 +53,7 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   // FIX: _store artık instance field — birden fazla MapScreen aynı anda
   // açıksa biri diğerinin store'unu etkileyemez.
   final _store = MapStateStore();
@@ -196,6 +196,7 @@ class _MapScreenState extends State<MapScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _barFadeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
@@ -207,7 +208,14 @@ class _MapScreenState extends State<MapScreen>
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Uygulama öne gelince yakındaki mekân hemen denetlenir.
+    if (state == AppLifecycleState.resumed) _rangeListener?.checkNow();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _mapReady = false;
     _mapController.dispose();
     _rangeListener?.stop();
@@ -753,6 +761,8 @@ class _MapScreenState extends State<MapScreen>
       },
     );
     _rangeListener!.start();
+    // Sekmeye girildiğinde de ilk konum beklenmeden bir kez denetlenir.
+    _rangeListener!.checkNow();
   }
 
   // ── Single coord modu ───────────────────────────────────────────────────────

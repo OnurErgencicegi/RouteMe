@@ -47,7 +47,27 @@ class CoordRangeListener {
       ),
     );
 
-    _positionSubscription = positionStream.listen((position) async {
+    _positionSubscription = positionStream.listen(_onPosition);
+  }
+
+  /// Konumu bir kez taze okuyup hemen denetler. Akış ancak 10 m hareket
+  /// edince yeni konum verir; mekâna telefon cebindeyken varıp uygulamayı
+  /// orada açan kişi bu yüzden kaçırılmasın diye uygulama öne gelince çağrılır.
+  Future<void> checkNow() async {
+    if (_positionSubscription == null) return;
+    try {
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+      ).timeout(const Duration(seconds: 10));
+      if (_positionSubscription == null) return;
+      await _onPosition(pos, force: true);
+    } catch (e) {
+      debugPrint("⚠️ checkNow konum alınamadı: $e");
+    }
+  }
+
+  Future<void> _onPosition(Position position, {bool force = false}) async {
+    {
       // Sahte konum uygulamasından gelen konumla "buradaydım" yazılmaz.
       // Android bunu kendisi bildirir (iOS'ta hep false). Kararlı birini
       // durdurmaz; evinden ziyaret işaretlemeyi kolay olmaktan çıkarır.
@@ -57,7 +77,9 @@ class CoordRangeListener {
         return;
       }
       final now = DateTime.now();
-      if (now.difference(_lastTriggerTime) < throttleDuration) return;
+      if (!force && now.difference(_lastTriggerTime) < throttleDuration) {
+        return;
+      }
       _lastTriggerTime = now;
 
       final stillInside = <int>{};
@@ -117,7 +139,7 @@ class CoordRangeListener {
       activeMarkers
         ..clear()
         ..addAll(stillInside);
-    });
+    }
   }
 
   static Future<bool> isNear({
