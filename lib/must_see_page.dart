@@ -19,7 +19,10 @@ class MustSeePage extends StatefulWidget {
   final Map<String, List<Map<String, dynamic>>> byDistrict;
 
   /// Bir yere dokununca: haritada o yeri açar.
-  final void Function(Map<String, dynamic>) onOpenPlace;
+  /// Dokunulan yer ve içinde bulunduğu ilçe listesi.
+  final void Function(
+          Map<String, dynamic> place, List<Map<String, dynamic>> among)
+      onOpenPlace;
 
   /// Liste görseli için küçültülmüş adres üretir.
   final String Function(String url) thumb;
@@ -137,7 +140,7 @@ class _MustSeePageState extends State<MustSeePage> {
                     itemBuilder: (_, j) => _PlaceCard(
                       place: places[j],
                       thumb: widget.thumb,
-                      onTap: () => widget.onOpenPlace(places[j]),
+                      onTap: () => widget.onOpenPlace(places[j], places),
                     ),
                   ),
                 ),

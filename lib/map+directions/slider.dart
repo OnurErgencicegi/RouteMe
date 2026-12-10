@@ -62,6 +62,14 @@ class SliderWidget extends StatefulWidget {
   final double? latitude;
   final double? longitude;
 
+  /// Bir listenin içinden açıldıysa: "2 / 10" göstergesi ve komşu yerler.
+  final String? pageLabel;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
+
+  /// Sıradaki yer ({'name', 'imageUrl'}); null ise alttaki kart çıkmaz.
+  final Map<String, dynamic>? nextPlace;
+
   const SliderWidget({
     Key? key,
     required this.isOpen,
@@ -76,6 +84,10 @@ class SliderWidget extends StatefulWidget {
     this.isInRange,
     this.latitude,
     this.longitude,
+    this.pageLabel,
+    this.onPrev,
+    this.onNext,
+    this.nextPlace,
   }) : super(key: key);
 
   @override
@@ -444,15 +456,31 @@ class _SliderWidgetState extends State<SliderWidget> {
             child: ClipRect(
               // Paylaşım varsa her şey birlikte kayar ve kapak ince bir
               // başlığa döner; yoksa (yükleniyor / hata / boş) kapak sabittir.
-              child: _activities.isEmpty
-                  ? Column(
-                      children: [
-                        _buildHeader(sh),
-                        wiki,
-                        _buildBody(),
-                      ],
-                    )
-                  : _buildScrollingBody(sh, wiki),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: _activities.isEmpty
+                        ? Column(
+                            children: [
+                              _buildHeader(sh),
+                              wiki,
+                              _buildBody(),
+                            ],
+                          )
+                        : _buildScrollingBody(sh, wiki),
+                  ),
+                  if (widget.nextPlace != null)
+                    Positioned(
+                      left: 14,
+                      right: 14,
+                      bottom: 12 + MediaQuery.paddingOf(context).bottom,
+                      child: _NextPlaceCard(
+                        place: widget.nextPlace!,
+                        onTap: widget.onNext,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -525,7 +553,10 @@ class _SliderWidgetState extends State<SliderWidget> {
                 ),
               SliverToBoxAdapter(
                 child:
-                    SizedBox(height: 12 + MediaQuery.paddingOf(context).bottom),
+                    SizedBox(
+                        height: 12 +
+                            MediaQuery.paddingOf(context).bottom +
+                            (widget.nextPlace != null ? 84 : 0)),
               ),
             ],
           ),
@@ -680,6 +711,12 @@ class _SliderWidgetState extends State<SliderWidget> {
                             color: Colors.white, size: 20),
                       ),
                     ),
+                    if (widget.pageLabel != null)
+                      _PagerChip(
+                        label: widget.pageLabel!,
+                        onPrev: widget.onPrev,
+                        onNext: widget.onNext,
+                      ),
                     _buildTopRightControls(),
                   ],
                 ),
@@ -999,6 +1036,7 @@ class _SliderWidgetState extends State<SliderWidget> {
 
   Widget _buildEmptyState() {
     return _EmptyActivationState(
+      bottomInset: widget.nextPlace != null ? 96 : 0,
       coordId: widget.coordId,
       coordTitle: widget.title,
       onShareActivity: widget.onShareActivity,
@@ -1031,6 +1069,176 @@ class _SliderWidgetState extends State<SliderWidget> {
 // ─────────────────────────────────────────────────────────────────────────────
 // _InlineMenuButton
 // ─────────────────────────────────────────────────────────────────────────────
+
+// ─── Yerler arası geçiş ───────────────────────────────────────────────────────
+
+/// Fotoğrafın üstündeki "‹ 2 / 10 ›" göstergesi; oklar dokunulabilir.
+class _PagerChip extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
+
+  const _PagerChip({required this.label, this.onPrev, this.onNext});
+
+  Widget _arrow(IconData icon, VoidCallback? onTap) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 9),
+          child: Icon(icon,
+              size: 20,
+              color: Colors.white.withOpacity(onTap == null ? 0.30 : 0.95)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.38),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withOpacity(0.30)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _arrow(Icons.chevron_left_rounded, onPrev),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.3,
+            ),
+          ),
+          _arrow(Icons.chevron_right_rounded, onNext),
+        ],
+      ),
+    );
+  }
+}
+
+/// Sayfanın altında duran "Sıradaki yer" kartı. Ok hafifçe sağa-sola oynar:
+/// sayfanın yana kaydırılabildiğini sezdirir.
+class _NextPlaceCard extends StatefulWidget {
+  final Map<String, dynamic> place;
+  final VoidCallback? onTap;
+
+  const _NextPlaceCard({required this.place, this.onTap});
+
+  @override
+  State<_NextPlaceCard> createState() => _NextPlaceCardState();
+}
+
+class _NextPlaceCardState extends State<_NextPlaceCard>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = (widget.place['name'] ?? '').toString();
+    final image = (widget.place['imageUrl'] ?? '').toString();
+    return Material(
+      color: Colors.white,
+      elevation: 10,
+      shadowColor: Colors.black.withOpacity(0.35),
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(9, 9, 12, 9),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: image.isEmpty
+                      ? const ColoredBox(
+                          color: Color(0xFFEAF7F5),
+                          child: Icon(Icons.place_rounded, color: _teal),
+                        )
+                      : CachedNetworkImage(
+                          imageUrl: image,
+                          fit: BoxFit.cover,
+                          memCacheWidth: 200,
+                          placeholder: (_, __) =>
+                              const ColoredBox(color: Color(0xFFEAF7F5)),
+                          errorWidget: (_, __, ___) => const ColoredBox(
+                            color: Color(0xFFEAF7F5),
+                            child: Icon(Icons.place_rounded, color: _teal),
+                          ),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'SIRADAKİ YER · KAYDIR',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                        color: Color(0xFF8A9693),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: _textPrimary,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 38,
+                height: 38,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFEAF7F5),
+                  shape: BoxShape.circle,
+                ),
+                child: AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (_, child) => Transform.translate(
+                    offset: Offset(
+                        -3 + 6 * Curves.easeInOut.transform(_ctrl.value), 0),
+                    child: child,
+                  ),
+                  child: const Icon(Icons.arrow_forward_rounded,
+                      color: Color(0xFF1E8E7D), size: 20),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _InlineMenuButton extends StatefulWidget {
   final int coordId;
@@ -1618,7 +1826,11 @@ class _EmptyActivationState extends StatefulWidget {
   final Map<String, dynamic>? coordInfo;
   final bool loadingCoordInfo;
 
+  /// Altta yüzen "Sıradaki yer" kartının kapladığı pay.
+  final double bottomInset;
+
   const _EmptyActivationState({
+    this.bottomInset = 0,
     required this.coordId,
     required this.coordTitle,
     required this.onShareActivity,
@@ -1708,6 +1920,7 @@ class _EmptyActivationStateState extends State<_EmptyActivationState>
       color: _teal,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.only(bottom: widget.bottomInset),
         child: _hasInfo ? _buildWithInfoLayout() : _buildNoInfoLayout(),
       ),
     );

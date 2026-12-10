@@ -717,19 +717,28 @@ class _MainPageContentState extends State<_MainPageContent> {
     );
   }
 
-  void _openCoordOnMap(Map<String, dynamic> coord) {
+  /// [among]: yerin içinden seçildiği liste. Verilirse açılan sayfada yana
+  /// kaydırarak listedeki diğer yerlere geçilir.
+  void _openCoordOnMap(Map<String, dynamic> coord,
+      {List<Map<String, dynamic>>? among}) {
+    Map<String, dynamic> pack(Map<String, dynamic> c) => {
+          'id': c['id'],
+          'latitude': (c['latitude'] as num).toDouble(),
+          'longitude': (c['longitude'] as num).toDouble(),
+          'type_id': c['type_id'] ?? 1,
+          'imageUrl': _thumbUrl((c['imageUrl'] ?? '').toString()),
+          'name': c['name'] ?? '',
+        };
+    final list = among
+        ?.where((c) => c['latitude'] is num && c['longitude'] is num)
+        .map(pack)
+        .toList();
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => MapScreen(
-          singleCoordData: {
-            'id': coord['id'],
-            'latitude': (coord['latitude'] as num).toDouble(),
-            'longitude': (coord['longitude'] as num).toDouble(),
-            'type_id': coord['type_id'] ?? 1,
-            'imageUrl': coord['imageUrl'] ?? '',
-            'name': coord['name'] ?? '',
-          },
+          singleCoordData: pack(coord),
+          singleCoordList: (list != null && list.length > 1) ? list : null,
         ),
       ),
     );
@@ -753,7 +762,7 @@ class _MainPageContentState extends State<_MainPageContent> {
           cityId: cityId,
           cityName: _scopeTitle,
           byDistrict: _districtMustSee,
-          onOpenPlace: _openCoordOnMap,
+          onOpenPlace: (p, among) => _openCoordOnMap(p, among: among),
           thumb: _thumbUrl,
         ),
       ),
@@ -812,7 +821,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                     _MustSeeRow(
                       coords: _mustSee,
                       visitCounts: _visitCounts,
-                      onTap: _openCoordOnMap,
+                      onTap: (c) => _openCoordOnMap(c, among: _mustSee),
                       r: r,
                     ),
                   ],
@@ -854,7 +863,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                     SizedBox(height: r.isTablet ? 18 : 14),
                     _HorizontalCoordsRow(
                       coords: _topCoords,
-                      onTap: _openCoordOnMap,
+                      onTap: (c) => _openCoordOnMap(c, among: _topCoords),
                       r: r,
                     ),
                   ],
@@ -868,7 +877,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                     SizedBox(height: r.isTablet ? 18 : 14),
                     _HorizontalCoordsRow(
                       coords: _topCoordsRecent,
-                      onTap: _openCoordOnMap,
+                      onTap: (c) => _openCoordOnMap(c, among: _topCoordsRecent),
                       accentColor: const Color(0xFFFF6B35),
                       r: r,
                     ),

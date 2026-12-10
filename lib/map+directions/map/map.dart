@@ -41,12 +41,21 @@ const _tealLight = Color(0xFFEAF7F5);
 // FIX: _store global'den kaldırıldı — artık _MapScreenState içinde instance field
 
 class MapScreen extends StatefulWidget {
-  const MapScreen({Key? key, this.routeId, this.coordId, this.singleCoordData})
-      : super(key: key);
+  const MapScreen({
+    Key? key,
+    this.routeId,
+    this.coordId,
+    this.singleCoordData,
+    this.singleCoordList,
+  }) : super(key: key);
 
   final int? routeId;
   final int? coordId;
   final Map<String, dynamic>? singleCoordData;
+
+  /// [singleCoordData]'nın içinden seçildiği liste. Verilirse mekân sayfası
+  /// yana kaydırılarak listedeki diğer yerlere geçilir.
+  final List<Map<String, dynamic>>? singleCoordList;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -149,6 +158,13 @@ class _MapScreenState extends State<MapScreen>
   bool _isSliderVisible = false;
   Map<String, dynamic>? _selectedLocation;
 
+  // ── Yerler arası geçiş (tek mekân modu, liste verildiyse) ──────────────────
+  PageController? _placePager;
+  int _placeIndex = 0;
+
+  /// Kaydırma ipucu uygulama açıkken yalnızca bir kez gösterilir.
+  static bool _swipeHintShown = false;
+
   final Map<int, List<Map<String, dynamic>>> _cityCoordsCache = {};
 
   bool get _isRouteLoading => _isLoading && widget.routeId != null;
@@ -218,6 +234,7 @@ class _MapScreenState extends State<MapScreen>
     WidgetsBinding.instance.removeObserver(this);
     _mapReady = false;
     _mapController.dispose();
+    _placePager?.dispose();
     _rangeListener?.stop();
     _barFadeController.dispose();
     // FIX: dispose'da setState benzeri atamalar kaldırıldı — widget tree yok
@@ -789,16 +806,99 @@ class _MapScreenState extends State<MapScreen>
     );
 
     if (!mounted) return;
+    final list = widget.singleCoordList;
+    if (list != null && list.length > 1 && _placePager == null) {
+      final at = list.indexWhere((c) => '${c['id']}' == '${data['id']}');
+      if (at >= 0) {
+        _placeIndex = at;
+        _placePager = PageController(initialPage: at);
+      }
+    }
     setState(() {
       _markers = [marker];
       _wishlistMarkers = [];
       _isLoading = false;
-      _selectedLocation = data;
+      _selectedLocation = _placePager != null ? list![_placeIndex] : data;
       _isSliderVisible = true;
     });
+    _nudgeSwipeHint();
     Future.delayed(const Duration(milliseconds: 400),
         () => _mapController.move(LatLng(lat, lng), 15));
     _loadWishlistIds();
+  }
+
+  /// İlk açılışta sayfayı azıcık yana çekip bırakır: sıradaki yerin kenarı
+  /// görünür, kaydırılabildiği anlaşılır.
+  Future<void> _nudgeSwipeHint() async {
+    final pager = _placePager;
+    final list = widget.singleCoordList;
+    if (pager == null || list == null || _swipeHintShown) return;
+    if (_placeIndex >= list.length - 1) return;
+    _swipeHintShown = true;
+    await Future.delayed(const Duration(milliseconds: 1100));
+    if (!mounted || !pager.hasClients || pager.page != _placeIndex) return;
+    final base = pager.offset;
+    await pager.animateTo(base + 84,
+        duration: const Duration(milliseconds: 420), curve: Curves.easeOutCubic);
+    await Future.delayed(const Duration(milliseconds: 380));
+    if (!mounted || !pager.hasClients) return;
+    await pager.animateTo(base,
+        duration: const Duration(milliseconds: 480), curve: Curves.easeInOutCubic);
+  }
+
+  void _goToPlace(int index) {
+    final pager = _placePager;
+    if (pager == null || !pager.hasClients) return;
+    pager.animateToPage(index,
+        duration: const Duration(milliseconds: 340), curve: Curves.easeOutCubic);
+  }
+
+  void _onPlacePageChanged(int index) {
+    final loc = widget.singleCoordList![index];
+    setState(() {
+      _placeIndex = index;
+      _selectedLocation = loc;
+    });
+    final lat = (loc['latitude'] as num?)?.toDouble();
+    final lng = (loc['longitude'] as num?)?.toDouble();
+    if (lat != null && lng != null && _mapReady) {
+      _mapController.move(LatLng(lat, lng), 15);
+    }
+  }
+
+  /// Mekân sayfası. [index] verilirse listenin o sırasındaki yer içindir.
+  Widget _buildPlaceSlider(Map<String, dynamic> loc,
+      {required bool isSingleMode, int? index}) {
+    final list = widget.singleCoordList;
+    final id = _parseCoordId(loc);
+    final hasNext = index != null && index < list!.length - 1;
+    return SliderWidget(
+      key: index != null ? ValueKey('place-$id') : null,
+      isOpen: _isSliderVisible,
+      coordId: id,
+      title: loc['name'] ?? "Bilinmeyen Konum",
+      imageUrl: loc['imageUrl'] ?? '',
+      initialIsWishlisted: _wishlistCoordIds.contains(id),
+      createdBy: loc['created_by'] as String?,
+      cityId: (loc['city_id'] as int?) ?? _activeCityId,
+      isInRange: () => _rangeListener?.activeMarkers.contains(id) ?? false,
+      latitude: (loc['latitude'] as num?)?.toDouble(),
+      longitude: (loc['longitude'] as num?)?.toDouble(),
+      pageLabel: index != null ? '${index + 1} / ${list!.length}' : null,
+      onPrev: index != null && index > 0 ? () => _goToPlace(index - 1) : null,
+      onNext: hasNext ? () => _goToPlace(index + 1) : null,
+      nextPlace: hasNext ? list[index + 1] : null,
+      // Tek mekân modunda sayfanın arkasında gösterilecek ayrı bir harita
+      // yok: geri tuşu doğrudan gelinen sayfaya döner (ikinci tuş olmasın).
+      onClose: isSingleMode
+          ? () => Navigator.of(context).maybePop()
+          : () => setState(() {
+                _isSliderVisible = false;
+                _selectedLocation = null;
+              }),
+      onShareActivity:
+          (isSingleMode || _isRouteVisible) ? null : _onShareActivityPressed,
+    );
   }
 
   // ── Camera ──────────────────────────────────────────────────────────────────
@@ -1131,7 +1231,11 @@ class _MapScreenState extends State<MapScreen>
       // Rota açıkken harita en üste kadar uzanır; geri tuşu haritanın
       // üstünde yüzer.
       extendBodyBehindAppBar: _isRouteVisible,
-      appBar: AppBar(
+      // Tek mekân modunda sayfa ekranı kaplar ve kendi geri tuşu vardır;
+      // üstte ikinci bir geri tuşu taşıyan çubuk çizilmez.
+      appBar: (isSingleMode && _isSliderVisible)
+          ? null
+          : AppBar(
         centerTitle: false,
         backgroundColor: _isRouteVisible ? Colors.transparent : null,
         surfaceTintColor: _isRouteVisible ? Colors.transparent : null,
@@ -1308,30 +1412,37 @@ class _MapScreenState extends State<MapScreen>
                   hasSelection: _selectedLocation != null,
                   onPressed: _onShareActivityPressed)),
         if (_isSliderVisible && _selectedLocation != null)
-          SliderWidget(
-            isOpen: _isSliderVisible,
-            coordId: _parseCoordId(_selectedLocation),
-            title: _selectedLocation?['name'] ?? "Bilinmeyen Konum",
-            imageUrl: _selectedLocation?['imageUrl'] ?? '',
-            initialIsWishlisted:
-                _wishlistCoordIds.contains(_parseCoordId(_selectedLocation)),
-            createdBy: _selectedLocation?['created_by'] as String?, // ← EKLENDİ
-            cityId: (_selectedLocation?['city_id'] as int?) ??
-                _activeCityId, // ← EKLENDİ
-            isInRange: () =>
-                _rangeListener?.activeMarkers
-                    .contains(_parseCoordId(_selectedLocation)) ??
-                false,
-            latitude: (_selectedLocation?['latitude'] as num?)?.toDouble(),
-            longitude: (_selectedLocation?['longitude'] as num?)?.toDouble(),
-            onClose: () => setState(() {
-              _isSliderVisible = false;
-              _selectedLocation = null;
-            }),
-            onShareActivity: (isSingleMode || _isRouteVisible)
-                ? null
-                : _onShareActivityPressed,
-          ),
+          if (isSingleMode && _placePager != null)
+            Positioned.fill(
+              // Kapak fotoğrafı koyu: saat ve simgeler açık renk olsun.
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: SystemUiOverlayStyle.light,
+                child: PageView.builder(
+                  controller: _placePager,
+                  itemCount: widget.singleCoordList!.length,
+                  onPageChanged: _onPlacePageChanged,
+                  itemBuilder: (_, i) => Stack(
+                    children: [
+                      _buildPlaceSlider(widget.singleCoordList![i],
+                          isSingleMode: true, index: i),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (isSingleMode)
+            Positioned.fill(
+              child: AnnotatedRegion<SystemUiOverlayStyle>(
+                value: SystemUiOverlayStyle.light,
+                child: Stack(
+                  children: [
+                    _buildPlaceSlider(_selectedLocation!, isSingleMode: true),
+                  ],
+                ),
+              ),
+            )
+          else
+            _buildPlaceSlider(_selectedLocation!, isSingleMode: isSingleMode),
         if (_isRouteLoading) const _RouteLoadingOverlay(),
       ]),
     );
