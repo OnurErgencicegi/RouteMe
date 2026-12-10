@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/flask_request/api_provider.dart';
 import '../../map+directions/map/map.dart';
+import 'route_progress_card.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 
@@ -400,7 +401,13 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
       physics: const BouncingScrollPhysics(),
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 48),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+          sliver: SliverToBoxAdapter(
+            child: RoutesSummaryStrip(routes: widget.routes),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 48),
           sliver: SliverList(
             delegate: SliverChildBuilderDelegate(
               (_, i) {
@@ -409,21 +416,34 @@ class _RoutesTabState extends State<RoutesTab> with TickerProviderStateMixin {
                     : const AlwaysStoppedAnimation(1.0);
                 final r = widget.routes[i];
                 final id = _rid(r);
+                final summary = RouteSummary.of(r);
                 return AnimatedBuilder(
                   animation: anim,
                   builder: (_, child) => Transform.translate(
                     offset: Offset(0, 28 * (1 - anim.value)),
                     child: Opacity(opacity: anim.value, child: child),
                   ),
-                  child: _RouteCard(
-                    route: r,
-                    index: i,
-                    liked: _likedMap[id] ?? false,
-                    likeCount: _likeCountMap[id] ?? 0,
-                    likeLoading: _loadingSet.contains(id),
-                    onTap: () => _open(id),
-                    onLikeTap: () => _toggleLike(id),
-                  ),
+                  // Özet geldiyse fotoğraflı kart; gelmediyse (eski sunucu,
+                  // yersiz rota) sade kart.
+                  child: summary != null
+                      ? RouteProgressCard(
+                          name: '${r['route_name'] ?? 'Adsız rota'}',
+                          summary: summary,
+                          liked: _likedMap[id] ?? false,
+                          likeCount: _likeCountMap[id] ?? 0,
+                          likeLoading: _loadingSet.contains(id),
+                          onTap: () => _open(id),
+                          onLikeTap: () => _toggleLike(id),
+                        )
+                      : _RouteCard(
+                          route: r,
+                          index: i,
+                          liked: _likedMap[id] ?? false,
+                          likeCount: _likeCountMap[id] ?? 0,
+                          likeLoading: _loadingSet.contains(id),
+                          onTap: () => _open(id),
+                          onLikeTap: () => _toggleLike(id),
+                        ),
                 );
               },
               childCount: widget.routes.length,
@@ -584,7 +604,7 @@ class _RouteCardState extends State<_RouteCard>
 
   @override
   Widget build(BuildContext context) {
-    final name = widget.route['route_name'] ?? 'Unnamed Route';
+    final name = widget.route['route_name'] ?? 'Adsız rota';
     final stops = widget.route['stop_count'] ?? widget.route['stops'];
     final dist = widget.route['distance'];
 
@@ -680,7 +700,7 @@ class _RouteCardState extends State<_RouteCard>
                                 if (stops != null) ...[
                                   _Chip(
                                       icon: Icons.place_outlined,
-                                      label: "$stops stops"),
+                                      label: "$stops durak"),
                                   const SizedBox(width: 10),
                                 ],
                                 if (dist != null)

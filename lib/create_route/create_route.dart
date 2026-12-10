@@ -888,8 +888,8 @@ class _MustSeeToggleCard extends StatelessWidget {
                   const SizedBox(height: 2),
                   Text(
                     value
-                        ? 'Rota yalnızca öne çıkan yerlerden oluşacak'
-                        : 'Tüm yerler arasından en iyi rotayı oluştur',
+                        ? 'Rota şehrin simge yerlerinden oluşacak; yol uzayabilir'
+                        : 'Yalnızca şehrin simge yerlerini gez',
                     style: TextStyle(
                       fontSize: 11,
                       color: value ? const Color(0xFF9A6F00) : _textMuted,

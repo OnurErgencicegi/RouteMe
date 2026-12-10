@@ -534,12 +534,7 @@ class ProfileScreenState extends State<ProfileScreen>
                   physics: const NeverScrollableScrollPhysics(),
                   children: [
                     RoutesTab(
-                      routes: _routes
-                          .map((r) => {
-                                'route_id': r.routeId,
-                                'route_name': r.routeName,
-                              })
-                          .toList(),
+                      routes: _routes.map((r) => r.toMap()).toList(),
                     ),
                     ActivitiesTab(
                       activities: _userActivities,
