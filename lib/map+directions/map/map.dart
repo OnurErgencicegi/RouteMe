@@ -22,6 +22,7 @@ import 'package:routeappyeni/map+directions/map/micro_marker_painter.dart';
 import 'package:routeappyeni/map+directions/map/share_activity.dart';
 import 'package:routeappyeni/map+directions/map/map_marker_engine.dart';
 import 'package:routeappyeni/map+directions/map/marker_clusterer.dart';
+import 'package:routeappyeni/map+directions/map/place_preview.dart';
 import 'package:routeappyeni/map+directions/map/map_state_store.dart';
 import 'package:routeappyeni/map+directions/map/route_loading_facts.dart';
 import 'package:routeappyeni/route_lister.dart';
@@ -62,7 +63,7 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   // FIX: _store artık instance field — birden fazla MapScreen aynı anda
   // açıksa biri diğerinin store'unu etkileyemez.
   final _store = MapStateStore();
@@ -158,6 +159,14 @@ class _MapScreenState extends State<MapScreen>
   bool _isSliderVisible = false;
   Map<String, dynamic>? _selectedLocation;
 
+  /// Haritada dokunulan yer: yerinde küçük bir kart açılır (mekân sayfasından
+  /// önceki adım). null: kart kapalı.
+  Map<String, dynamic>? _previewLoc;
+
+  /// Haritanın yumuşak kayması / yakınlaşması (kart açılırken ya da bir
+  /// kümeye dokununca).
+  AnimationController? _cameraAnim;
+
   // ── Yerler arası geçiş (tek mekân modu, liste verildiyse) ──────────────────
   PageController? _placePager;
   int _placeIndex = 0;
@@ -236,6 +245,8 @@ class _MapScreenState extends State<MapScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _mapReady = false;
+    _cameraAnim?.dispose();
+    _cameraAnim = null;
     _mapController.dispose();
     _placePager?.dispose();
     _rangeListener?.stop();
@@ -275,7 +286,10 @@ class _MapScreenState extends State<MapScreen>
   }
 
   void _toggleMustSee() {
-    setState(() => _mustSeeOnly = !_mustSeeOnly);
+    setState(() {
+      _mustSeeOnly = !_mustSeeOnly;
+      _previewLoc = null;
+    });
     if (_cachedLocations.isNotEmpty) {
       final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
       setState(() {
@@ -405,32 +419,25 @@ class _MapScreenState extends State<MapScreen>
     if (raw.isEmpty) return (regular: <Marker>[], wishlist: <Marker>[]);
 
     final view = _cameraView();
-    final regular = _engine.build(
+    // İstek listesindeki yerler kümelere girmez; her zaman tek tek çizilir.
+    final List<Map<String, dynamic>> wishlistLocs = _wishlistCoordIds.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : _applyMustSeeFilter(raw)
+            .where((l) => _wishlistCoordIds.contains(_locId(l)))
+            .toList();
+    final preview = _previewLoc;
+    return _engine.build(
       source: raw,
       mustSeeOnly: _mustSeeOnly,
       excludeIds: _wishlistCoordIds,
+      wishlist: wishlistLocs,
       visitedIds: visitedIds,
       view: view.bounds,
       zoom: view.zoom,
-      onMarkerTap: _handleMarkerTap,
-      setStateCallback: setState,
+      hideId: preview == null ? null : _locId(preview),
+      onPlaceTap: _openPreview,
       onClusterTap: _handleClusterTap,
     );
-
-    List<Marker> wishlist = <Marker>[];
-    if (_wishlistCoordIds.isNotEmpty) {
-      final wishlistLocs = _applyMustSeeFilter(raw)
-          .where((l) => _wishlistCoordIds.contains(_locId(l)))
-          .toList();
-      if (wishlistLocs.isNotEmpty) {
-        wishlist = MarkerHelper.createMarkers(wishlistLocs, _cachedLocations,
-            _handleMarkerTap, setState, visitedIds,
-            wishlistIds: _wishlistCoordIds,
-            zoom: view.zoom,
-            forceVisible: true);
-      }
-    }
-    return (regular: regular, wishlist: wishlist);
   }
 
   List<Marker> _createMarkers(
@@ -932,15 +939,18 @@ class _MapScreenState extends State<MapScreen>
     });
   }
 
-  /// Küme balonuna dokununca o kümeye yakınlaş.
+  /// Kümeye dokununca harita o kümeye yumuşakça yakınlaşır.
   void _handleClusterTap(ClusterItem c) {
     if (!_mapReady) return;
+    if (_previewLoc != null) _closePreview();
+    _engine.pinPhotoOf(c);
     final camera = _mapController.camera;
     final tiny = (c.maxLat - c.minLat).abs() < 1e-5 &&
         (c.maxLng - c.minLng).abs() < 1e-5;
     if (tiny) {
-      _mapController.move(
-          LatLng(c.lat, c.lng), math.min(18.0, camera.zoom + 2.0));
+      _animateCamera(
+          LatLng(c.lat, c.lng), math.min(18.0, camera.zoom + 2.0),
+          ms: 420);
       return;
     }
     final fitted = CameraFit.bounds(
@@ -950,13 +960,226 @@ class _MapScreenState extends State<MapScreen>
       maxZoom: 18,
     ).fit(camera);
     final target = math.min(18.0, math.max(fitted.zoom, camera.zoom + 1.0));
-    _mapController.move(fitted.center, target);
+    _animateCamera(fitted.center, target, ms: 420);
+  }
+
+  void _stopCameraAnim() {
+    final c = _cameraAnim;
+    if (c == null) return;
+    _cameraAnim = null;
+    c.dispose();
+  }
+
+  /// Kamerayı [center] / [zoom]'a yumuşakça götürür. Kullanıcı haritayı
+  /// kendisi oynatırsa hareket bırakılır.
+  void _animateCamera(LatLng center, double zoom, {int ms = 380}) {
+    if (!_mapReady || !mounted) return;
+    _stopCameraAnim();
+    final cam = _mapController.camera;
+    final from = cam.center;
+    final fromZoom = cam.zoom;
+    final c = AnimationController(
+        vsync: this, duration: Duration(milliseconds: ms));
+    _cameraAnim = c;
+    final curve = CurvedAnimation(parent: c, curve: Curves.easeInOutCubic);
+    c.addListener(() {
+      if (!identical(_cameraAnim, c) || !_mapReady) return;
+      final t = curve.value;
+      _mapController.move(
+        LatLng(
+          from.latitude + (center.latitude - from.latitude) * t,
+          from.longitude + (center.longitude - from.longitude) * t,
+        ),
+        fromZoom + (zoom - fromZoom) * t,
+      );
+    });
+    c.forward().whenCompleteOrCancel(() {
+      if (!identical(_cameraAnim, c)) return;
+      _cameraAnim = null;
+      c.dispose();
+      if (mounted && _mapReady) {
+        _onCameraChanged(_mapController.camera, full: true);
+      }
+    });
+  }
+
+  // ── Önizleme kartı ──────────────────────────────────────────────────────────
+
+  /// Haritada bir yere dokunuldu: yerinde küçük kart açılır. Mekân sayfası
+  /// zaten açıksa doğrudan o yere geçilir.
+  void _openPreview(Map<String, dynamic> loc) {
+    if (_isSliderVisible) {
+      _handleMarkerTap(loc);
+      return;
+    }
+    final prev = _previewLoc;
+    if (prev != null && _locId(prev) == _locId(loc)) return;
+    HapticFeedback.selectionClick();
+    setState(() => _previewLoc = loc);
+    _refreshPlaceMarkers();
+    _fitPreview();
+  }
+
+  void _closePreview() {
+    if (_previewLoc == null) return;
+    setState(() => _previewLoc = null);
+    _refreshPlaceMarkers();
+  }
+
+  /// Kartın gösterdiği yer ekranın dışına çıktıysa kartı kapatır.
+  void _closePreviewIfOffscreen(MapCamera camera) {
+    final loc = _previewLoc;
+    if (loc == null) return;
+    final lat = _asDouble(loc['latitude']);
+    final lng = _asDouble(loc['longitude']);
+    if (lat == null || lng == null) return;
+    final p = camera.latLngToScreenOffset(LatLng(lat, lng));
+    final size = camera.nonRotatedSize;
+    const double m = 12;
+    if (p.dx < -m ||
+        p.dy < -m ||
+        p.dx > size.width + m ||
+        p.dy > size.height + m) {
+      _closePreview();
+    }
+  }
+
+  /// Karttan mekân sayfasına geçiş.
+  void _openPlaceFromPreview() {
+    final loc = _previewLoc;
+    if (loc == null) return;
+    _closePreview();
+    _handleMarkerTap(loc);
+  }
+
+  /// İşaretleri şimdiki kameraya göre yeniden üretir (seçim ya da istek
+  /// listesi değişince).
+  void _refreshPlaceMarkers() {
+    if (!mounted || _cachedLocations.isEmpty) return;
+    if (_currentMode != MapFilterMode.places) return;
+    if (_isRouteVisible || widget.singleCoordData != null) return;
+    final result = _buildSplitMarkers(_cachedLocations, _cachedVisitedIds);
+    setState(() {
+      _markers = result.regular;
+      _wishlistMarkers = result.wishlist;
+      _cachedMarkers = result.regular;
+    });
+    _markMarkersBuilt(_currentZoom);
+  }
+
+  static double? _asDouble(dynamic v) {
+    if (v is num) return v.toDouble();
+    if (v is String) return double.tryParse(v);
+    return null;
+  }
+
+  /// Kartta gösterilecek bilgiler; kart kapalıysa null.
+  PlacePreviewData? _previewData() {
+    final loc = _previewLoc;
+    if (loc == null) return null;
+    final lat = _asDouble(loc['latitude']);
+    final lng = _asDouble(loc['longitude']);
+    if (lat == null || lng == null) return null;
+    final id = _locId(loc);
+
+    String? distance;
+    final pos = CurrentLocationLayer.lastPosition;
+    if (pos != null) {
+      final m =
+          Geolocator.distanceBetween(pos.latitude, pos.longitude, lat, lng);
+      if (m < 60) {
+        distance = 'Buradasın';
+      } else if (m < 1000) {
+        distance = '${(m / 10).round() * 10} m uzakta';
+      } else if (m < 100000) {
+        distance =
+            '${(m / 1000).toStringAsFixed(1).replaceAll('.', ',')} km uzakta';
+      } else {
+        distance = '${(m / 1000).round()} km uzakta';
+      }
+    }
+
+    final type = loc['type_id'];
+    return PlacePreviewData(
+      id: id,
+      point: LatLng(lat, lng),
+      name: (loc['name'] ?? 'Bilinmeyen Konum').toString(),
+      imageUrl: (loc['imageUrl'] ?? '').toString(),
+      typeId: type is int ? type : (int.tryParse('$type') ?? 1),
+      mustSee: loc['must_see'] == true,
+      visited: _cachedVisitedIds.contains(id),
+      wished: _wishlistCoordIds.contains(id),
+      distance: distance,
+    );
+  }
+
+  /// Kart haritaya sığmıyorsa harita, sığacağı kadar (en az miktarda) kayar.
+  void _fitPreview() {
+    if (!_mapReady) return;
+    final data = _previewData();
+    if (data == null) return;
+    final cam = _mapController.camera;
+    final size = cam.nonRotatedSize;
+    final p = cam.latLngToScreenOffset(data.point);
+
+    const side = PlacePreviewCard.width / 2 + 8;
+    // Üstte "Görülmesi gerekenler" düğmesi var: kart onun altında kalsın.
+    final double minY = math.min(
+        PlacePreviewCard.maxHeightFor(data) + PlacePreviewCard.anchorGap + 58,
+        size.height - 40);
+    double maxY = size.height - 34;
+    final double x = size.width <= side * 2
+        ? size.width / 2
+        : p.dx.clamp(side, size.width - side).toDouble();
+    // Sağ alttaki düğmelerin (konum, paylaş) arkasında kalmasın.
+    if (x + PlacePreviewCard.width / 2 > size.width - 78) {
+      maxY = size.height - 146;
+    }
+    if (maxY < minY) maxY = minY;
+    final double y = p.dy.clamp(minY, maxY).toDouble();
+
+    final shift = Offset(x - p.dx, y - p.dy);
+    if (shift.distance < 3) return;
+    final target = cam.screenOffsetToLatLng(
+        Offset(size.width / 2 - shift.dx, size.height / 2 - shift.dy));
+    _animateCamera(target, cam.zoom, ms: 340);
+  }
+
+  /// Karttaki kalp: yeri "Keşke orada olsam" listesine ekler / çıkarır.
+  Future<void> _togglePreviewWish() async {
+    final loc = _previewLoc;
+    if (loc == null) return;
+    if (!requireAccount(context)) return;
+    final id = _locId(loc);
+    if (id <= 0) return;
+    final before = _wishlistCoordIds.contains(id);
+
+    void apply(bool wished) {
+      final next = <int>{..._wishlistCoordIds};
+      if (wished) {
+        next.add(id);
+      } else {
+        next.remove(id);
+      }
+      _store.wishlistIds = next;
+      setState(() => _wishlistCoordIds = next);
+      _refreshPlaceMarkers();
+    }
+
+    HapticFeedback.lightImpact();
+    // Kalp hemen değişir; sunucu aksini söylerse geri alınır.
+    apply(!before);
+    final result = await _apiProvider.toggleWishlist(id);
+    if (!mounted) return;
+    final now = result ?? before;
+    if (now != !before) apply(now);
   }
 
   // ── Şehir seçimi ────────────────────────────────────────────────────────────
 
   Future<void> _onCitySelected(int cityId, String cityName) async {
     final coords = cityNameToCoords[cityName];
+    _stopCameraAnim();
     if (coords != null) _mapController.move(coords, 13.0);
     if (!mounted) return;
 
@@ -978,6 +1201,7 @@ class _MapScreenState extends State<MapScreen>
       _wishlistCoordIds = {};
       _isSliderVisible = false;
       _selectedLocation = null;
+      _previewLoc = null;
     });
 
     _setProgress(0.10);
@@ -995,6 +1219,7 @@ class _MapScreenState extends State<MapScreen>
     final removed = prev.difference(newSelectedIds);
     if (added.isEmpty && removed.isEmpty) return;
 
+    _previewLoc = null;
     _store.lastSelectedCategoryIds = newSelectedIds;
 
     if (added.isEmpty) {
@@ -1083,6 +1308,7 @@ class _MapScreenState extends State<MapScreen>
     _engine.reset();
     setState(() {
       _currentMode = mode;
+      _previewLoc = null;
       _markers = <Marker>[];
       _wishlistMarkers = [];
       _cachedMarkers = <Marker>[];
@@ -1302,6 +1528,11 @@ class _MapScreenState extends State<MapScreen>
               maxZoom: 18,
               backgroundColor: kMapBackgroundColor,
               onTap: (_, __) {
+                // Açık bir kart varsa önce o kapanır.
+                if (_previewLoc != null) {
+                  _closePreview();
+                  return;
+                }
                 if (_isSliderVisible)
                   setState(() {
                     _isSliderVisible = false;
@@ -1317,6 +1548,16 @@ class _MapScreenState extends State<MapScreen>
                 });
               },
               onMapEvent: (event) {
+                // Kullanıcı haritayı kendisi oynatmaya başladıysa yumuşak
+                // kayma bırakılır.
+                if (event.source != MapEventSource.mapController) {
+                  _stopCameraAnim();
+                  // Kart açıkken harita, o yer ekrandan çıkacak kadar
+                  // kaydırıldıysa kart kapanır (soluk harita boşta kalmasın).
+                  if (_previewLoc != null) {
+                    _closePreviewIfOffscreen(event.camera);
+                  }
+                }
                 if (event is MapEventMoveEnd ||
                     event is MapEventFlingAnimationEnd ||
                     event is MapEventDoubleTapZoomEnd ||
@@ -1344,6 +1585,12 @@ class _MapScreenState extends State<MapScreen>
                 RepaintBoundary(
                     child: MarkerLayer(markers: _routeMarkers, rotate: false)),
               const CurrentLocationLayer(),
+              if (!_isRouteVisible && !isSingleMode)
+                PlacePreviewLayer(
+                  data: _previewData(),
+                  onOpen: _openPlaceFromPreview,
+                  onToggleWish: _togglePreviewWish,
+                ),
             ],
           ),
         ),

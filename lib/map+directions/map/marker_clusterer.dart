@@ -8,9 +8,10 @@
 // Bu sınıf, noktaları zoom seviyesine göre kümeler ve yalnızca ekranda
 // görünen (biraz payla genişletilmiş) bölgeyi döndürür:
 //
-//   zoom < 16  → ızgara tabanlı KÜMELER (sayıyla). Izgara dünya koordinatına
-//                sabittir; kaydırırken kümeler yerinde durur, zıplamaz.
-//                Her zoom seviyesinin kümeleri bir kez hesaplanıp saklanır.
+//   zoom < 16  → mesafeye dayalı KÜMELER (sayıyla). Kümeler gerçek yerlerin
+//                üzerinde durur; kaydırırken yerinde kalır, zıplamaz.
+//                Her yarım zoom adımının kümeleri bir kez hesaplanıp saklanır
+//                (kümeler ekranda 64–90 px aralıkla durur).
 //   zoom >= 16 → TEK NOKTALAR. Puanı yüksek olan önce gelir, ekranda birbirine
 //                çok yakın olanlar elenir (üst üste binmesin), en fazla
 //                [maxIndividuals] tane döner.
@@ -113,6 +114,15 @@ class ClusterItem {
   final int index;
   final bool hasMustSee;
 
+  /// Fotoğrafı gösterilecek yerin indeksi: kümedeki (ya da tek noktadaki)
+  /// fotoğraflı "görülmesi gereken" yerlerin en yüksek puanlısı; yoksa -1.
+  /// Bir küme yakınlaştırılıp bölündüğünde aynı yer, içinde kaldığı parçada
+  /// yine seçilir: fotoğraf yerinden oynamaz.
+  final int photoIndex;
+
+  /// Kümedeki fotoğraflı yer sayısı (tek nokta için 0 ya da 1).
+  final int photoCount;
+
   // Kümedeki noktaları kapsayan kutu (kümeye dokununca oraya yakınlaşmak için)
   final double minLat;
   final double maxLat;
@@ -127,6 +137,8 @@ class ClusterItem {
     required this.count,
     required this.index,
     required this.hasMustSee,
+    this.photoIndex = -1,
+    this.photoCount = 0,
     required this.minLat,
     required this.maxLat,
     required this.minLng,
@@ -187,13 +199,16 @@ class _Acc {
   int bestIndex;
   double bestScore;
   bool must;
+  int photos;
   double minLat;
   double maxLat;
   double minLng;
   double maxLng;
 
-  _Acc(int i, double x, double y, double score, bool isMust, double lat, double lng)
-      : sumX = x,
+  _Acc(int i, double x, double y, double score, bool isMust, bool isPhoto,
+      double lat, double lng)
+      : photos = isPhoto ? 1 : 0,
+        sumX = x,
         sumY = y,
         bestIndex = i,
         bestScore = score,
@@ -203,8 +218,10 @@ class _Acc {
         minLng = lng,
         maxLng = lng;
 
-  void add(int i, double x, double y, double score, bool isMust, double lat, double lng) {
+  void add(int i, double x, double y, double score, bool isMust, bool isPhoto,
+      double lat, double lng) {
     count++;
+    if (isPhoto) photos++;
     sumX += x;
     sumY += y;
     if (score > bestScore) {
@@ -226,8 +243,11 @@ class MarkerClusterer {
   static const double individualMinZoom = 16.0;
 
   /// Kümeleme yarıçapı (ekran pikseli). Küme merkezleri birbirinden en az bu
-  /// kadar uzak olur; balonlar ([ClusterBubble], en fazla 56 px) üst üste binmez.
+  /// kadar uzak olur; küme işaretleri (en fazla 56 px) üst üste binmez.
   static const double clusterRadiusPx = 64.0;
+
+  /// Bellekte tutulan küme seviyesi sayısı (en son kullanılanlar kalır).
+  static const int _maxCachedLevels = 6;
 
   /// Tek nokta modunda iki pin arasındaki en az mesafe (ekran pikseli).
   static const double individualSpacingPx = 34.0;
@@ -242,7 +262,49 @@ class MarkerClusterer {
   final Float64List _score;
   final Uint8List _must;
 
+  /// Haritada fotoğrafıyla gösterilebilen yer mi (1/0). Bkz. [photoEligible].
+  final Uint8List _photo;
+
+  /// Önem sırası (bkz. [_photoFirst]); bir kez hesaplanır.
+  List<int>? _order;
+
   final Map<int, List<ClusterItem>> _levels = <int, List<ClusterItem>>{};
+
+  /// Kullanıcının dokunduğu fotoğrafın yeri (indeks) ya da -1. Bu yer hangi
+  /// kümeye düşerse düşsün o kümenin fotoğrafı odur: kümeler zoom seviyeleri
+  /// arasında iç içe olmadığından, puana göre seçim tek başına fotoğrafın
+  /// yakınlaşınca yerinde kalmasını garanti etmez.
+  int _pinned = -1;
+  int get pinnedIndex => _pinned;
+
+  /// Sıralama: dokunulan fotoğraf, sonra fotoğraflı yerler, sonra puan.
+  int _photoFirst(int a, int b) {
+    if (a == _pinned) return b == _pinned ? 0 : -1;
+    if (b == _pinned) return 1;
+    final int p = _photo[b].compareTo(_photo[a]);
+    if (p != 0) return p;
+    final int c = _score[b].compareTo(_score[a]);
+    return c != 0 ? c : a.compareTo(b);
+  }
+
+  /// [index] fotoğraflı bir yer değilse yok sayılır.
+  void pinPhoto(int index) {
+    if (index < 0 || index >= points.length || _photo[index] != 1) return;
+    if (index == _pinned) return;
+    _pinned = index;
+    _levels.clear();
+    _order = null;
+  }
+
+  /// Aynı yeri id ile sabitler (kümeleyici yeniden kurulduğunda).
+  void pinPhotoById(int coordId) {
+    for (int i = 0; i < points.length; i++) {
+      if (_toInt(points[i]['id']) == coordId) {
+        pinPhoto(i);
+        return;
+      }
+    }
+  }
   Map<int, List<int>>? _grid;
 
   MarkerClusterer._(
@@ -253,6 +315,7 @@ class MarkerClusterer {
     this._y,
     this._score,
     this._must,
+    this._photo,
   );
 
   /// [locations] içinden geçerli koordinatlı noktaları alır.
@@ -270,6 +333,7 @@ class MarkerClusterer {
     final List<double> ys = <double>[];
     final List<double> score = <double>[];
     final List<int> must = <int>[];
+    final List<int> photo = <int>[];
 
     for (final Map<String, dynamic> loc in locations) {
       final double? la = _toDouble(loc['latitude']);
@@ -287,6 +351,7 @@ class MarkerClusterer {
       xs.add(_worldX(ln));
       ys.add(_worldY(la));
       must.add(isMust ? 1 : 0);
+      photo.add(photoEligible(loc) ? 1 : 0);
       score.add(ImportanceScorer.calculate(
         coordRating: _toDouble(loc['coord_rating']),
         mustSee: isMust,
@@ -302,6 +367,7 @@ class MarkerClusterer {
       Float64List.fromList(ys),
       Float64List.fromList(score),
       Uint8List.fromList(must),
+      Uint8List.fromList(photo),
     );
   }
 
@@ -310,14 +376,38 @@ class MarkerClusterer {
   Map<String, dynamic> locationAt(int index) => points[index];
   double scoreAt(int index) => _score[index];
   bool mustSeeAt(int index) => _must[index] == 1;
+  bool photoAt(int index) => _photo[index] == 1;
 
-  /// Aynı değeri veren iki zoom için sonuç da aynıdır.
+  /// Bu yer haritada fotoğrafıyla gösterilebilir mi?
+  ///
+  /// Vikipedi (Wikimedia) görselleri küçük boyutta ve ücretsiz iner. Bunun
+  /// dışındaki adresler uygulamanın kendi deposundadır (çoğu işletme
+  /// fotoğrafı): harita kaydırıldıkça her biri o depodan ineceği için yalnızca
+  /// "görülmesi gereken" yerlerde kullanılır. Böylece haritadaki fotoğraf
+  /// sayısı ve depoya giden istek kendiliğinden sınırlı kalır.
+  static bool photoEligible(Map<String, dynamic> loc) {
+    final Object? img = loc['imageUrl'];
+    if (img is! String || img.isEmpty) return false;
+    return loc['must_see'] == true || img.contains('wikimedia.org');
+  }
+
+  /// Dünya koordinatı (0..1): işaret yerleşimi aynı izdüşümü kullanır.
+  static double worldX(double lng) => _worldX(lng);
+  static double worldY(double lat) => _worldY(lat);
+
+  /// Aynı değeri veren iki zoom için sonuç da aynıdır (yarım zoom adımı).
   static int zoomStateKey(double zoom) {
-    if (zoom < individualMinZoom) {
-      final int level = zoom.floor();
-      return level < 0 ? 0 : level;
-    }
-    return 1000 + (zoom * 2.0).floor();
+    final int half = (zoom * 2.0).floor();
+    if (zoom < individualMinZoom) return half < 0 ? 0 : half;
+    return 1000 + half;
+  }
+
+  /// [zoom]'un içinde olduğu yarım adımın tabanı: o adımın en uzak görünümü.
+  /// Yerleşim bu zoom'a göre hesaplanırsa adım boyunca hiçbir şey üst üste
+  /// binmez (yakınlaştıkça işaretler yalnızca birbirinden uzaklaşır).
+  static double baseZoom(double zoom) {
+    final double b = (zoom * 2.0).floor() / 2.0;
+    return b < 0 ? 0 : b;
   }
 
   /// [view] görünür alanını [padding] kadar (görünür boyutun oranı, her yönde)
@@ -327,6 +417,7 @@ class MarkerClusterer {
     double zoom, {
     double padding = 0.5,
     int maxIndividuals = 800,
+    double individualSpacing = individualSpacingPx,
   }) {
     final _WorldRect w = _WorldRect.of(view);
     final double padX = (w.x1 - w.x0) * padding;
@@ -338,8 +429,9 @@ class MarkerClusterer {
 
     final bool clustered = zoom < individualMinZoom;
     final List<ClusterItem> items = clustered
-        ? _clustersIn(zoom.floor(), x0, x1, y0, y1)
-        : _individualsIn(zoom, x0, x1, y0, y1, maxIndividuals);
+        ? _clustersIn((zoom * 2.0).floor(), x0, x1, y0, y1)
+        : _individualsIn(
+            baseZoom(zoom), x0, x1, y0, y1, maxIndividuals, individualSpacing);
 
     return ClusterQueryResult._(
       items,
@@ -355,13 +447,13 @@ class MarkerClusterer {
   // ── Küme modu ────────────────────────────────────────────────────────────
 
   List<ClusterItem> _clustersIn(
-    int level,
+    int half,
     double x0,
     double x1,
     double y0,
     double y1,
   ) {
-    final List<ClusterItem> all = _clustersAt(level);
+    final List<ClusterItem> all = _clustersAt(half);
     final List<ClusterItem> out = <ClusterItem>[];
     for (final ClusterItem c in all) {
       if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
@@ -370,7 +462,8 @@ class MarkerClusterer {
     return out;
   }
 
-  /// Tüm noktaların [level] seviyesindeki kümeleri (bir kez hesaplanır).
+  /// Tüm noktaların [half] yarım-zoom adımındaki (zoom = half / 2) kümeleri.
+  /// Bir kez hesaplanır; en son kullanılan [_maxCachedLevels] seviye saklanır.
   ///
   /// Mesafeye dayalı kümeleme (Google Maps "NonHierarchicalDistanceBased" gibi):
   /// noktalar önem sırasıyla gezilir; henüz bir kümeye girmemiş her nokta yeni
@@ -378,13 +471,16 @@ class MarkerClusterer {
   /// Küme, en önemli üyesinin (gerçek bir yerin) üzerinde durur.
   /// Eski sabit ızgara yöntemi balonları dama tahtası gibi dizip yan yana
   /// hücrelerde üst üste bindiriyordu.
-  List<ClusterItem> _clustersAt(int level) {
-    final int lv = level < 0 ? 0 : level;
-    final List<ClusterItem>? cached = _levels[lv];
-    if (cached != null) return cached;
+  List<ClusterItem> _clustersAt(int half) {
+    final int lv = half < 0 ? 0 : half;
+    final List<ClusterItem>? cached = _levels.remove(lv);
+    if (cached != null) {
+      _levels[lv] = cached; // en son kullanılan sona
+      return cached;
+    }
 
     final int n = points.length;
-    final double r = clusterRadiusPx / (_tilePx * math.pow(2.0, lv));
+    final double r = clusterRadiusPx / (_tilePx * math.pow(2.0, lv / 2.0));
     final double r2 = r * r;
 
     final Map<int, List<int>> grid = <int, List<int>>{};
@@ -393,12 +489,12 @@ class MarkerClusterer {
       (grid[key] ??= <int>[]).add(i);
     }
 
-    // Önemli olan önce; eşitlikte indeks (kararlı sonuç)
-    final List<int> order = List<int>.generate(n, (int i) => i)
-      ..sort((int a, int b) {
-        final int c = _score[b].compareTo(_score[a]);
-        return c != 0 ? c : a.compareTo(b);
-      });
+    // Kümeler önce fotoğraflı "görülmesi gereken" yerlerin üzerine kurulur
+    // (dokunulan fotoğraf en başta), sonra diğerleri önem sırasıyla. Böylece
+    // fotoğraf her zaman kendi yerinin tam üzerinde durur ve iki fotoğraflı
+    // yer aynı kümede birbirini saklamaz. Eşitlikte indeks (kararlı sonuç).
+    final List<int> order =
+        _order ??= (List<int>.generate(n, (int i) => i)..sort(_photoFirst));
 
     final Uint8List used = Uint8List(n);
     final List<ClusterItem> out = <ClusterItem>[];
@@ -408,7 +504,8 @@ class MarkerClusterer {
       used[s] = 1;
       final double sx = _x[s];
       final double sy = _y[s];
-      final _Acc a = _Acc(s, sx, sy, _score[s], _must[s] == 1, _lat[s], _lng[s]);
+      final _Acc a = _Acc(s, sx, sy, _score[s], _must[s] == 1, _photo[s] == 1,
+          _lat[s], _lng[s]);
 
       final int cx = (sx / r).floor();
       final int cy = (sy / r).floor();
@@ -422,7 +519,8 @@ class MarkerClusterer {
             final double ddy = _y[j] - sy;
             if (ddx * ddx + ddy * ddy > r2) continue;
             used[j] = 1;
-            a.add(j, _x[j], _y[j], _score[j], _must[j] == 1, _lat[j], _lng[j]);
+            a.add(j, _x[j], _y[j], _score[j], _must[j] == 1, _photo[j] == 1,
+                _lat[j], _lng[j]);
           }
         }
       }
@@ -438,6 +536,8 @@ class MarkerClusterer {
           count: a.count,
           index: a.bestIndex,
           hasMustSee: a.must,
+          photoIndex: _photo[s] == 1 ? s : -1,
+          photoCount: a.photos,
           minLat: a.minLat,
           maxLat: a.maxLat,
           minLng: a.minLng,
@@ -446,6 +546,7 @@ class MarkerClusterer {
       }
     }
     _levels[lv] = out;
+    if (_levels.length > _maxCachedLevels) _levels.remove(_levels.keys.first);
     return out;
   }
 
@@ -457,6 +558,8 @@ class MarkerClusterer {
         count: 1,
         index: i,
         hasMustSee: _must[i] == 1,
+        photoIndex: _photo[i] == 1 ? i : -1,
+        photoCount: _photo[i],
         minLat: _lat[i],
         maxLat: _lat[i],
         minLng: _lng[i],
@@ -487,6 +590,7 @@ class MarkerClusterer {
     double y0,
     double y1,
     int cap,
+    double spacing,
   ) {
     _ensureGrid();
     final Map<int, List<int>> grid = _grid!;
@@ -515,19 +619,21 @@ class MarkerClusterer {
       }
     }
 
-    // Puanı yüksek olan önce; eşitlikte indeks (kararlı sonuç)
-    cand.sort((int a, int b) {
-      final int c = _score[b].compareTo(_score[a]);
-      return c != 0 ? c : a.compareTo(b);
-    });
+    // Fotoğraflı yerler önce, sonra puanı yüksek olan; eşitlikte indeks
+    cand.sort(_photoFirst);
 
-    // Ekranda birbirine çok yakın olanları ele (üst üste binmesin)
+    // Ekranda birbirine çok yakın olanları ele (üst üste binmesin).
+    // [spacing] <= 0 ise eleme yapılmaz.
     final double worldPx = _tilePx * math.pow(2.0, zoom);
-    const double spacing = individualSpacingPx;
     final Map<int, List<int>> occupied = <int, List<int>>{};
     final List<ClusterItem> out = <ClusterItem>[];
 
     for (final int i in cand) {
+      if (spacing <= 0) {
+        out.add(_single(i));
+        if (out.length >= cap) break;
+        continue;
+      }
       final double px = _x[i] * worldPx;
       final double py = _y[i] * worldPx;
       final int cx = (px / spacing).floor();

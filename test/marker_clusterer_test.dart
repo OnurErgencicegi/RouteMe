@@ -179,7 +179,8 @@ void main() {
     test('aynı seviyede, payın içinde kalan kaydırma yeniden hesap gerektirmez', () {
       final res = c.query(view, 14.2);
       expect(res.covers(view, 14.2), isTrue);
-      expect(res.covers(view, 14.9), isTrue);
+      // Kümeler yarım zoom adımında yeniden hesaplanır (14.0–14.5 aynı adım)
+      expect(res.covers(view, 14.45), isTrue);
       const nudged = GeoBounds(south: 41.005, north: 41.045, west: 29.01, east: 29.07);
       expect(res.covers(nudged, 14.2), isTrue);
     });
@@ -187,6 +188,7 @@ void main() {
     test('seviye değişince ya da bölgeden çıkınca yeniden hesap gerekir', () {
       final res = c.query(view, 14.2);
       expect(res.covers(view, 15.1), isFalse);
+      expect(res.covers(view, 14.6), isFalse);
       expect(res.covers(view, 13.9), isFalse);
       const far = GeoBounds(south: 41.10, north: 41.14, west: 29.20, east: 29.26);
       expect(res.covers(far, 14.2), isFalse);
@@ -196,6 +198,60 @@ void main() {
       final res = c.query(view, 16.1);
       expect(res.covers(view, 16.4), isTrue);
       expect(res.covers(view, 16.6), isFalse);
+    });
+  });
+
+  group('Fotoğraf kuralı', () {
+    test('Vikipedi görseli ya da görülmesi gereken yer fotoğraflı sayılır', () {
+      const wiki = 'http://commons.wikimedia.org/wiki/Special:FilePath/A.jpg';
+      const own = 'https://proje.supabase.co/storage/v1/object/public/x/loc_1.avif';
+      expect(MarkerClusterer.photoEligible({'imageUrl': wiki}), isTrue);
+      expect(
+          MarkerClusterer.photoEligible({'imageUrl': own, 'must_see': true}),
+          isTrue);
+      // İşletme fotoğrafı (kendi depomuz) haritada indirilmez
+      expect(MarkerClusterer.photoEligible({'imageUrl': own}), isFalse);
+      expect(MarkerClusterer.photoEligible({'imageUrl': ''}), isFalse);
+      expect(MarkerClusterer.photoEligible({'must_see': true}), isFalse);
+    });
+
+    test('küme fotoğraflı yerin üzerinde durur ve fotoğraf sayısını bilir', () {
+      const wiki = 'http://commons.wikimedia.org/wiki/Special:FilePath/A.jpg';
+      final pts = <Map<String, dynamic>>[
+        {'id': 1, 'latitude': 41.0, 'longitude': 29.0, 'coord_rating': 5.0},
+        {'id': 2, 'latitude': 41.0001, 'longitude': 29.0001, 'imageUrl': wiki},
+        {'id': 3, 'latitude': 41.0002, 'longitude': 29.0, 'imageUrl': wiki},
+      ];
+      final c = MarkerClusterer(pts);
+      final res = c.query(allView, 10.0, padding: 0);
+      expect(res.items, hasLength(1));
+      final it = res.items.first;
+      expect(it.count, 3);
+      expect(it.photoCount, 2);
+      expect(c.locationAt(it.photoIndex)['id'], 2);
+      expect(it.lat, 41.0001);
+    });
+
+    test('dokunulan fotoğraf, yakınlaşınca da kümesinin fotoğrafı kalır', () {
+      const wiki = 'http://commons.wikimedia.org/wiki/Special:FilePath/A.jpg';
+      final pts = <Map<String, dynamic>>[
+        for (int i = 0; i < 6; i++)
+          {
+            'id': i + 1,
+            'latitude': 41.0 + i * 0.0004,
+            'longitude': 29.0,
+            'imageUrl': wiki,
+            'must_see': true,
+          },
+      ];
+      final c = MarkerClusterer(pts);
+      c.pinPhotoById(5);
+      for (final zoom in [10.0, 12.5, 14.0, 15.5]) {
+        final res = c.query(allView, zoom, padding: 0);
+        final holder = res.items.firstWhere((it) => it.photoIndex == 4,
+            orElse: () => res.items.first);
+        expect(c.locationAt(holder.photoIndex)['id'], 5, reason: 'zoom=$zoom');
+      }
     });
   });
 
