@@ -131,6 +131,9 @@ const List<String> _plateNames = [
   'Düzce',
 ];
 
+/// Plaka koduna göre il adı (harita ekranı da kullanır).
+String? cityDisplayName(int? id) => _plateName(id);
+
 String? _plateName(int? id) =>
     (id != null && id >= 1 && id <= _plateNames.length)
         ? _plateNames[id - 1]

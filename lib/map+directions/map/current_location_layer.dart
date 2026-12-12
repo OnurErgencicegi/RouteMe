@@ -19,6 +19,9 @@ class CurrentLocationLayer extends StatefulWidget {
   /// Son bilinen konum (ekranlar "konumuma git" için anında kullanabilir).
   static Position? lastPosition;
 
+  /// lastPosition ile aynı değer; dinlenebilir hali (konum tuşu buna bakar).
+  static final ValueNotifier<Position?> position = ValueNotifier(null);
+
   @override
   State<CurrentLocationLayer> createState() => _CurrentLocationLayerState();
 }
@@ -58,6 +61,7 @@ class _CurrentLocationLayerState extends State<CurrentLocationLayer> {
 
   void _update(Position p) {
     CurrentLocationLayer.lastPosition = p;
+    CurrentLocationLayer.position.value = p;
     if (mounted) setState(() => _pos = p);
   }
 

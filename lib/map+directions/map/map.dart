@@ -35,6 +35,8 @@ import 'package:routeappyeni/social/funciton/visit_user_profile.dart';
 import '../slider.dart';
 import 'package:routeappyeni/map+directions/map/routeme_tile_layer.dart';
 import 'package:routeappyeni/map+directions/map/current_location_layer.dart';
+import 'package:routeappyeni/create_route/getCoordsFromGlobalCityId.dart';
+import 'package:routeappyeni/mainpage.dart' show cityDisplayName;
 
 const _teal = Color(0xFF2BAE9A);
 const _tealLight = Color(0xFFEAF7F5);
@@ -90,8 +92,11 @@ class _MapScreenState extends State<MapScreen>
 
   bool _mustSeeOnly = false;
 
-  final GlobalKey<MapFilterBarState> _filterBarKey =
-      GlobalKey<MapFilterBarState>();
+  /// Üstteki şehir kutusu arama haline açık mı?
+  bool _citySearchOpen = false;
+
+  /// Kategori paneli açık mı?
+  bool _categoryOpen = false;
 
   bool _isRouteVisible = false;
   List<Map<String, dynamic>> _orderedCoords = [];
@@ -1189,7 +1194,6 @@ class _MapScreenState extends State<MapScreen>
     _store.clearForCity(cityId);
     _clearCache();
     CityDetectionService.clearCache();
-    _filterBarKey.currentState?.resetToPlaces();
 
     setState(() {
       _isLoading = true;
@@ -1343,6 +1347,29 @@ class _MapScreenState extends State<MapScreen>
         },
       );
     } else {
+      // Şehrin yerleri bellekteyse yeniden indirme: bellekteki liste, o an
+      // seçili kategorilerle süzülür (yeniden indirme, açılıştaki eski
+      // süzmeyi geri getiriyordu).
+      if (_store.isReady && _store.loadedCityId == _activeCityId) {
+        await CustomMarkers.loadIcons();
+        if (!mounted || _currentMode != MapFilterMode.places) return;
+        _wishlistCoordIds = _store.wishlistIds;
+        _cachedVisitedIds = _store.visitedIds;
+        final filtered =
+            _store.filteredLocations(_store.lastSelectedCategoryIds);
+        _cachedLocations = filtered;
+        final result = _buildSplitMarkers(filtered, _cachedVisitedIds);
+        setState(() {
+          _markers = result.regular;
+          _wishlistMarkers = result.wishlist;
+          _cachedMarkers = result.regular;
+          _isLoading = false;
+          _isPinsLoaded = true;
+        });
+        _rangeLocations = List.from(filtered);
+        _startRangeListener();
+        return;
+      }
       await _doFetchCoords(isPinsLoaded: false);
     }
   }
@@ -1435,6 +1462,43 @@ class _MapScreenState extends State<MapScreen>
 
   // ── Konumuma git ────────────────────────────────────────────────────────────
 
+  String? _inCityKey;
+  bool _inCity = false;
+
+  /// Kullanıcı, haritada bakılan şehrin içinde mi? Şehir merkezine ya da o
+  /// şehrin herhangi bir mekânına 30 km'den yakınsa evet (il sınırı verisi
+  /// yok; Alanya gibi merkeze uzak ilçeler mekânlar sayesinde kapsanır).
+  bool _userInShownCity(Position? pos) {
+    if (pos == null) return false;
+    final places =
+        _rangeLocations.isNotEmpty ? _rangeLocations : _cachedLocations;
+    final key = '$_activeCityId|${places.length}|'
+        '${pos.latitude.toStringAsFixed(2)},${pos.longitude.toStringAsFixed(2)}';
+    if (key == _inCityKey) return _inCity;
+    _inCityKey = key;
+    const limitKm = 30.0;
+    final kmPerLng = 111.32 * math.cos(pos.latitude * math.pi / 180);
+    bool near(double lat, double lng) {
+      final dy = (lat - pos.latitude) * 110.57;
+      final dx = (lng - pos.longitude) * kmPerLng;
+      return dx * dx + dy * dy <= limitKm * limitKm;
+    }
+
+    final c = getCoordsFromGlobalCityId(_activeCityId);
+    var inside = near(c.latitude, c.longitude);
+    if (!inside) {
+      for (final p in places) {
+        final lat = _asDouble(p['latitude']);
+        final lng = _asDouble(p['longitude']);
+        if (lat != null && lng != null && near(lat, lng)) {
+          inside = true;
+          break;
+        }
+      }
+    }
+    return _inCity = inside;
+  }
+
   Future<void> _goToMyLocation() async {
     // Haritadaki konum noktası zaten biliniyorsa beklemeden oraya git,
     // ardından taze konumla düzelt.
@@ -1450,12 +1514,84 @@ class _MapScreenState extends State<MapScreen>
     } catch (_) {}
   }
 
+  // ── Üstte yüzen tuşlar ───────────────────────────────────────────────────────
+
+  Widget _buildTopControls() {
+    final placesMode = _currentMode == MapFilterMode.places;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: DecoratedBox(
+        // Durum çubuğu ve tuşlar haritanın üstünde okunsun diye beyaz geçiş.
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xF2FFFFFF), Color(0x00FFFFFF)],
+          ),
+        ),
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: _citySearchOpen
+                    ? CitySearchBar(
+                        onCitySelected: (id, name) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _citySearchOpen = false);
+                          _onCitySelected(id, name);
+                        },
+                        onClose: () {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _citySearchOpen = false);
+                        },
+                      )
+                    : Row(children: [
+                        Expanded(
+                          child: MapCityPill(
+                            name: cityDisplayName(_activeCityId) ?? 'Şehir seç',
+                            onTap: () => setState(() {
+                              _citySearchOpen = true;
+                              _categoryOpen = false;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        MapModeToggle(
+                            mode: _currentMode, onSelect: _onModeChanged),
+                      ]),
+              ),
+              if (placesMode && !_citySearchOpen)
+                MapCategoryBar(
+                  open: _categoryOpen,
+                  onOpenChanged: (v) => setState(() => _categoryOpen = v),
+                  trailing: _isPinsLoaded
+                      ? _MustSeeToggle(
+                          active: _mustSeeOnly, onToggle: _toggleMustSee)
+                      : null,
+                  onSelectionChanged: _onCategorySelectionChanged,
+                )
+              else
+                const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   // ── Build ────────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final bool isSingleMode = widget.singleCoordData != null;
     final bool hideFilterUI = _isRouteLoading;
+    // Olağan harita: üst çubuk yok; harita ekranın tepesine kadar uzanır ve
+    // tuşlar üstünde yüzer.
+    final bool floatingTop = !_isRouteVisible && !isSingleMode && !hideFilterUI;
 
     return Scaffold(
       // Rota açıkken harita en üste kadar uzanır; geri tuşu haritanın
@@ -1463,60 +1599,45 @@ class _MapScreenState extends State<MapScreen>
       extendBodyBehindAppBar: _isRouteVisible,
       // Tek mekân modunda sayfa ekranı kaplar ve kendi geri tuşu vardır;
       // üstte ikinci bir geri tuşu taşıyan çubuk çizilmez.
-      appBar: (isSingleMode && _isSliderVisible)
+      appBar: ((isSingleMode && _isSliderVisible) || floatingTop)
           ? null
           : AppBar(
-        centerTitle: false,
-        backgroundColor: _isRouteVisible ? Colors.transparent : null,
-        surfaceTintColor: _isRouteVisible ? Colors.transparent : null,
-        elevation: _isRouteVisible ? 0 : null,
-        scrolledUnderElevation: _isRouteVisible ? 0 : null,
-        toolbarHeight:
-            (_isRouteVisible || isSingleMode || hideFilterUI) ? 50 : 120,
-        leading: (_isRouteVisible || isSingleMode || hideFilterUI)
-            ? (_isRouteVisible
-                // Mekân paneli tam ekran açılır ve kendi geri tuşu vardır;
-                // haritanın yüzen geri tuşu onun üstünde ikinci tuş olmasın.
-                ? Visibility(
-                    visible: !_isSliderVisible,
-                    child: Padding(
-                    padding: const EdgeInsets.only(left: 10),
-                    child: Center(
-                      child: Material(
-                        color: Colors.white,
-                        shape: const CircleBorder(),
-                        elevation: 2,
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => Navigator.of(context).pop(),
-                          child: const SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Icon(Icons.arrow_back, size: 20),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ))
-                : IconButton(
-                    icon: const Icon(Icons.arrow_back),
-                    onPressed: () => Navigator.of(context).pop()))
-            : null,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!_isRouteVisible && !isSingleMode && !hideFilterUI)
-              CitySearchBar(onCitySelected: _onCitySelected),
-            if (!_isRouteVisible && !isSingleMode && !hideFilterUI)
-              const SizedBox(height: 8),
-            if (!_isRouteVisible && !isSingleMode && !hideFilterUI)
-              MapFilterBar(
-                  key: _filterBarKey,
-                  onCategorySelectionChanged: _onCategorySelectionChanged,
-                  onModeChanged: _onModeChanged),
-          ],
-        ),
-      ),
+              centerTitle: false,
+              backgroundColor: _isRouteVisible ? Colors.transparent : null,
+              surfaceTintColor: _isRouteVisible ? Colors.transparent : null,
+              elevation: _isRouteVisible ? 0 : null,
+              scrolledUnderElevation: _isRouteVisible ? 0 : null,
+              toolbarHeight: 50,
+              leading: (_isRouteVisible || isSingleMode || hideFilterUI)
+                  ? (_isRouteVisible
+                      // Mekân paneli tam ekran açılır ve kendi geri tuşu vardır;
+                      // haritanın yüzen geri tuşu onun üstünde ikinci tuş olmasın.
+                      ? Visibility(
+                          visible: !_isSliderVisible,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 10),
+                            child: Center(
+                              child: Material(
+                                color: Colors.white,
+                                shape: const CircleBorder(),
+                                elevation: 2,
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () => Navigator.of(context).pop(),
+                                  child: const SizedBox(
+                                    width: 40,
+                                    height: 40,
+                                    child: Icon(Icons.arrow_back, size: 20),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ))
+                      : IconButton(
+                          icon: const Icon(Icons.arrow_back),
+                          onPressed: () => Navigator.of(context).pop()))
+                  : null,
+            ),
       body: Stack(children: [
         Positioned.fill(
           child: FlutterMap(
@@ -1528,6 +1649,14 @@ class _MapScreenState extends State<MapScreen>
               maxZoom: 18,
               backgroundColor: kMapBackgroundColor,
               onTap: (_, __) {
+                if (_citySearchOpen || _categoryOpen) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  setState(() {
+                    _citySearchOpen = false;
+                    _categoryOpen = false;
+                  });
+                  return;
+                }
                 // Açık bir kart varsa önce o kapanır.
                 if (_previewLoc != null) {
                   _closePreview();
@@ -1571,7 +1700,14 @@ class _MapScreenState extends State<MapScreen>
               },
             ),
             children: [
-              const RouteMeTileLayer(),
+              RouteMeTileLayer(
+                // Olağan haritada sol üstte şehir kutusu var; yazı sol alta iner.
+                attributionAlignment:
+                    floatingTop ? Alignment.bottomLeft : Alignment.topLeft,
+                attributionMargin: floatingTop
+                    ? const EdgeInsets.only(left: 6, bottom: 6)
+                    : const EdgeInsets.only(left: 6, top: 6),
+              ),
               if (_polylines.isNotEmpty)
                 RepaintBoundary(child: PolylineLayer(polylines: _polylines)),
               if (!_isRouteVisible && _markers.isNotEmpty)
@@ -1631,17 +1767,23 @@ class _MapScreenState extends State<MapScreen>
               });
             },
           )),
-        if (!_isRouteVisible &&
-            !isSingleMode &&
-            _isPinsLoaded &&
-            _currentMode == MapFilterMode.places)
-          AnimatedPositioned(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOutCubic,
-              top: 12,
-              right: 16,
-              child: _MustSeeToggle(
-                  active: _mustSeeOnly, onToggle: _toggleMustSee)),
+        // Panel ya da şehir araması açıkken dışarıya ilk dokunuş onu kapatır
+        // (pinlere dokunmak dahil).
+        if (floatingTop && (_categoryOpen || _citySearchOpen))
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                FocusManager.instance.primaryFocus?.unfocus();
+                setState(() {
+                  _citySearchOpen = false;
+                  _categoryOpen = false;
+                });
+              },
+            ),
+          ),
+        if (floatingTop)
+          Positioned(top: 0, left: 0, right: 0, child: _buildTopControls()),
         if (!_isRouteVisible && !isSingleMode)
           AnimatedPositioned(
               duration: const Duration(milliseconds: 300),
@@ -1649,10 +1791,22 @@ class _MapScreenState extends State<MapScreen>
               bottom: _isSliderVisible ? 364 : 88,
               // Fotoğraf tuşuyla (52) aynı dikey eksende: 16 + (52 - 44) / 2
               right: 20,
-              child: _MapRoundButton(
-                  icon: Icons.my_location_rounded,
-                  tooltip: 'Konumuma git',
-                  onTap: _goToMyLocation)),
+              // Konum bilinmiyorsa (izin yok) ya da bakılan şehirde
+              // değilsek tuş bir işe yaramaz: gizlenir.
+              child: ValueListenableBuilder<Position?>(
+                  valueListenable: CurrentLocationLayer.position,
+                  builder: (_, pos, __) {
+                    final show = _userInShownCity(pos);
+                    return IgnorePointer(
+                        ignoring: !show,
+                        child: AnimatedOpacity(
+                            duration: const Duration(milliseconds: 200),
+                            opacity: show ? 1 : 0,
+                            child: _MapRoundButton(
+                                icon: Icons.my_location_rounded,
+                                tooltip: 'Konumuma git',
+                                onTap: _goToMyLocation)));
+                  })),
         if (!_isRouteVisible && !isSingleMode)
           AnimatedPositioned(
               duration: const Duration(milliseconds: 300),

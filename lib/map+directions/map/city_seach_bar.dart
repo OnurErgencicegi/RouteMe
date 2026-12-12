@@ -1,6 +1,7 @@
 // ignore: file_names
 import 'package:flutter/material.dart';
 import 'package:routeappyeni/globals.dart';
+import 'package:routeappyeni/mainpage.dart' show cityDisplayName;
 import 'package:routeappyeni/map+directions/cityNameToIdModel.dart';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
@@ -20,7 +21,11 @@ class CitySearchBar extends StatefulWidget {
   // cityName: map.dart'ta cityNameToCoords[cityName] ile kamera hareketi yapılır
   final Function(int selectedCityId, String cityName) onCitySelected;
 
-  const CitySearchBar({super.key, required this.onCitySelected});
+  /// Verilirse kutu haritanın üstünde açılmış arama gibi davranır: klavye
+  /// kendiliğinden açılır ve sağda kapatma tuşu görünür.
+  final VoidCallback? onClose;
+
+  const CitySearchBar({super.key, required this.onCitySelected, this.onClose});
 
   @override
   State<CitySearchBar> createState() => _CitySearchBarState();
@@ -74,25 +79,23 @@ class _CitySearchBarState extends State<CitySearchBar> {
         return AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           decoration: BoxDecoration(
-            color: _bgColor,
-            borderRadius: BorderRadius.circular(14),
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: focusNode.hasFocus ? _tealMid : _border,
-              width: focusNode.hasFocus ? 1.5 : 1.0,
+              color: focusNode.hasFocus ? _tealMid : const Color(0xFFE6E9ED),
             ),
-            boxShadow: focusNode.hasFocus
-                ? [
-                    BoxShadow(
-                      color: _teal.withOpacity(0.10),
-                      blurRadius: 12,
-                      offset: const Offset(0, 3),
-                    )
-                  ]
-                : [],
+            boxShadow: const [
+              BoxShadow(
+                  color: Color(0x1F000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 2)),
+            ],
           ),
           child: TextField(
             controller: controller,
             focusNode: focusNode,
+            autofocus: widget.onClose != null,
+            textInputAction: TextInputAction.search,
             onEditingComplete: onEditingComplete,
             style: const TextStyle(
               fontSize: 14,
@@ -100,7 +103,16 @@ class _CitySearchBarState extends State<CitySearchBar> {
               fontWeight: FontWeight.w500,
             ),
             decoration: InputDecoration(
-              hintText: 'Hangi şehri keşfetmek istiyorsun?',
+              hintText: 'Şehir ara',
+              isDense: true,
+              suffixIcon: widget.onClose == null
+                  ? null
+                  : IconButton(
+                      tooltip: 'Kapat',
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close_rounded,
+                          size: 19, color: _textMuted),
+                    ),
               hintStyle: const TextStyle(color: _textMuted, fontSize: 14),
               prefixIcon: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -111,15 +123,15 @@ class _CitySearchBarState extends State<CitySearchBar> {
                 ),
               ),
               prefixIconConstraints: const BoxConstraints(
-                minWidth: 44,
-                minHeight: 44,
+                minWidth: 40,
+                minHeight: 40,
               ),
               errorText: _searchError,
               errorStyle:
                   const TextStyle(fontSize: 11, color: Color(0xFFE53935)),
               border: InputBorder.none,
               contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 4, vertical: 13),
+                  const EdgeInsets.symmetric(horizontal: 4, vertical: 11),
             ),
           ),
         );
@@ -132,10 +144,12 @@ class _CitySearchBarState extends State<CitySearchBar> {
             elevation: 0,
             child: Container(
               margin: const EdgeInsets.only(top: 6),
+              // Liste ekrandan taşmasın: kutuyla aynı genişlik.
+              width: MediaQuery.of(context).size.width - 32,
               constraints: const BoxConstraints(maxHeight: 240),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: _border),
                 boxShadow: [
                   BoxShadow(
@@ -146,7 +160,7 @@ class _CitySearchBarState extends State<CitySearchBar> {
                 ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(12),
                 child: ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   shrinkWrap: true,
@@ -154,7 +168,8 @@ class _CitySearchBarState extends State<CitySearchBar> {
                   itemCount: options.length,
                   itemBuilder: (context, index) {
                     final option = options.elementAt(index);
-                    final label = option[0].toUpperCase() + option.substring(1);
+                    final label = cityDisplayName(cityNameToId[option]) ??
+                        option[0].toUpperCase() + option.substring(1);
                     final isLast = index == options.length - 1;
 
                     return Column(
