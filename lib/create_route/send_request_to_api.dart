@@ -1,9 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:routeappyeni/flask_request/api_provider.dart';
-import 'package:routeappyeni/map+directions/map/category/types.dart';
 
 final String baseUrl = ApiProvider().baseUrl;
 
@@ -37,18 +35,9 @@ Future<RouteRequestResult?> sendRouteRequestToApi({
 }) async {
   final apiProvider = ApiProvider();
 
-  // must_see_only açıksa kategori filtresi uygulanmaz
-  List<int> categoryIds = [];
-  if (!mustSeeOnly) {
-    const FlutterSecureStorage secureStorage = FlutterSecureStorage();
-    final List<Future<MapEntry<int, bool>>> reads =
-        categories.map((category) async {
-      final val = await secureStorage.read(key: 'category_${category.id}');
-      return MapEntry(category.id, val == 'true');
-    }).toList();
-    final results = await Future.wait(reads);
-    categoryIds = results.where((e) => e.value).map((e) => e.key).toList();
-  }
+  // Rota, haritadaki kategori seçiminden bağımsızdır: kategori gönderilmez,
+  // sunucu gezmeye değer yerlerden seçer.
+  const List<int> categoryIds = [];
 
   final Map<String, dynamic> requestBody = {
     "city_id": cityId,

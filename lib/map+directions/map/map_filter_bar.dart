@@ -180,7 +180,7 @@ const List<_Group> _groups = [
 /// tek dokunuşla seçilir ve kendi alt türlerinin tamamını kapsar. Hiçbiri
 /// seçili değilse hepsi görünür; harita dokunur dokunmaz değişir ("Uygula"
 /// yok). Seçim eski kategori listesiyle aynı yerde saklanır (`category_<id>`),
-/// çünkü haritanın ilk yüklemesi ve rota oluşturma oradan okur.
+/// çünkü haritanın ilk yüklemesi oradan okur. Rota oluşturmayı etkilemez.
 class MapCategoryBar extends StatefulWidget {
   /// Kategori tuşunun yanında duran tuş (Görülmeye değer).
   final Widget? trailing;
