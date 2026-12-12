@@ -1822,7 +1822,7 @@ class _MustSeeToggle extends StatelessWidget {
               Icon(active ? Icons.star_rounded : Icons.star_outline_rounded,
                   size: 18, color: active ? _teal : const Color(0xFF1C1C1C)),
               const SizedBox(width: 6),
-              Text('Görülmesi gerekenler',
+              Text('Görülmeye değer',
                   style: TextStyle(
                       fontSize: 13,
                       letterSpacing: -0.2,

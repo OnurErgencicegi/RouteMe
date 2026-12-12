@@ -1,7 +1,7 @@
 // 📁 lib/must_see_page.dart
 //
 // Bir şehrin görülmesi gereken yerleri, ilçelere ayrılmış tam sayfa liste.
-// Ana sayfadaki "Görülmesi gerekenler" başlığından açılır. Her ilçenin
+// Ana sayfadaki "Görülmeye değer" başlığından açılır. Her ilçenin
 // altında o ilçeye özel rota oluşturma tuşu vardır.
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -94,7 +94,7 @@ class _MustSeePageState extends State<MustSeePage> {
   Widget build(BuildContext context) {
     final entries = widget.byDistrict.entries.toList();
     return Scaffold(
-      appBar: AppBar(title: Text('Görülmesi gerekenler · ${widget.cityName}')),
+      appBar: AppBar(title: Text('Görülmeye değer · ${widget.cityName}')),
       body: ListView.builder(
         padding: const EdgeInsets.only(top: 4, bottom: 28),
         itemCount: entries.length,

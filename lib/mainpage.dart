@@ -1,7 +1,7 @@
 // 📁 lib/mainpage.dart
 
 import 'dart:math';
-import 'dart:ui' show FontFeature, ImageFilter;
+import 'dart:ui' show ImageFilter;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -35,7 +35,14 @@ bool _isValidCityId(int? id) => id != null && id > 0;
 /// vurguladığı için bölüm hiç çizilmez.
 const int _minSectionItems = 2;
 
-/// Türkiye kapsamında "Görülmesi gerekenler" için örnek alınan şehirler:
+/// Sayfanın yuvarlak köşeli üst kenarı: kapağın üstüne binen pay ve köşe
+/// (Buradaydım ve Rota oluştur sayfalarındaki köşeyle aynı).
+const double _sheetLip = 24;
+
+/// Açılışta beliren parçaların eğrisi.
+const Curve _riseCurve = Cubic(0.2, 0.7, 0.2, 1);
+
+/// Türkiye kapsamında "Görülmeye değer" için örnek alınan şehirler:
 /// İstanbul, Antalya, İzmir, Nevşehir, Ankara, Muğla.
 const List<int> _featuredCityIds = [34, 7, 35, 50, 6, 48];
 
@@ -144,10 +151,6 @@ const Map<int, String> _typeLabels = {
   28: 'Anıt',
   39: 'Seyir noktası',
 };
-
-String _thousands(int n) => n
-    .toString()
-    .replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]}.');
 
 double _rating(Map<String, dynamic> c) =>
     (c['coord_rating'] as num?)?.toDouble() ?? 0;
@@ -264,8 +267,26 @@ class _MainPageContent extends StatefulWidget {
   State<_MainPageContent> createState() => _MainPageContentState();
 }
 
-class _MainPageContentState extends State<_MainPageContent> {
+class _MainPageContentState extends State<_MainPageContent>
+    with SingleTickerProviderStateMixin {
   final ApiProvider _api = ApiProvider();
+  final ScrollController _scroll = ScrollController();
+
+  /// Açılış: şehir adı ve fotoğraf satırı belirir, sayfa yerine oturur.
+  late final AnimationController _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  );
+  bool _introStarted = false;
+  late final Animation<double> _sheetIn = CurvedAnimation(
+      parent: _intro, curve: const Interval(0, 0.7, curve: _riseCurve));
+  late final Animation<double> _nameIn = CurvedAnimation(
+      parent: _intro, curve: const Interval(0.12, 0.82, curve: _riseCurve));
+  late final Animation<double> _captionIn = CurvedAnimation(
+      parent: _intro, curve: const Interval(0.3, 1, curve: _riseCurve));
+
+  /// Şehir seçme sayfasının listesi; ilk açılışta bir kez indirilir.
+  List<Map<String, dynamic>>? _cities;
 
   _Scope _scope = _Scope.turkey;
   int? _selectedCityId;
@@ -278,14 +299,11 @@ class _MainPageContentState extends State<_MainPageContent> {
   List<Map<String, dynamic>> _topCoordsRecent = [];
   List<Map<String, dynamic>> _leaderboard = [];
   List<Map<String, dynamic>> _mustSee = [];
-  bool _mustSeeNearUser = false;
-  int _mustSeeTotal = 0;
 
   /// İlçe adı → o ilçedeki fotoğraflı görülmesi gereken yerler (çoktan aza).
   Map<String, List<Map<String, dynamic>>> _districtMustSee = {};
   List<Map<String, dynamic>> _coverPool = [];
   int _coverIndex = 0;
-  int _placeTotal = 0;
 
   // ── Notification ──────────────────────────────────────────────────────────
   int _unreadCount = 0;
@@ -295,6 +313,26 @@ class _MainPageContentState extends State<_MainPageContent> {
     super.initState();
     _fetchUnreadCount();
     _initPermissionAndLoad();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_introStarted) return;
+    _introStarted = true;
+    // Cihazda hareket azaltma açıksa açılış hareketi yapılmaz.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _intro.value = 1;
+    } else {
+      _intro.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    _scroll.dispose();
+    super.dispose();
   }
 
   @override
@@ -466,21 +504,6 @@ class _MainPageContentState extends State<_MainPageContent> {
     }
   }
 
-  /// Başlığın altındaki tek satırlık özet; yalnızca bilinen sayılar yazılır.
-  String get _scopeFacts {
-    if (_scope == _Scope.turkey) {
-      return [
-        '81 il',
-        if (_recentRoutes.isNotEmpty) '${_recentRoutes.length} yeni rota',
-      ].join(' · ');
-    }
-    return [
-      if (_mustSeeTotal > 0) '$_mustSeeTotal görülmesi gereken yer',
-      if (_placeTotal > 0) '${_thousands(_placeTotal)} mekân',
-      if (_recentRoutes.isNotEmpty) '${_recentRoutes.length} rota',
-    ].join(' · ');
-  }
-
   String get _scopeLabel {
     switch (_scope) {
       case _Scope.myCity:
@@ -510,12 +533,10 @@ class _MainPageContentState extends State<_MainPageContent> {
     final seed = DateTime.now().difference(DateTime(2024)).inDays;
     final picked = <Map<String, dynamic>>[];
     var nearUser = false;
-    var mustTotal = 0;
     // Kapak için: tek şehirde o şehrin tüm işaretli yerleri, Türkiye'de
     // seçkiye giren yerler.
     final coverSource = <Map<String, dynamic>>[];
     final byDistrict = <String, List<Map<String, dynamic>>>{};
-    var placeTotal = 0;
     Position? userPos;
     if (single && _locationPermissionGranted) {
       try {
@@ -557,7 +578,6 @@ class _MainPageContentState extends State<_MainPageContent> {
             c['must_see'] == true || c['must_see'] == 1;
         final curated = withImage.where(isMust).toList();
         final pool = curated.length >= 3 ? curated : withImage;
-        mustTotal += all.where(isMust).length;
         if (single) {
           coverSource.addAll(curated);
           final names = <String>{};
@@ -568,7 +588,6 @@ class _MainPageContentState extends State<_MainPageContent> {
             if (d != null) byDistrict.putIfAbsent(d.name, () => []).add(c);
           }
         }
-        placeTotal += all.length;
 
         // Puan: yarısı mekânın kendi puanı, yarısı yakınlık. Uzaktaki ünlü
         // yer (ör. 30 km ötedeki antik kent) merkezdekilerin arkasına düşer.
@@ -592,6 +611,8 @@ class _MainPageContentState extends State<_MainPageContent> {
           if (!seen.add(_nameKey(c))) continue;
           picked.add({
             ...c,
+            // Türkiye görünümünde kapaktaki yerin hangi şehirde olduğu.
+            '_cityId': id,
             if (nearUser)
               '_km': _distanceKm(
                   refLat,
@@ -617,12 +638,18 @@ class _MainPageContentState extends State<_MainPageContent> {
         final entries = byDistrict.entries.toList()
           ..sort((a, b) => b.value.length.compareTo(a.value.length));
         _districtMustSee = {for (final e in entries) e.key: e.value};
-        _mustSeeNearUser = nearUser;
-        _mustSeeTotal = mustTotal;
+        // Yeni yerler indirilip liste yeniden kurulunca (sync: false) kapak
+        // birkaç saniye sonra başka fotoğrafa atlamasın: eskisi duruyorsa kalır.
+        final prevId = sync || _coverPool.isEmpty
+            ? null
+            : _coverPool[_coverIndex % _coverPool.length]['id'];
         _coverPool = _buildCoverPool(coverSource);
+        final kept = prevId == null
+            ? -1
+            : _coverPool.indexWhere((c) => c['id'] == prevId);
         // Her açılışta ve yenilemede havuzdan bir fotoğraf seçilir.
-        _coverIndex = Random().nextInt(max(1, _coverPool.length));
-        _placeTotal = placeTotal;
+        _coverIndex =
+            kept >= 0 ? kept : Random().nextInt(max(1, _coverPool.length));
       });
     }
   }
@@ -659,62 +686,79 @@ class _MainPageContentState extends State<_MainPageContent> {
     }
   }
 
-  void _onScopeTap(_Scope scope) async {
-    if (scope == _Scope.myCity) {
-      if (!_locationPermissionGranted) {
-        _showSnackbar(
-          '📍 "Şehrim" için GPS konum iznini aktif etmelisiniz.',
-          actionLabel: 'İzin Ver',
-          onAction: _requestLocationPermission,
-        );
-        return;
-      }
-      if (!_isValidCityId(globalCityId)) {
-        _showSnackbar(
-            'Şehriniz tespit edilemedi. Konum servisinin açık olduğundan emin olun.');
-        return;
-      }
-    }
-
-    if (scope == _Scope.otherCity) {
-      await _showCityPicker();
+  /// "Şehrim" seçilemiyorsa nedenini söyler (bugünkü uyarılar). İzin verilir
+  /// ve şehir bulunursa ana sayfa Şehrim'e geçer ve [onReady] çağrılır.
+  void _explainMyCity({VoidCallback? onReady}) {
+    if (!_locationPermissionGranted) {
+      _showSnackbar(
+        '📍 "Şehrim" için GPS konum iznini aktif etmelisiniz.',
+        actionLabel: 'İzin Ver',
+        onAction: () async {
+          await _requestLocationPermission();
+          if (!mounted || !_myCityEnabled) return;
+          if (_scroll.hasClients) _scroll.jumpTo(0);
+          onReady?.call();
+        },
+      );
       return;
     }
+    _showSnackbar(
+        'Şehriniz tespit edilemedi. Konum servisinin açık olduğundan emin olun.');
+  }
 
-    if (_scope == scope) return;
-    setState(() => _scope = scope);
+  /// Şehir seçme sayfasında yapılan seçim: ana sayfa o yere göre yenilenir
+  /// ve en üste döner.
+  void _selectScope(_Scope scope, {int? cityId, String? cityName}) {
+    if (scope == _Scope.myCity && !_myCityEnabled) {
+      _explainMyCity();
+      return;
+    }
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    final same = _scope == scope &&
+        (scope != _Scope.otherCity || _selectedCityId == cityId);
+    if (same) return;
+    setState(() {
+      _scope = scope;
+      if (scope == _Scope.otherCity) {
+        _selectedCityId = cityId;
+        _selectedCityName = cityName ?? '';
+      }
+    });
     _load();
   }
 
-  Future<void> _showCityPicker() async {
-    List<Map<String, dynamic>> cities = [];
+  Future<List<Map<String, dynamic>>> _fetchCities() async {
+    if (_cities != null) return _cities!;
     try {
       final resp = await Supabase.instance.client
           .from('cities')
           .select('id, name')
           .order('name');
-      cities = List<Map<String, dynamic>>.from(resp);
+      final list = List<Map<String, dynamic>>.from(resp);
+      if (list.isNotEmpty) _cities = list;
+      return list;
     } catch (e) {
       debugPrint('❌ cities fetch error: $e');
+      return [];
     }
-    if (!mounted) return;
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _CityPickerSheet(
-        cities: cities,
-        selectedId: _selectedCityId,
-        onSelect: (id, name) {
-          setState(() {
-            _scope = _Scope.otherCity;
-            _selectedCityId = id;
-            _selectedCityName = name;
-          });
-          _load();
-        },
+  }
+
+  /// "Şehir seç" düğmesi: alttan gelen tam sayfa.
+  void _openCityPicker() {
+    Navigator.of(context).push(_CityPickerRoute(
+      page: _CityPickerPage(
+        cities: _fetchCities(),
+        scope: _scope,
+        selectedCityId: _selectedCityId,
+        myCityName: _plateName(widget.cityId) ?? '',
+        myCityEnabled: _myCityEnabled,
+        myCityHint: _locationPermissionGranted
+            ? 'Şehrin tespit ediliyor…'
+            : 'Konum izni gerekli',
+        onPick: _selectScope,
+        onMyCityUnavailable: (close) => _explainMyCity(onReady: close),
       ),
-    );
+    ));
   }
 
   /// [among]: yerin içinden seçildiği liste. Verilirse açılan sayfada yana
@@ -789,6 +833,7 @@ class _MainPageContentState extends State<_MainPageContent> {
         color: _teal,
         onRefresh: _load,
         child: CustomScrollView(
+          controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             _buildAppBar(r),
@@ -800,21 +845,21 @@ class _MainPageContentState extends State<_MainPageContent> {
               )
             else
               SliverList(
+                // Sayfanın yuvarlak köşeli üst kenarı kapakta çizilir; içerik
+                // açılışta onunla birlikte aşağıdan yerine oturur.
                 delegate: SliverChildListDelegate([
-                  if (!_isValidCityId(widget.cityId))
+                  if (!_isValidCityId(widget.cityId)) ...[
                     _CityDetectingBanner(r: r),
-                  SizedBox(height: r.isTablet ? 30 : 24),
+                    const SizedBox(height: 24),
+                  ],
+                  // Telefonda boşluk kapaktaki 24'lük kenarın içinde.
+                  if (r.isTablet) const SizedBox(height: 6),
                   if (_mustSee.length >= 3) ...[
                     _SectionHeader(
-                      title: 'Görülmesi gerekenler',
+                      title: 'Görülmeye değer',
                       icon: Icons.star_rounded,
                       // İlçe verisi olan şehirde başlık tam listeyi açar.
                       onTap: _districtMustSee.isEmpty ? null : _openMustSeePage,
-                      subtitle: _mustSeeNearUser
-                          ? 'Sana yakın, en yüksek puanlı yerler'
-                          : (_scope == _Scope.turkey
-                              ? 'Türkiye\'nin öne çıkan yerleri'
-                              : 'Merkeze yakın, en yüksek puanlı yerler'),
                       r: r,
                     ),
                     SizedBox(height: r.isTablet ? 18 : 14),
@@ -830,7 +875,6 @@ class _MainPageContentState extends State<_MainPageContent> {
                     _SectionHeader(
                       title: 'Rotalar',
                       icon: Icons.route_rounded,
-                      subtitle: 'En yeni ve en çok beğenilenler',
                       onTap: () => Navigator.push(
                         context,
                         MaterialPageRoute(
@@ -857,7 +901,6 @@ class _MainPageContentState extends State<_MainPageContent> {
                     _SectionHeader(
                       title: 'En çok ziyaret edilenler',
                       icon: Icons.emoji_events_rounded,
-                      subtitle: 'Başkaları en çok nereye gitmiş?',
                       r: r,
                     ),
                     SizedBox(height: r.isTablet ? 18 : 14),
@@ -887,9 +930,6 @@ class _MainPageContentState extends State<_MainPageContent> {
                     _SectionHeader(
                       title: 'En çok gezenler',
                       icon: Icons.military_tech_rounded,
-                      subtitle: _scope == _Scope.turkey
-                          ? 'Türkiye geneli sıralama'
-                          : '$_scopeLabel sıralaması',
                       r: r,
                     ),
                     SizedBox(height: r.isTablet ? 18 : 14),
@@ -902,7 +942,7 @@ class _MainPageContentState extends State<_MainPageContent> {
                   SizedBox(
                       height: (r.isTablet ? 48 : 36) +
                           MediaQuery.paddingOf(context).bottom),
-                ]),
+                ].map((w) => _Rise(anim: _sheetIn, child: w)).toList()),
               ),
           ],
         ),
@@ -940,13 +980,35 @@ class _MainPageContentState extends State<_MainPageContent> {
   Map<String, dynamic>? get _coverPlace =>
       _coverPool.isEmpty ? null : _coverPool[_coverIndex % _coverPool.length];
 
+  /// Kapaktaki fotoğrafın altındaki satır: yerin adı ve nerede olduğu.
+  /// Şehirde ilçe, Türkiye görünümünde şehir yazılır.
+  String _coverCaption(Map<String, dynamic> cover) {
+    final name = (cover['name'] as String? ?? '').trim();
+    String? where;
+    if (_scope == _Scope.turkey) {
+      where = _plateName(cover['_cityId'] as int?);
+    } else {
+      final cityId = _activeCityId;
+      final lat = cover['latitude'], lon = cover['longitude'];
+      if (_isValidCityId(cityId) && lat is num && lon is num) {
+        where =
+            nearestDistrict(cityId!, lat.toDouble(), lon.toDouble())?.name;
+      }
+    }
+    return (where == null || where.isEmpty) ? name : '$name · $where';
+  }
+
   SliverAppBar _buildAppBar(_R r) {
     const toolbar = 48.0;
-    const expanded = 268.0;
+    // Kapağın görünen boyu 268; sayfanın yuvarlak kenarı kapağın altına 24
+    // biner, yani fotoğraf o köşelerin arkasında da vardır.
+    const expanded = 268.0 + _sheetLip;
     final cover = _coverPlace;
     final coverUrl = cover == null
         ? ''
         : _thumbUrl(cover['imageUrl'] as String? ?? '', width: 1080);
+    final hasCaption = cover != null && coverUrl.isNotEmpty;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return SliverAppBar(
       pinned: true,
       stretch: true,
@@ -960,310 +1022,244 @@ class _MainPageContentState extends State<_MainPageContent> {
       flexibleSpace: LayoutBuilder(
         builder: (context, cons) {
           final top = MediaQuery.paddingOf(context).top;
-          // 1 = tam açık, 0 = küçülmüş.
-          final t = ((cons.maxHeight - top - toolbar) / (expanded - toolbar))
-              .clamp(0.0, 1.0);
-          final big = Curves.easeOut.transform(((t - 0.3) / 0.7).clamp(0, 1));
-          final small = 1 - Curves.easeIn.transform((t / 0.4).clamp(0, 1));
-          // Yazılar fotoğraftan önce kaybolur; böylece kaydırırken üst üste
-          // binmezler.
-          final text = Curves.easeOut.transform(((t - 0.6) / 0.4).clamp(0, 1));
-          final chip =
-              Curves.easeOut.transform(((t - 0.82) / 0.18).clamp(0, 1));
+          final full = top + expanded;
+          final range = expanded - toolbar;
+          // Kaydırılan miktar: 0 = tam açık.
+          final shrink = (full - cons.maxHeight).clamp(0.0, range);
+          // Önce yazı kaybolur (150'de); üst şerit en son, sayfanın kenarı
+          // şeride vardığında gelir.
+          final fade = (1 - shrink / 150).clamp(0.0, 1.0);
+          final bar = ((shrink - (range - 58)) / 36).clamp(0.0, 1.0);
+          final onPhoto = bar < 0.5;
+          final coverH = max(full, cons.maxHeight);
           return AnnotatedRegion<SystemUiOverlayStyle>(
             value: SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
               statusBarIconBrightness:
-                  t > 0.4 ? Brightness.light : Brightness.dark,
-              statusBarBrightness: t > 0.4 ? Brightness.dark : Brightness.light,
+                  onPhoto ? Brightness.light : Brightness.dark,
+              statusBarBrightness: onPhoto ? Brightness.dark : Brightness.light,
             ),
             child: ClipRect(
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Küçülmüş halin cam zemini
-                  BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: _bg.withOpacity(0.8),
-                        border: Border(
-                          bottom: BorderSide(
-                              color: Colors.black.withOpacity(0.08 * small)),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Açık hal: şehrin fotoğrafı, üstünde teal geçiş
-                  Opacity(
-                    opacity: big,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [_teal, Color(0xFF14665C)],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
+                  // Kapak: fotoğraf kendi renginde; üstte hafif koyuluk,
+                  // teal yalnızca altta yazının arkasında.
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: coverH,
+                    child: Opacity(
+                      opacity: 1 - bar,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Fotoğraf yoksa bugünkü teal zemin
+                          const DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [_teal, Color(0xFF14665C)],
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                              ),
                             ),
                           ),
-                        ),
-                        if (coverUrl.isNotEmpty)
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 900),
-                            layoutBuilder: (current, previous) => Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                ...previous,
-                                if (current != null) current,
-                              ],
-                            ),
-                            child: CachedNetworkImage(
-                              key: ValueKey(coverUrl),
-                              imageUrl: coverUrl,
-                              fit: BoxFit.cover,
-                              alignment: const Alignment(0, -0.2),
-                              memCacheWidth: 1080,
-                              fadeInDuration: const Duration(milliseconds: 350),
-                              placeholder: (_, __) => const SizedBox.shrink(),
-                              errorWidget: (_, __, ___) =>
-                                  const SizedBox.shrink(),
-                            ),
-                          ),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [
-                                Color(0x660B3A34),
-                                Color(0x220B3A34),
-                                Color(0xCC0F5F55),
-                                Color(0xF20E574E),
-                              ],
-                              stops: [0.0, 0.3, 0.72, 1.0],
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Fotoğrafın neresi olduğu: dokununca o yer açılır
-                  if (cover != null && coverUrl.isNotEmpty)
-                    Positioned(
-                      top: top + 8,
-                      left: r.hPad,
-                      right: 80,
-                      child: IgnorePointer(
-                        ignoring: chip < 0.5,
-                        child: Opacity(
-                          opacity: chip,
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: _Pressable(
-                              onTap: () => _openCoordOnMap(cover),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withOpacity(0.32),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                      color: Colors.white.withOpacity(0.25)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                          if (coverUrl.isNotEmpty)
+                            // Fotoğraf sayfadan yavaş kayar.
+                            Positioned(
+                              top: -shrink * 0.22,
+                              left: 0,
+                              right: 0,
+                              height: coverH,
+                              child: AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 900),
+                                layoutBuilder: (current, previous) => Stack(
+                                  fit: StackFit.expand,
                                   children: [
-                                    const Icon(Icons.photo_camera_rounded,
-                                        size: 13, color: Colors.white),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        cover['name'] as String? ?? '',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    const Icon(Icons.chevron_right_rounded,
-                                        size: 15, color: Colors.white),
+                                    ...previous,
+                                    if (current != null) current,
                                   ],
                                 ),
+                                child: _BreathingPhoto(
+                                  key: ValueKey(coverUrl),
+                                  url: coverUrl,
+                                  still: reduceMotion || bar >= 1,
+                                ),
                               ),
                             ),
+                          const _CoverTint(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // Büyük şehir adı, altında fotoğraftaki yer. Alt kenarı
+                  // sayfanın kenarından 16 yukarıda; fotoğraftan biraz hızlı
+                  // kayar ve sayfanın altına girer.
+                  if (fade > 0)
+                    Positioned(
+                      left: r.hPad,
+                      right: r.hPad,
+                      bottom: _sheetLip +
+                          16 -
+                          shrink * 0.7 -
+                          (hasCaption ? _captionTapPad : 0),
+                      child: IgnorePointer(
+                        ignoring: fade < 0.5,
+                        child: Opacity(
+                          opacity: fade,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _Rise(
+                                anim: _nameIn,
+                                from: 10,
+                                fade: true,
+                                // Uzun şehir adı sığmazsa küçülür.
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    _scopeTitle,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 42,
+                                      height: 46 / 42,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -1.6,
+                                      shadows: [
+                                        Shadow(
+                                          color: Color(0x7304322C),
+                                          offset: Offset(0, 2),
+                                          blurRadius: 16,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (cover != null && hasCaption)
+                                _Rise(
+                                  anim: _captionIn,
+                                  from: 10,
+                                  fade: true,
+                                  child: _CoverCaption(
+                                    text: _coverCaption(cover),
+                                    onTap: () => _openCoordOnMap(cover),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
                     ),
-                  // Açık hal: şehir adı, özet satırı, kapsam seçimi
+                  // Sayfanın yuvarlak köşeli üst kenarı. Şerit gelirken köşe
+                  // düzleşir ve gölge kaybolur.
                   Positioned(
-                    left: r.hPad,
-                    right: r.hPad,
-                    bottom: 18,
-                    child: IgnorePointer(
-                      ignoring: text < 0.5,
-                      child: Opacity(
-                        opacity: text,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _scopeTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 38,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -1.3,
-                                height: 1.05,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              _scopeFacts.isEmpty
-                                  ? 'Keşfet · Gez · Paylaş'
-                                  : _scopeFacts,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.92),
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Row(
-                              children: [
-                                Expanded(
-                                    child: _ScopePill(
-                                  label: 'Şehrim',
-                                  icon: _myCityEnabled
-                                      ? Icons.home_rounded
-                                      : Icons.location_off_rounded,
-                                  active: _scope == _Scope.myCity,
-                                  onTap: () => _onScopeTap(_Scope.myCity),
-                                  disabled: !_myCityEnabled,
-                                  r: r,
-                                )),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                    child: _ScopePill(
-                                  label: 'Türkiye',
-                                  icon: Icons.public_rounded,
-                                  active: _scope == _Scope.turkey,
-                                  onTap: () => _onScopeTap(_Scope.turkey),
-                                  r: r,
-                                )),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                    child: _ScopePill(
-                                  label: _scope == _Scope.otherCity &&
-                                          _selectedCityName.isNotEmpty
-                                      ? _selectedCityName
-                                      : 'Şehir seç',
-                                  icon: Icons.location_city_rounded,
-                                  active: _scope == _Scope.otherCity,
-                                  onTap: () => _onScopeTap(_Scope.otherCity),
-                                  showChevron: true,
-                                  r: r,
-                                )),
-                              ],
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: _sheetLip,
+                    child: _Rise(
+                      anim: _sheetIn,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: _bg,
+                          borderRadius: BorderRadius.vertical(
+                              top: Radius.circular(_sheetLip * (1 - bar))),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF043C35)
+                                  .withOpacity(0.2 * (1 - bar)),
+                              offset: const Offset(0, -10),
+                              blurRadius: 22,
                             ),
                           ],
                         ),
                       ),
                     ),
                   ),
-                  // Küçülmüş hal: ortada şehir adı
-                  Positioned(
-                    top: top,
-                    left: 64,
-                    right: 64,
-                    height: toolbar,
-                    child: IgnorePointer(
-                      child: Opacity(
-                        opacity: small,
-                        child: Center(
-                          child: Text(
-                            _scopeTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: _textPrimary,
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.3,
+                  // Kaydırınca gelen şeridin zemini: bulanık cam, alt çizgi.
+                  if (bar > 0)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: top + toolbar,
+                      child: ClipRect(
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(
+                              sigmaX: 22 * bar, sigmaY: 22 * bar),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: _bg.withOpacity(0.8 * bar),
+                              border: Border(
+                                bottom: BorderSide(
+                                    color:
+                                        Colors.black.withOpacity(0.08 * bar)),
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  // Bildirimler: her iki halde de sağ üstte
+                  // Şeritte solda şehir adı; sağda iki hâlde de aynı yerde
+                  // duran "Şehir seç" ve zil.
                   Positioned(
-                    top: top + 5,
-                    right: r.hPad,
-                    child: _Pressable(
-                      onTap: _showNotifications,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: Color.lerp(Colors.white,
-                                  Colors.white.withOpacity(0.22), big),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Color.lerp(const Color(0xFFE6E9EC),
-                                    Colors.white.withOpacity(0.4), big)!,
+                    top: top + 2,
+                    left: 17,
+                    right: 17,
+                    height: 44,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: IgnorePointer(
+                            child: Opacity(
+                              opacity: bar,
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.location_on_rounded,
+                                      size: 18, color: _teal),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      _scopeTitle,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: _textPrimary,
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -0.1,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            child: Icon(
-                              _unreadCount > 0
-                                  ? Icons.notifications_rounded
-                                  : Icons.notifications_none_rounded,
-                              color:
-                                  Color.lerp(_textPrimary, Colors.white, big),
-                              size: 20,
                             ),
                           ),
-                          if (_unreadCount > 0)
-                            Positioned(
-                              right: -3,
-                              top: -3,
-                              child: Container(
-                                padding: const EdgeInsets.all(3),
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFFE53935),
-                                  shape: BoxShape.circle,
-                                ),
-                                constraints: const BoxConstraints(
-                                    minWidth: 18, minHeight: 18),
-                                child: Text(
-                                  _unreadCount > 99
-                                      ? '99+'
-                                      : _unreadCount.toString(),
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 8),
+                        _TopButton(
+                          glass: 1 - bar,
+                          icon: Icons.location_city_rounded,
+                          label: 'Şehir seç',
+                          onTap: _openCityPicker,
+                        ),
+                        const SizedBox(width: 10),
+                        _TopButton(
+                          glass: 1 - bar,
+                          icon: _unreadCount > 0
+                              ? Icons.notifications_rounded
+                              : Icons.notifications_none_rounded,
+                          badge: _unreadCount,
+                          onTap: _showNotifications,
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -1277,7 +1273,309 @@ class _MainPageContentState extends State<_MainPageContent> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Görülmesi gerekenler — fotoğraflı yatay şerit
+// Kapak parçaları
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Fotoğraf satırının dokunma alanını 44'e tamamlamak için altına eklenen pay.
+const double _captionTapPad = 18;
+
+/// Kapağın perdesi: üstte hafif koyuluk (durum çubuğu ve düğmeler okunsun),
+/// ortada perde yok, altta yazının arkasında teal.
+class _CoverTint extends StatelessWidget {
+  const _CoverTint();
+
+  @override
+  Widget build(BuildContext context) => const Stack(
+        fit: StackFit.expand,
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x5C062834), Color(0x00062834)],
+                stops: [0, 0.26],
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x000E6E62),
+                  Color(0x8F0E6E62),
+                  Color(0xED0D685D),
+                  Color(0xFF0E6E62),
+                ],
+                stops: [0.41, 0.57, 0.74, 0.91],
+              ),
+            ),
+          ),
+        ],
+      );
+}
+
+/// Kapak fotoğrafı: çok yavaş yaklaşıp uzaklaşır (26 sn'de 1,0 → 1,1).
+/// [still] ise durur: cihazda hareket azaltma açıkken ya da kapak örtülünce.
+class _BreathingPhoto extends StatefulWidget {
+  final String url;
+  final bool still;
+
+  const _BreathingPhoto({super.key, required this.url, required this.still});
+
+  @override
+  State<_BreathingPhoto> createState() => _BreathingPhotoState();
+}
+
+class _BreathingPhotoState extends State<_BreathingPhoto>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 26),
+  );
+  late final Animation<double> _scale = Tween(begin: 1.0, end: 1.1)
+      .animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut));
+
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_BreathingPhoto old) {
+    super.didUpdateWidget(old);
+    if (old.still != widget.still) _sync();
+  }
+
+  void _sync() {
+    if (widget.still) {
+      _c.stop();
+    } else if (!_c.isAnimating) {
+      _c.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: ScaleTransition(
+          scale: _scale,
+          alignment: const Alignment(0.24, -0.24),
+          child: CachedNetworkImage(
+            imageUrl: widget.url,
+            fit: BoxFit.cover,
+            alignment: const Alignment(0, -0.2),
+            memCacheWidth: 1080,
+            fadeInDuration: const Duration(milliseconds: 350),
+            placeholder: (_, __) => const SizedBox.shrink(),
+            errorWidget: (_, __, ___) => const SizedBox.shrink(),
+          ),
+        ),
+      );
+}
+
+/// Büyük şehir adının altındaki satır: kamera, "yer · ilçe", ok. Basınca o
+/// yer açılır. Dokunma alanı alttaki payla 44 yüksekliğindedir.
+class _CoverCaption extends StatelessWidget {
+  final String text;
+  final VoidCallback onTap;
+
+  const _CoverCaption({required this.text, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return _Pressable(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: _captionTapPad),
+        child: SizedBox(
+          height: 22,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.photo_camera_rounded,
+                  size: 15, color: Colors.white.withOpacity(0.9)),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.9),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 1),
+              Icon(Icons.chevron_right_rounded,
+                  size: 17, color: Colors.white.withOpacity(0.72)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sağ üstteki düğme ("Şehir seç" ya da zil). [glass] 1 iken fotoğrafın
+/// üstünde camdır, 0 iken kaydırılmış şeritte beyazdır.
+class _TopButton extends StatelessWidget {
+  final IconData icon;
+  final String? label;
+  final int badge;
+  final double glass;
+  final VoidCallback onTap;
+
+  const _TopButton({
+    required this.icon,
+    required this.glass,
+    required this.onTap,
+    this.label,
+    this.badge = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Color.lerp(_textPrimary, Colors.white, glass)!;
+    final shadow = 1 - glass;
+    Widget surface = Container(
+      height: 44,
+      width: label == null ? 44 : null,
+      padding: label == null ? null : const EdgeInsets.fromLTRB(13, 0, 16, 0),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Color.lerp(Colors.white, Colors.white.withOpacity(0.17), glass),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white.withOpacity(0.4 * glass)),
+      ),
+      child: label == null
+          ? Icon(icon, size: 21, color: fg)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon,
+                    size: 19, color: Color.lerp(_teal, Colors.white, glass)),
+                const SizedBox(width: 7),
+                Text(
+                  label!,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+              ],
+            ),
+    );
+    if (glass > 0) {
+      surface = ClipRRect(
+        borderRadius: BorderRadius.circular(22),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          child: surface,
+        ),
+      );
+    }
+    surface = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: shadow <= 0
+            ? null
+            : [
+                BoxShadow(
+                  color: const Color(0xFF12201E).withOpacity(0.06 * shadow),
+                  offset: const Offset(0, 1),
+                  blurRadius: 1,
+                ),
+                BoxShadow(
+                  color: const Color(0xFF12201E).withOpacity(0.06 * shadow),
+                  offset: const Offset(0, 4),
+                  blurRadius: 11,
+                ),
+              ],
+      ),
+      child: surface,
+    );
+    return _Pressable(
+      onTap: onTap,
+      child: badge <= 0
+          ? surface
+          : Stack(
+              clipBehavior: Clip.none,
+              children: [
+                surface,
+                // Okunmamış bildirim sayısı
+                Positioned(
+                  right: -3,
+                  top: -3,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFE53935),
+                      shape: BoxShape.circle,
+                    ),
+                    constraints:
+                        const BoxConstraints(minWidth: 18, minHeight: 18),
+                    child: Text(
+                      badge > 99 ? '99+' : badge.toString(),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/// Açılışta aşağıdan yerine oturan parça ([from] kadar aşağıdan başlar).
+/// [fade] ise aynı anda belirir.
+class _Rise extends StatelessWidget {
+  final Animation<double> anim;
+  final double from;
+  final bool fade;
+  final Widget child;
+
+  const _Rise({
+    required this.anim,
+    required this.child,
+    this.from = 16,
+    this.fade = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: anim,
+        child: child,
+        builder: (_, c) {
+          final v = anim.value;
+          final moved = Transform.translate(
+              offset: Offset(0, from * (1 - v)), child: c);
+          return fade ? Opacity(opacity: v.clamp(0.0, 1.0), child: moved) : moved;
+        },
+      );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Görülmeye değer — fotoğraflı yatay şerit
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _MustSeeRow extends StatelessWidget {
@@ -1307,7 +1605,6 @@ class _MustSeeRow extends StatelessWidget {
         itemBuilder: (_, i) {
           final c = coords[i];
           final visits = visitCounts[c['id']] ?? 0;
-          final rating = _rating(c);
           final km = c['_km'] as double?;
           final type = _typeLabels[c['type_id']];
           return _Pressable(
@@ -1339,32 +1636,6 @@ class _MustSeeRow extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (rating > 0)
-                    Positioned(
-                      top: 10,
-                      left: 10,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.55),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          const Icon(Icons.star_rounded,
-                              color: Color(0xFFFFC83D), size: 14),
-                          const SizedBox(width: 3),
-                          Text(
-                            rating.toStringAsFixed(1).replaceAll('.', ','),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ]),
-                      ),
-                    ),
                   Positioned(
                     left: 12,
                     right: 12,
@@ -1437,104 +1708,66 @@ class _MustSeeRow extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Scope Pill
+// Şehir seçme sayfası
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _ScopePill extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final bool active;
-  final VoidCallback onTap;
-  final bool showChevron;
-  final bool disabled;
-  final _R r;
+/// Çizimdeki gri yazı ve arama kutusunun soluk rengi.
+const _pickMuted = Color(0xFF7C8884);
+const _pickHint = Color(0xFF98A39F);
+const _pickLine = Color(0x1212201E);
 
-  const _ScopePill({
-    required this.label,
-    required this.icon,
-    required this.active,
-    required this.onTap,
-    required this.r,
-    this.showChevron = false,
-    this.disabled = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final on = active && !disabled;
-    final fg = on
-        ? const Color(0xFF14665C)
-        : Colors.white.withOpacity(disabled ? 0.45 : 1);
-    return _Pressable(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        decoration: BoxDecoration(
-          color: on
-              ? Colors.white
-              : Colors.white.withOpacity(disabled ? 0.08 : 0.2),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: on ? Colors.white : Colors.white.withOpacity(0.38),
+/// "Şehir seç" düğmesinin açtığı sayfa: alttan gelir, alttaki menüyü de örter.
+class _CityPickerRoute extends PageRouteBuilder<void> {
+  _CityPickerRoute({required Widget page})
+      : super(
+          transitionDuration: const Duration(milliseconds: 340),
+          reverseTransitionDuration: const Duration(milliseconds: 340),
+          pageBuilder: (_, __, ___) => page,
+          transitionsBuilder: (_, anim, __, child) => SlideTransition(
+            position: Tween(begin: const Offset(0, 1), end: Offset.zero)
+                .animate(CurvedAnimation(
+                    parent: anim, curve: const Cubic(0.2, 0.8, 0.2, 1))),
+            child: child,
           ),
-        ),
-        alignment: Alignment.center,
-        // İçerik dar ekranda sığmazsa kırpılmak yerine hafifçe küçülür;
-        // uzun şehir adları belli bir genişlikten sonra üç noktayla biter.
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 5),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 78),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  softWrap: false,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-              ),
-              if (showChevron)
-                Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: fg),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+        );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// City Picker Bottom Sheet
-// ─────────────────────────────────────────────────────────────────────────────
+class _CityPickerPage extends StatefulWidget {
+  final Future<List<Map<String, dynamic>>> cities;
+  final _Scope scope;
+  final int? selectedCityId;
+  final String myCityName;
+  final bool myCityEnabled;
 
-class _CityPickerSheet extends StatefulWidget {
-  final List<Map<String, dynamic>> cities;
-  final int? selectedId;
-  final void Function(int id, String name) onSelect;
+  /// Şehrim seçilemezken adın altında yazan: izin yok ya da şehir aranıyor.
+  final String myCityHint;
+  final void Function(_Scope scope, {int? cityId, String? cityName}) onPick;
 
-  const _CityPickerSheet({
+  /// Şehrim seçilemiyorken basılınca: uyarıyı gösterir; izin gelirse sayfayı
+  /// kapatmak için verilen işlevi çağırır.
+  final void Function(VoidCallback close) onMyCityUnavailable;
+
+  const _CityPickerPage({
     required this.cities,
-    required this.selectedId,
-    required this.onSelect,
+    required this.scope,
+    required this.selectedCityId,
+    required this.myCityName,
+    required this.myCityEnabled,
+    required this.myCityHint,
+    required this.onPick,
+    required this.onMyCityUnavailable,
   });
 
   @override
-  State<_CityPickerSheet> createState() => _CityPickerSheetState();
+  State<_CityPickerPage> createState() => _CityPickerPageState();
 }
 
-class _CityPickerSheetState extends State<_CityPickerSheet> {
+class _CityPickerPageState extends State<_CityPickerPage> {
+  late _Scope _scope = widget.scope;
+  late int? _cityId =
+      widget.scope == _Scope.otherCity ? widget.selectedCityId : null;
   String _query = '';
+  bool _closing = false;
 
   /// Türkçe harfleri sadeleştirir: "istanbul" yazınca "İstanbul" bulunur.
   static String _fold(String s) {
@@ -1549,11 +1782,10 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
   }
 
   /// A'dan Z'ye; arama varsa adı aramayla başlayanlar önce.
-  List<Map<String, dynamic>> get _filtered {
+  List<Map<String, dynamic>> _filter(List<Map<String, dynamic>> all) {
     final q = _fold(_query.trim());
-    final list = widget.cities
-        .where((c) => _fold(c['name'] as String).contains(q))
-        .toList();
+    final list =
+        all.where((c) => _fold(c['name'] as String).contains(q)).toList();
     list.sort((a, b) {
       final x = _fold(a['name'] as String), y = _fold(b['name'] as String);
       if (q.isNotEmpty && x.startsWith(q) != y.startsWith(q)) {
@@ -1564,160 +1796,419 @@ class _CityPickerSheetState extends State<_CityPickerSheet> {
     return list;
   }
 
+  void _close() {
+    if (!mounted) return;
+    // Klavye açıksa sayfayla birlikte aşağı kaymasın.
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
+  }
+
+  /// Satır işaretlenir, ana sayfa o yere göre yenilenir, sayfa kısa bir an
+  /// sonra kapanır.
+  void _pick(_Scope scope, {int? cityId, String? cityName}) {
+    if (_closing) return;
+    if (scope == _Scope.myCity && !widget.myCityEnabled) {
+      widget.onMyCityUnavailable(_close);
+      return;
+    }
+    _closing = true;
+    FocusManager.instance.primaryFocus?.unfocus();
+    HapticFeedback.selectionClick();
+    setState(() {
+      _scope = scope;
+      _cityId = cityId;
+    });
+    widget.onPick(scope, cityId: cityId, cityName: cityName);
+    Future.delayed(const Duration(milliseconds: 240), _close);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final r = _R.of(context);
-    final sheetWidth = r.isTablet ? r.w(0.55, max: 480) : double.infinity;
-    final cities = _filtered;
-
-    // Klavye açılınca liste klavyenin üstünde kalır.
-    return Padding(
-      padding:
-          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: SizedBox(
-          width: sheetWidth,
-          child: DraggableScrollableSheet(
-            initialChildSize: 0.75,
-            minChildSize: 0.4,
-            maxChildSize: 0.92,
-            expand: false,
-            builder: (_, scrollController) => Container(
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-              ),
-              child: Column(
-                children: [
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: _textMuted.withOpacity(0.3),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: r.hPad),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Şehir seç',
-                        style: TextStyle(
-                          fontSize: r.isTablet ? 22 : 18,
-                          fontWeight: FontWeight.w800,
-                          color: _textPrimary,
-                          letterSpacing: -0.4,
+    final pad = MediaQuery.paddingOf(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: _bg,
+        body: Stack(
+          children: [
+            // İçerik durum çubuğunun altında kalır.
+            Positioned.fill(
+              top: pad.top,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.fromLTRB(16, 59, 16, pad.bottom + 24),
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'KEŞFET',
+                              style: TextStyle(
+                                color: _teal,
+                                fontSize: 11.5,
+                                height: 14 / 11.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 2.2,
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Nereyi gezelim?',
+                              style: TextStyle(
+                                color: _textPrimary,
+                                fontSize: 30,
+                                height: 36 / 30,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -1,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: r.hPad),
-                    child: TextField(
-                      // Klavye kendiliğinden açılmaz: liste önce görünür.
-                      textInputAction: TextInputAction.search,
-                      onChanged: (v) => setState(() => _query = v),
-                      decoration: InputDecoration(
-                        hintText: 'Şehir ara',
-                        hintStyle:
-                            TextStyle(color: _textMuted, fontSize: r.fontCard),
-                        prefixIcon: Icon(Icons.search_rounded,
-                            color: _textMuted, size: r.isTablet ? 22 : 20),
-                        filled: true,
-                        fillColor: const Color(0xFFF1F3F5),
-                        isDense: true,
-                        contentPadding:
-                            const EdgeInsets.symmetric(vertical: 11),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
+                      const SizedBox(height: 18),
+                      _PickCard(children: [
+                        _ScopeRow(
+                          icon: widget.myCityEnabled
+                              ? Icons.home_rounded
+                              : Icons.location_off_rounded,
+                          title: 'Şehrim',
+                          subtitle: widget.myCityEnabled
+                              ? widget.myCityName
+                              : widget.myCityHint,
+                          selected: _scope == _Scope.myCity,
+                          enabled: widget.myCityEnabled,
+                          onTap: () => _pick(_Scope.myCity),
+                        ),
+                        _ScopeRow(
+                          icon: Icons.public_rounded,
+                          title: 'Türkiye',
+                          subtitle: 'Bütün şehirler',
+                          selected: _scope == _Scope.turkey,
+                          onTap: () => _pick(_Scope.turkey),
+                        ),
+                      ]),
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(4, 26, 4, 10),
+                        child: Text(
+                          'BAŞKA ŞEHİR',
+                          style: TextStyle(
+                            color: _pickMuted,
+                            fontSize: 12,
+                            height: 16 / 12,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.8,
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: widget.cities.isEmpty
-                        ? const Center(
-                            child: CircularProgressIndicator(color: _teal))
-                        : cities.isEmpty
-                            ? Center(
+                      Container(
+                        height: 46,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(23),
+                          border: Border.all(color: _pickLine),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.search_rounded,
+                                size: 20, color: _pickHint),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                // Klavye kendiliğinden açılmaz: liste önce
+                                // görünür.
+                                textInputAction: TextInputAction.search,
+                                onChanged: (v) => setState(() => _query = v),
+                                cursorColor: _teal,
+                                style: const TextStyle(
+                                    fontSize: 15, color: _textPrimary),
+                                decoration: const InputDecoration.collapsed(
+                                  hintText: 'Şehir ara',
+                                  hintStyle:
+                                      TextStyle(fontSize: 15, color: _pickHint),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      FutureBuilder<List<Map<String, dynamic>>>(
+                        future: widget.cities,
+                        builder: (_, snap) {
+                          final all = snap.data ?? const [];
+                          if (all.isEmpty) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 32),
+                              child: Center(
+                                child: CircularProgressIndicator(color: _teal),
+                              ),
+                            );
+                          }
+                          final list = _filter(all);
+                          if (list.isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 24),
+                              child: Center(
                                 child: Text(
                                   '"${_query.trim()}" bulunamadı',
-                                  style: TextStyle(
-                                      color: _textMuted, fontSize: r.fontCard),
+                                  style: const TextStyle(
+                                      color: _pickMuted, fontSize: 14),
                                 ),
-                              )
-                            : ListView.builder(
-                                controller: scrollController,
-                                padding: const EdgeInsets.only(bottom: 16),
-                                itemCount: cities.length,
-                                itemBuilder: (_, i) {
-                                  final city = cities[i];
-                                  final id = city['id'] as int;
-                                  final name = city['name'] as String;
-                                  final isSelected = id == widget.selectedId;
-                                  return InkWell(
-                                    onTap: () {
-                                      Navigator.pop(context);
-                                      widget.onSelect(id, name);
-                                    },
-                                    child: Container(
-                                      height: 50,
-                                      color: isSelected
-                                          ? _teal.withOpacity(0.08)
-                                          : null,
-                                      padding: EdgeInsets.symmetric(
-                                          horizontal: r.hPad),
-                                      child: Row(children: [
-                                        // Plaka numarası: şehri tanımanın kısa yolu
-                                        SizedBox(
-                                          width: 34,
-                                          child: Text(
-                                            id.toString().padLeft(2, '0'),
-                                            style: TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: isSelected
-                                                  ? _teal
-                                                  : _textMuted,
-                                              fontFeatures: const [
-                                                FontFeature.tabularFigures()
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Text(
-                                            name,
-                                            style: TextStyle(
-                                              fontWeight: isSelected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
-                                              color: isSelected
-                                                  ? _teal
-                                                  : _textPrimary,
-                                              fontSize: r.isTablet ? 17 : 15.5,
-                                            ),
-                                          ),
-                                        ),
-                                        if (isSelected)
-                                          const Icon(Icons.check_rounded,
-                                              color: _teal, size: 20),
-                                      ]),
-                                    ),
-                                  );
-                                },
                               ),
+                            );
+                          }
+                          return _PickCard(children: [
+                            for (final c in list)
+                              _CityRow(
+                                name: c['name'] as String,
+                                selected: _scope == _Scope.otherCity &&
+                                    _cityId == c['id'],
+                                onTap: () => _pick(_Scope.otherCity,
+                                    cityId: c['id'] as int,
+                                    cityName: c['name'] as String),
+                              ),
+                          ]);
+                        },
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
+            Positioned(
+              top: pad.top + 2,
+              right: 17,
+              child: Semantics(
+                button: true,
+                label: 'Kapat',
+                child: _Pressable(
+                  onTap: _close,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(0x0F12201E),
+                          offset: Offset(0, 1),
+                          blurRadius: 1,
+                        ),
+                        BoxShadow(
+                          color: Color(0x0F12201E),
+                          offset: Offset(0, 4),
+                          blurRadius: 11,
+                        ),
+                      ],
+                    ),
+                    child: const Icon(Icons.close_rounded,
+                        size: 22, color: _textPrimary),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Beyaz, köşesi 20 kart; satırlar arasında ince çizgi.
+class _PickCard extends StatelessWidget {
+  final List<Widget> children;
+  const _PickCard({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A12201E),
+            offset: Offset(0, 1),
+            blurRadius: 1,
+          ),
+          BoxShadow(
+            color: Color(0x0D12201E),
+            offset: Offset(0, 6),
+            blurRadius: 16,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Material(
+          color: Colors.white,
+          child: Column(
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) const Divider(height: 1, thickness: 1, color: _pickLine),
+                children[i],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Seçili satırın sağındaki teal daire içinde beyaz tik.
+class _PickTick extends StatelessWidget {
+  final bool on;
+  const _PickTick({required this.on});
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 24,
+        height: 24,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: on ? _teal : _teal.withOpacity(0),
+        ),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: on ? 1 : 0,
+          child: const Icon(Icons.check_rounded, size: 16, color: Colors.white),
+        ),
+      );
+}
+
+/// Şehrim ve Türkiye satırı: simge kutusu, ad, altında kısa yazı.
+class _ScopeRow extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  const _ScopeRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+    this.enabled = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.45,
+        child: SizedBox(
+          height: 72,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 16, 0),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _tealLight,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(icon, size: 22, color: _teal),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _textPrimary,
+                          fontSize: 17,
+                          height: 22 / 17,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
+                      if (subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: _pickMuted,
+                            fontSize: 14,
+                            height: 19 / 14,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                _PickTick(on: selected),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Şehir listesindeki satır.
+class _CityRow extends StatelessWidget {
+  final String name;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _CityRow({
+    required this.name,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: 54,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 16, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: _textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              _PickTick(on: selected),
+            ],
           ),
         ),
       ),
@@ -1770,10 +2261,10 @@ class _PressableState extends State<_Pressable> {
   }
 }
 
+/// Bölüm başlığı: tek satır, ad ve (dokununca bir yere gidiyorsa) "Tümü".
 class _SectionHeader extends StatelessWidget {
   final String title;
   final IconData icon;
-  final String? subtitle;
   final VoidCallback? onTap;
   final _R r;
 
@@ -1781,7 +2272,6 @@ class _SectionHeader extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.r,
-    this.subtitle,
     this.onTap,
   });
 
@@ -1795,30 +2285,14 @@ class _SectionHeader extends StatelessWidget {
         child: Row(
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: r.fontSection + 5,
-                      fontWeight: FontWeight.w800,
-                      color: _textPrimary,
-                      letterSpacing: -0.6,
-                    ),
-                  ),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle!,
-                      style: TextStyle(
-                        fontSize: r.fontSectionSub + 1,
-                        color: _textMuted,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ],
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: r.fontSection + 5,
+                  fontWeight: FontWeight.w800,
+                  color: _textPrimary,
+                  letterSpacing: -0.6,
+                ),
               ),
             ),
             // Yalnızca dokununca bir yere gidiyorsa görünür: "Tümü ›"
@@ -1869,22 +2343,64 @@ class _RecentRoutesRow extends StatelessWidget {
     if (routes.isEmpty) {
       return const _EmptyState(message: 'Bu şehirde henüz rota oluşturulmamış');
     }
-    return SizedBox(
+    return _CardStrip(
       height: r.routeCardHeight,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(horizontal: r.hPad),
-        itemCount: routes.length,
-        separatorBuilder: (_, __) => SizedBox(width: r.cardGap),
-        itemBuilder: (_, i) => _RouteCard(
-          route: routes[i],
-          index: i,
-          onTap: () {
-            final id = routes[i]['id'] as int?;
-            if (id != null) onTap(id);
-          },
-          r: r,
-        ),
+      r: r,
+      itemCount: routes.length,
+      itemBuilder: (_, i) => _RouteCard(
+        route: routes[i],
+        index: i,
+        onTap: () {
+          final id = routes[i]['id'] as int?;
+          if (id != null) onTap(id);
+        },
+        r: r,
+      ),
+    );
+  }
+}
+
+/// Yatay kart şeridi. Liste kendi sınırında keser; kartların gölgesi düz bir
+/// çizgiyle kesilmesin diye liste üstte ve altta gölge kadar taşar. Yerleşim
+/// değişmez: şeridin yüksekliği kartın yüksekliğidir.
+class _CardStrip extends StatelessWidget {
+  final double height;
+  final _R r;
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+
+  const _CardStrip({
+    required this.height,
+    required this.r,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  static const double _shadowTop = 14;
+  static const double _shadowBottom = 30;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            right: 0,
+            top: -_shadowTop,
+            bottom: -_shadowBottom,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(
+                  r.hPad, _shadowTop, r.hPad, _shadowBottom),
+              itemCount: itemCount,
+              separatorBuilder: (_, __) => SizedBox(width: r.cardGap),
+              itemBuilder: itemBuilder,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2046,20 +2562,16 @@ class _HorizontalCoordsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (coords.isEmpty) return const _EmptyState(message: 'Henüz veri yok');
-    return SizedBox(
+    return _CardStrip(
       height: r.coordCardHeight,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.symmetric(horizontal: r.hPad),
-        itemCount: coords.length,
-        separatorBuilder: (_, __) => SizedBox(width: r.cardGap),
-        itemBuilder: (_, i) => _HorizontalCoordCard(
-          coord: coords[i],
-          rank: i + 1,
-          accentColor: accentColor,
-          onTap: () => onTap(coords[i]),
-          r: r,
-        ),
+      r: r,
+      itemCount: coords.length,
+      itemBuilder: (_, i) => _HorizontalCoordCard(
+        coord: coords[i],
+        rank: i + 1,
+        accentColor: accentColor,
+        onTap: () => onTap(coords[i]),
+        r: r,
       ),
     );
   }
